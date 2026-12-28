@@ -1,0 +1,54 @@
+name: Validate A840v2 patch matrix (no GPU build)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        variant:
+          - upstream-minimal
+          - gen8-core
+          - gen8-mesh-wave32
+          - gen8-mesh-wave32-hangfixes
+          - gen8-no-vbo
+          - gen8-no-shuffle
+          - gen8-full
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v4
+
+      - name: Install patch tools
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y patch
+
+      - name: Rebuild and verify split source archive
+        run: |
+          set -euxo pipefail
+          python3 rebuild_mesa_source.py
+          echo "fd128d8bd7de88aca83ef914c581004f27774eba5a37cce20333f18204ca71d8  mesa-source.tar.gz" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/a840v2"
+          tar -xzf mesa-source.tar.gz -C "$RUNNER_TEMP/a840v2"
+          mv "$RUNNER_TEMP/a840v2/mesa-main" "$RUNNER_TEMP/a840v2/mesa"
+
+      - name: Apply exact patch and verify expected features
+        env:
+          A840V2_SAFE_PIPELINE: "1"
+          A840_VARIANT: ${{ matrix.variant }}
+        run: |
+          set -euxo pipefail
+          python3 -m py_compile patches/a840/apply_variant.py patches/a840v2_profile.py
+          bash -n build_turnip.sh build_turnip_a840.sh build_turnip_legacy.sh
+          bash -n patches/common/apply_common.sh patches/common/apply_common_legacy.sh
+          python3 -m unittest discover -s tests -p 'test_a840v2_pipeline.py' -v
+          bash patches/common/apply_common.sh "$RUNNER_TEMP/a840v2/mesa"

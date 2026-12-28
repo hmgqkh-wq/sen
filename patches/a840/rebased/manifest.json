@@ -1,0 +1,155 @@
+{
+  "schema": 2,
+  "project": "Turnip A840v2",
+  "mesa_commit": "6bdce2d3e53f35b3bed209688bffe83c0757b272",
+  "mesa_source_sha256": "fd128d8bd7de88aca83ef914c581004f27774eba5a37cce20333f18204ca71d8",
+  "patch_application": "GNU patch; --fuzz=0; forward-only; no reject/backup files",
+  "variants": {
+    "upstream-minimal": {
+      "patch": "patches/a840/rebased/upstream-minimal.patch",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "applied_checks": {
+        "mesh": false,
+        "wave32": false,
+        "cube": false,
+        "bindless": false,
+        "vbo": false,
+        "shuffle": false,
+        "deckemu": false,
+        "ubwc_forced": false,
+        "nocb_forced": false,
+        "double_threadsize_off": true
+      }
+    },
+    "gen8-core": {
+      "patch": "patches/a840/rebased/gen8-core.patch",
+      "sha256": "a437360e64de820e47544c223b531a8da9c939a3ed06eec8c1af1888b7709be1",
+      "size": 20862,
+      "applied_checks": {
+        "mesh": false,
+        "wave32": false,
+        "cube": false,
+        "bindless": false,
+        "vbo": false,
+        "shuffle": false,
+        "deckemu": true,
+        "ubwc_forced": true,
+        "nocb_forced": true,
+        "double_threadsize_off": true
+      }
+    },
+    "gen8-mesh-wave32": {
+      "patch": "patches/a840/rebased/gen8-mesh-wave32.patch",
+      "sha256": "6de8117cc43858b5b1854dd8f66e563d4c9b8247b60062c90fdec069813ecbd1",
+      "size": 141873,
+      "applied_checks": {
+        "mesh": true,
+        "wave32": true,
+        "cube": false,
+        "bindless": false,
+        "vbo": false,
+        "shuffle": false,
+        "deckemu": true,
+        "ubwc_forced": true,
+        "nocb_forced": true,
+        "double_threadsize_off": true
+      }
+    },
+    "gen8-mesh-wave32-hangfixes": {
+      "patch": "patches/a840/rebased/gen8-mesh-wave32-hangfixes.patch",
+      "sha256": "3b157d991633e337583e2b905a5284d00229f6e1d637c25bb2e9c44d8edc1b35",
+      "size": 147142,
+      "applied_checks": {
+        "mesh": true,
+        "wave32": true,
+        "cube": true,
+        "bindless": true,
+        "vbo": false,
+        "shuffle": false,
+        "deckemu": true,
+        "ubwc_forced": true,
+        "nocb_forced": true,
+        "double_threadsize_off": true
+      }
+    },
+    "gen8-no-vbo": {
+      "patch": "patches/a840/rebased/gen8-no-vbo.patch",
+      "sha256": "8cc70737b11aa955051654af6bd3f579eb5a82b6d0ab036553579b8a3be79365",
+      "size": 151278,
+      "applied_checks": {
+        "mesh": true,
+        "wave32": true,
+        "cube": true,
+        "bindless": true,
+        "vbo": false,
+        "shuffle": true,
+        "deckemu": true,
+        "ubwc_forced": true,
+        "nocb_forced": true,
+        "double_threadsize_off": true
+      }
+    },
+    "gen8-no-shuffle": {
+      "patch": "patches/a840/rebased/gen8-no-shuffle.patch",
+      "sha256": "3dd63a2539de70c830d7049d253fb09d86f29069b98d4982b6c0d2c2eac7ec6f",
+      "size": 151353,
+      "applied_checks": {
+        "mesh": true,
+        "wave32": true,
+        "cube": true,
+        "bindless": true,
+        "vbo": true,
+        "shuffle": false,
+        "deckemu": true,
+        "ubwc_forced": true,
+        "nocb_forced": true,
+        "double_threadsize_off": true
+      }
+    },
+    "gen8-full": {
+      "patch": "patches/a840/rebased/gen8-full.patch",
+      "sha256": "34911bf9442c0fa07b2ca3a14a76ec98dd4351378112d2fc57f59a317543e257",
+      "size": 150650,
+      "applied_checks": {
+        "mesh": true,
+        "wave32": true,
+        "cube": true,
+        "bindless": true,
+        "vbo": true,
+        "shuffle": true,
+        "deckemu": true,
+        "ubwc_forced": true,
+        "nocb_forced": true,
+        "double_threadsize_off": true
+      }
+    },
+    "gen8-universal-plus": {
+      "patch": "patches/a840/rebased/gen8-universal-plus.patch",
+      "sha256": "c8b43914acf1bb8453d7182fa21d5e91eadd3230ccfc9abe8d82cdecd1855995",
+      "size": 333361,
+      "applied_checks": {
+        "mesh": true,
+        "wave32": true,
+        "cube": true,
+        "bindless": true,
+        "vbo": true,
+        "shuffle": true,
+        "deckemu": true,
+        "ubwc_forced": true,
+        "nocb_forced": true,
+        "double_threadsize_off": true,
+        "suspended_chain_flush": true,
+        "serialized_retained_nir": true,
+        "cs_bo_reclaim": true,
+        "pipeline_layout_slots": true,
+        "a2_alpha_fixup": true,
+        "device_local_only_memory": true,
+        "descriptor_heap": true,
+        "descriptor_heap_64byte_guard": true,
+        "mesh_embedded_samplers": true,
+        "a840_concurrent_binning_optin": true
+      }
+    }
+  }
+}
