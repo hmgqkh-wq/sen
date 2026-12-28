@@ -1,0 +1,166 @@
+name: Build Turnip A840v2 (pinned Mesa, strict patches)
+
+on:
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: "Select one exact, hash-verified A840v2 patch set"
+        required: true
+        type: choice
+        default: gen8-universal-plus
+        options:
+          - upstream-minimal
+          - gen8-core
+          - gen8-mesh-wave32
+          - gen8-mesh-wave32-hangfixes
+          - gen8-no-vbo
+          - gen8-no-shuffle
+          - gen8-full
+          - gen8-universal-plus
+
+permissions:
+  contents: read
+
+concurrency:
+  group: a840v2-build-${{ github.ref }}-${{ inputs.variant }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+
+    env:
+      A840_VARIANT: ${{ inputs.variant }}
+      BUILD_VERSION: ${{ github.run_number }}
+      MESA_COMMIT: 6bdce2d3e53f35b3bed209688bffe83c0757b272
+      ANDROID_API: "34"
+      ANDROID_PLATFORM_SDK: "36"
+      BUILD_JOBS: "4"
+      A840V2_SAFE_PIPELINE: "1"
+      WORK_ROOT: ${{ github.workspace }}/turnip_workdir
+      MESA_SOURCE_DIR: ${{ github.workspace }}/turnip_workdir/mesa
+      ANDROID_NDK_ROOT: ${{ github.workspace }}/turnip_workdir/android-ndk-r29
+      A840_BUILD_DIR: ${{ github.workspace }}/turnip_workdir/build-a840v2-${{ inputs.variant }}
+      A840_OUTPUT_DIR: ${{ github.workspace }}/turnip_workdir/out
+
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v4
+
+      - name: Install pinned host build dependencies
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential ninja-build patch unzip flex bison git python3 python3-pip \
+            pkg-config glslang-tools curl zip zlib1g-dev libexpat1-dev libzstd-dev
+          python3 -m pip install --break-system-packages meson==1.12.1 mako
+
+      - name: Rebuild and verify split Mesa source archive
+        run: |
+          set -euxo pipefail
+          python3 rebuild_mesa_source.py
+          test "$(tr -d '[:space:]' < mesa_hash.txt)" = "$MESA_COMMIT"
+          test "$(tr -d '[:space:]' < MESA_SOURCE_COMMIT.txt)" = "$MESA_COMMIT"
+          echo "fd128d8bd7de88aca83ef914c581004f27774eba5a37cce20333f18204ca71d8  mesa-source.tar.gz" | sha256sum --check
+          mkdir -p "$WORK_ROOT"
+          tar -xzf mesa-source.tar.gz -C "$WORK_ROOT"
+          test -d "$WORK_ROOT/mesa-main/src/freedreno/vulkan"
+          mv "$WORK_ROOT/mesa-main" "$MESA_SOURCE_DIR"
+
+      - name: Run project and build-profile tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Download and verify Android NDK r29
+        run: |
+          set -euxo pipefail
+          cd "$WORK_ROOT"
+          curl -fL --retry 4 --retry-delay 3 \
+            "https://dl.google.com/android/repository/android-ndk-r29-linux.zip" \
+            -o android-ndk-r29-linux.zip
+          EXPECTED_SHA1="$(awk '{print $1}' "$GITHUB_WORKSPACE/NDK_R29_SHA1.txt")"
+          printf '%s  %s\n' "$EXPECTED_SHA1" android-ndk-r29-linux.zip | sha1sum --check
+          test "$(stat -c '%s' android-ndk-r29-linux.zip)" = "783549481"
+          unzip -q android-ndk-r29-linux.zip
+          test -x "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
+          test -x "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++"
+          test -x "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+
+      - name: Build selected A840v2 variant
+        run: |
+          set -euxo pipefail
+          mkdir -p "$A840_OUTPUT_DIR"
+          bash ./build_turnip.sh 2>&1 | tee "$A840_OUTPUT_DIR/build.log"
+
+      - name: Collect Meson diagnostics
+        if: always()
+        run: |
+          set +e
+          DIAG_DIR="$A840_OUTPUT_DIR/diagnostics"
+          mkdir -p "$DIAG_DIR"
+
+          if [[ -f "$A840_BUILD_DIR/meson-logs/meson-log.txt" ]]; then
+            cp "$A840_BUILD_DIR/meson-logs/meson-log.txt" "$DIAG_DIR/meson-log.txt"
+          fi
+
+          for name in intro-buildoptions.json intro-dependencies.json; do
+            if [[ -f "$A840_BUILD_DIR/meson-info/$name" ]]; then
+              cp "$A840_BUILD_DIR/meson-info/$name" "$DIAG_DIR/$name"
+            fi
+          done
+
+          if [[ -f "$A840_BUILD_DIR/build.ninja" ]]; then
+            grep -nE -- '-DHAVE_(SPIRV_TOOLS|ZSTD|ZLIB|COMPRESSION)|-flto=thin' \
+              "$A840_BUILD_DIR/build.ninja" > "$DIAG_DIR/mesa-feature-defines.txt" || true
+          fi
+
+          if [[ -f "$A840_BUILD_DIR/meson-private/coredata.dat" ]]; then
+            meson configure "$A840_BUILD_DIR" > "$DIAG_DIR/meson-configure.txt" 2>&1 || true
+          fi
+
+          if [[ -f "$WORK_ROOT/ndk-pkgconfig-aarch64/zlib.pc" ]]; then
+            cp "$WORK_ROOT/ndk-pkgconfig-aarch64/zlib.pc" "$DIAG_DIR/ndk-zlib.pc"
+          fi
+
+          {
+            echo "=== host pkg-config search path ==="
+            /usr/bin/pkg-config --variable=pc_path pkg-config
+            echo
+            echo "=== SPIRV-Tools host pkg-config probe ==="
+            if /usr/bin/pkg-config --exists SPIRV-Tools; then
+              /usr/bin/pkg-config --modversion SPIRV-Tools
+              /usr/bin/pkg-config --cflags --libs SPIRV-Tools
+            else
+              echo "No SPIRV-Tools pkg-config module found"
+            fi
+            echo
+            echo "=== Android NDK zlib pkg-config probe ==="
+            TARGET_ZLIB_PC_DIR="$WORK_ROOT/ndk-pkgconfig-aarch64"
+            if [[ -f "$TARGET_ZLIB_PC_DIR/zlib.pc" ]]; then
+              PKG_CONFIG_PATH="$TARGET_ZLIB_PC_DIR" /usr/bin/pkg-config --modversion zlib
+              PKG_CONFIG_PATH="$TARGET_ZLIB_PC_DIR" /usr/bin/pkg-config --cflags --libs zlib
+            else
+              echo "NDK target zlib.pc was not generated"
+            fi
+            echo
+            echo "=== Android NDK libz.so ELF header ==="
+            TARGET_ZLIB_SO="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/$ANDROID_API/libz.so"
+            if [[ -s "$TARGET_ZLIB_SO" ]]; then
+              "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" --file-header "$TARGET_ZLIB_SO"
+            else
+              echo "NDK AArch64 libz.so is missing"
+            fi
+          } > "$DIAG_DIR/pkg-config-probe.txt" 2>&1
+
+          exit 0
+
+      - name: Upload driver, manifest, symbols and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Turnip-A840v2-${{ inputs.variant }}-Mesa6bdce2d-Build${{ github.run_number }}
+          path: |
+            turnip_workdir/out/
+          if-no-files-found: warn
+          retention-days: 30
