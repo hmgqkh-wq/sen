@@ -137,12 +137,12 @@ The A8xx recipe above plus the A722 entry, in one driver that runs on every Adre
 | :--- | :--- |
 | **Mesa version** | 27.0.0 |
 | **Vulkan version** | Vulkan 1.4.370 |
-| **Commit** | [`6bdce2d`](https://gitlab.freedesktop.org/mesa/mesa/-/commit/6bdce2d3e53f35b3bed209688bffe83c0757b272) |
-| **Commit date** | 2026-12-27 |
-| **Commit title** | tu: reserve heap budget before allocating BO |
-| **Build date** | 20261227 |
+| **Commit** | [`5792e4a`](https://gitlab.freedesktop.org/mesa/mesa/-/commit/5792e4a2be079270e4245f1f3f2a53e65dc6a8a3) |
+| **Commit date** | 2026-12-29 |
+| **Commit title** | iris: don't read pipe_surface templates as iris_surface in clears |
+| **Build date** | 20261229 |
 | **Downloads** | X11 / AdrenoTools: 5 ZIPs · Bannerlator Wayland: 5 ZIPs · Linux runtime: 5 ZIPs |
-| **Release** | [v27.0.0-20261227-r3](https://github.com/The412Banner/Banners-Turnip/releases/tag/v27.0.0-20261227-r3) |
+| **Release** | [v27.0.0-20261229-r3](https://github.com/hmgqkh-wq/sen/releases/tag/v27.0.0-20261229-r3) |
 <!-- LATEST_BUILD_END -->
 
 ---
@@ -152,10 +152,9 @@ The A8xx recipe above plus the A722 entry, in one driver that runs on every Adre
 <!-- RECENT_BUILDS_START -->
 | Tag | Date | Commit | Description | Vulkan |
 | :--- | :--- | :--- | :--- | :--- |
-| [v27.0.0-20261227-r3](https://github.com/The412Banner/Banners-Turnip/releases/tag/v27.0.0-20261227-r3) | 2026-12-27 | [`6bdce2d`](https://gitlab.freedesktop.org/mesa/mesa/-/commit/6bdce2d3e53f35b3bed209688bffe83c0757b272) | tu: reserve heap budget before allocating BO | Vulkan 1.4.370 |
-| [v27.0.0-20261227-r2](https://github.com/The412Banner/Banners-Turnip/releases/tag/v27.0.0-20261227-r2) | 2026-12-27 | [`41c6f6e`](https://gitlab.freedesktop.org/mesa/mesa/-/commit/41c6f6ecd3991da0cbad71a7ef5e29d01357e224) | r300: fix few clang-format warnigns | Vulkan 1.4.370 |
-| [v27.0.0-20261227](https://github.com/The412Banner/Banners-Turnip/releases/tag/v27.0.0-20261227) | 2026-12-27 | [`c2d46a5`](https://gitlab.freedesktop.org/mesa/mesa/-/commit/c2d46a57663d350251897cd992104dee64c81ff7) | anv: Only update LogicOpFunction when logic ops are enabled | Vulkan 1.4.370 |
-| [v27.0.0-20261226-r2](https://github.com/The412Banner/Banners-Turnip/releases/tag/v27.0.0-20261226-r2) | 2026-12-26 | [`b523374`](https://gitlab.freedesktop.org/mesa/mesa/-/commit/b5233740dc5665fc725a2839f89a6ff3cae930b2) | apple: Split the Apple platform code by dependency | Vulkan 1.4.370 |
+| [v27.0.0-20261229-r3](https://github.com/hmgqkh-wq/sen/releases/tag/v27.0.0-20261229-r3) | 2026-12-29 | [`5792e4a`](https://gitlab.freedesktop.org/mesa/mesa/-/commit/5792e4a2be079270e4245f1f3f2a53e65dc6a8a3) | iris: don't read pipe_surface templates as iris_surface in clears | Vulkan 1.4.370 |
+| [v27.0.0-20261229-r2](https://github.com/hmgqkh-wq/sen/releases/tag/v27.0.0-20261229-r2) | 2026-12-29 | [`2543f83`](https://gitlab.freedesktop.org/mesa/mesa/-/commit/2543f83fc71706be511672d19764307768c3fc19) | crocus: don't read pipe_surface templates as crocus_surface in clears | Vulkan 1.4.370 |
+| [v27.0.0-20261229](https://github.com/hmgqkh-wq/sen/releases/tag/v27.0.0-20261229) | 2026-12-29 | [`44a9ebb`](https://gitlab.freedesktop.org/mesa/mesa/-/commit/44a9ebbe9aaeace0453740a28a2db275d8d0604d) | freedreno/registers: Add MEMSIZEPERITEM max size comment | Vulkan 1.4.370 |
 <!-- RECENT_BUILDS_END -->
 
 ---
