@@ -1,44 +1,41 @@
-# A840 FORGE — مرحلهٔ اول
+# A840 FORGE — مرحلهٔ اول و سخت‌سازی مسیر Build
 
-این شاخهٔ آزمایشی فقط برای **Adreno 840 با شناسهٔ KGSL برابر `0xffff44050A31`** نوشته شده است. هیچ پشتیبانی یا سیاستی برای A810، A812، A825، A829، A830 یا A850 در این ابزار تعریف نشده است.
+این شاخهٔ آزمایشی فقط برای **Adreno 840 با شناسهٔ KGSL برابر `0xffff44050A31`** نوشته شده است. این ابزار هیچ سیاست سخت‌افزاری را به A810، A812، A825، A829، A830 یا A850 تعمیم نمی‌دهد.
 
 ## اجزای فعلی
 
-- `forge.py audit`: پروفایل واقعی A840 را از درخت Mesa می‌خواند، مقادیر GMEM/CCU/Slice/Wave را گزارش می‌کند، `supports_double_threadsize` را کنترل می‌کند و تناقض Concurrent Binning را تشخیص می‌دهد.
-- `forge.py fix-concurrent-binning`: فقط یک قطعهٔ منبع دقیق و شناخته‌شده در `tu_device.cc` را اصلاح می‌کند. اصلاح idempotent و fail-closed است؛ اگر بلوک دقیقاً یک‌بار پیدا نشود، فایل تغییر نمی‌کند.
-- `forge.py genome`: یک Trace نرمال‌شده با Schema نسخه‌دار را تحلیل می‌کند و Workload Genome می‌سازد. ورودی باید شناسهٔ دقیق A840 داشته باشد.
-- `examples/a840-forge-trace.sample.json`: دادهٔ ساختگی برای تست Parser است؛ **از گوشی ضبط نشده و بنچمارک نیست**.
+- `audit_a840.py`: پروفایل واقعی A840 را از درخت Mesa می‌خواند، GMEM/CCU/Slice/Wave را کنترل می‌کند و دو بخش لازم برای Opt-in آزمایشی Concurrent Binning را در scope درست C++ ممیزی می‌کند.
+- `fix_concurrent_binning.py`: اصلاح idempotent و fail-closed درون `tu_CreateDevice()`؛ تنها از `physical_device` و `physical_device->instance` استفاده می‌کند و اگر الگوی منبع دقیق نباشد، تغییر را رد می‌کند.
+- `forge.py genome`: Trace نرمال‌شده با Schema نسخه‌دار را تحلیل می‌کند و Workload Genome می‌سازد. ورودی باید شناسهٔ دقیق A840 داشته باشد.
+- `examples/a840-forge-trace.sample.json`: دادهٔ ساختگی برای آزمون Parser است؛ **از گوشی ضبط نشده و بنچمارک نیست**.
 
 ## اجرای ممیزی
 
 پس از استخراج Mesa و اعمال Patch انتخابی:
 
 ```bash
-python3 performance/a840-forge/forge.py audit --mesa-dir turnip_workdir/mesa
+python3 performance/a840-forge/audit_a840.py --mesa-dir turnip_workdir/mesa
 ```
 
-خروجی JSON است. کد خروجی `2` یعنی وضعیت ممیزی `blocked` است.
+برای `gen8-universal-plus` ممیزی سخت‌گیرانهٔ هر دو بخش Concurrent Binning اجرا می‌شود:
+
+```bash
+python3 performance/a840-forge/audit_a840.py \
+  --mesa-dir turnip_workdir/mesa --require-a840-optin
+```
+
+خروجی JSON است. کد خروجی `2` یعنی وضعیت ممیزی `blocked` است. Variantهایی که Opt-in اختصاصی ندارند، می‌توانند با سیاست محافظه‌کارانهٔ upstream (Concurrent Binning خاموش) عبور کنند؛ این رفتار با Opt-in ناقص اشتباه گرفته نمی‌شود.
 
 ## اتصال به Build و اصلاح Concurrent Binning
 
-در نسخهٔ فعلی `gen8-universal-plus` یک دستور اجباری `TU_DEBUG_NO_CONCURRENT_BINNING` بعد از تعریف Opt-in وجود دارد. این دستور گزینهٔ Opt-in را خنثی می‌کند.
+در `gen8-universal-plus` دو بخش باید هم‌زمان صحیح باشند:
 
-فایل `patches/common/apply_common.sh` در مسیر امن A840 اکنون پس از اعمال Variant:
+1. در `tu_CreateDevice()`، فقط دستگاه دقیق A840 با KGSL و متغیر محیطی `TU_A840_CONCURRENT_BINNING=1` از Force-disable عبور کند.
+2. در `tu_physical_device_init()`، همان شرط A840/KGSL اجازه دهد `instance->drirc.perf.allow_concurrent_binning` فعال شود.
 
-1. فقط برای `gen8-universal-plus` اصلاح محدود Concurrent Binning را اجرا می‌کند؛
-2. ممیزی A840 را اجرا می‌کند؛
-3. در صورت وضعیت `blocked`، Build را متوقف می‌کند؛
-4. گزارش `a840-forge-audit.json` را در دایرکتوری Artifact می‌نویسد.
+ممیز جدید هر دو محل و scope آن‌ها را جداگانه بررسی می‌کند. صرف وجود نام متغیر محیطی یا یک رشتهٔ مشابه در فایل برای عبور کافی نیست. Variantهای دیگر به مسیر محافظه‌کارانهٔ upstream وفادار می‌مانند.
 
-مسیر Legacy به `apply_common_legacy.sh` واگذار می‌شود و تغییری در آن ایجاد نشده است.
-
-رفتار محافظه‌کارانه برای همهٔ دستگاه‌ها حفظ می‌شود. فقط ترکیب دقیق A840، KGSL و `TU_A840_CONCURRENT_BINNING=1` از Force-disable عبور می‌کند. این تغییر به‌تنهایی به معنی سود عملکردی نیست؛ فقط مسیر آزمایش Opt-in را از نظر کد قابل‌دسترسی می‌کند.
-
-برای ممیزی دستی نیز می‌توان پس از Patch این فرمان را اجرا کرد:
-
-```bash
-python3 performance/a840-forge/forge.py audit --mesa-dir turnip_workdir/mesa
-```
+فایل `patches/common/apply_common.sh` فقط در مسیر امن A840 این ممیزی را اجرا می‌کند. مسیر Legacy بدون تغییر به `apply_common_legacy.sh` واگذار می‌شود. فعال‌کردن Concurrent Binning سود عملکردی را تضمین نمی‌کند؛ این فقط یک مسیر آزمایشی قابل‌کنترل است.
 
 ## Workload Genome Schema
 
@@ -50,6 +47,6 @@ python3 performance/a840-forge/forge.py genome \
   --output genome.json
 ```
 
-## محدودیت مرحلهٔ اول
+## گام بعدی پروژه
 
-در این مرحله هنوز Collector درون Turnip/KGSL نوشته نشده است؛ ابزار فعلی ممیزی سورس، اصلاح یک تناقض شناخته‌شده و تحلیل Trace نرمال‌شده را فراهم می‌کند. هیچ تغییری در کامپایلر Shader یا تصمیم‌های رندر اعمال نمی‌شود. ابتدا باید این پایه با Build پین‌شده و تست روی A840 تأیید شود.
+این مرحله هنوز Collector درون Turnip/KGSL ندارد و تصمیم‌های کامپایلر یا رندر را تغییر نمی‌دهد. گام بعدی، جمع‌آوری دادهٔ واقعی GPU با provenance روشن (شناسهٔ دستگاه، commit، variant، زمان GPU، شمارنده‌های در دسترس و رویدادهای Pipeline) است؛ پس از آن می‌توان سراغ Counterfactual Optimization، تحلیل Slice interference و بهینه‌سازی مسیرهای Shader/GMEM رفت. هیچ ادعای FPS یا سود عملکردی بدون اندازه‌گیری واقعی ثبت نمی‌شود.

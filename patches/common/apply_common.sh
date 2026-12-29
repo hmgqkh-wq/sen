@@ -15,20 +15,22 @@ if [[ "${A840V2_SAFE_PIPELINE:-0}" == "1" ]]; then
     MESA_DIR="$1"
     python3 "$HERE/../a840/apply_variant.py" "$A840_VARIANT" "$MESA_DIR"
 
-    FORGE="$HERE/../../performance/a840-forge/forge.py"
+    FORGE_DIR="$HERE/../../performance/a840-forge"
     if [[ "$A840_VARIANT" == "gen8-universal-plus" ]]; then
-        # Replaces the old `fix-concurrent-binning --mesa-dir` path: its generated
-        # tu_CreateDevice code used the wrong local names (device/instance).
-        FIXER="$HERE/../../performance/a840-forge/fix_concurrent_binning.py"
-        python3 "$FIXER" --mesa-dir "$MESA_DIR"
+        # This context-aware fixer operates only inside tu_CreateDevice() and
+        # uses the physical_device handle, not tu_device locals from another scope.
+        python3 "$FORGE_DIR/fix_concurrent_binning.py" --mesa-dir "$MESA_DIR"
+        REQUIRE_A840_OPTIN=(--require-a840-optin)
+    else
+        REQUIRE_A840_OPTIN=()
     fi
 
     AUDIT_DIR="${A840_OUTPUT_DIR:-$PWD}"
     mkdir -p "$AUDIT_DIR"
-    python3 "$FORGE" audit \
+    python3 "$FORGE_DIR/audit_a840.py" \
         --mesa-dir "$MESA_DIR" \
-        --output "$AUDIT_DIR/a840-forge-audit.json"
-    echo "[A840-FORGE] A840 source audit passed."
+        --output "$AUDIT_DIR/a840-forge-audit.json" \
+        "${REQUIRE_A840_OPTIN[@]}"
     exit 0
 fi
 

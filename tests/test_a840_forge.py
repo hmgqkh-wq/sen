@@ -28,10 +28,7 @@ class A840ForgeTests(unittest.TestCase):
         self.assertEqual(result["capture_summary"]["frame_count"], 2)
         self.assertEqual(result["capture_summary"]["render_pass_observations"], 4)
         self.assertEqual(result["render_passes_by_total_time"][0]["id"], "main-scene")
-        self.assertIn(
-            "register_pressure_investigation",
-            result["shader_genome"]["a8400002"]["investigation_flags"],
-        )
+        self.assertIn("register_pressure_investigation", result["shader_genome"]["a8400002"]["investigation_flags"])
         self.assertIn("heuristic_candidate_not_a_measured_bottleneck", result["shader_genome"]["a8400001"]["interpretation"])
 
     def test_genome_rejects_bad_divergence_counts(self):
@@ -75,12 +72,12 @@ class A840ForgeTests(unittest.TestCase):
         with self.assertRaises(forge.ForgeError):
             forge._extract_a840_device_block("add_gpus([GPUId(chip_id=0xffff44050A30)])\n    ))")
 
-    def test_build_hook_runs_forge_only_inside_a840_safe_pipeline(self):
+    def test_build_hook_uses_the_context_aware_fixer_and_a840_audit(self):
         hook = (ROOT / "patches/common/apply_common.sh").read_text()
         self.assertIn('if [[ "${A840V2_SAFE_PIPELINE:-0}" == "1" ]]; then', hook)
-        self.assertIn('if [[ "$A840_VARIANT" == "gen8-universal-plus" ]]; then', hook)
-        self.assertIn('fix-concurrent-binning --mesa-dir', hook)
-        self.assertIn('--output \"$AUDIT_DIR/a840-forge-audit.json\"', hook)
+        self.assertIn('fix_concurrent_binning.py', hook)
+        self.assertIn('audit_a840.py', hook)
+        self.assertIn('--require-a840-optin', hook)
         self.assertIn('apply_common_legacy.sh', hook)
 
     def test_audit_blocks_unconditional_override_then_passes_after_exact_fix(self):
