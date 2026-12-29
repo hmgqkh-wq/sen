@@ -17,12 +17,17 @@ on:
           - gen8-no-shuffle
           - gen8-full
           - gen8-universal-plus
+      a840_ubo_coalesce_64:
+        description: "Experimental A840-only 64-byte UBO range coalescing (default off)"
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: a840v2-build-${{ github.ref }}-${{ inputs.variant }}
+  group: a840v2-build-${{ github.ref }}-${{ inputs.variant }}-${{ inputs.a840_ubo_coalesce_64 }}
   cancel-in-progress: false
 
 jobs:
@@ -32,6 +37,7 @@ jobs:
 
     env:
       A840_VARIANT: ${{ inputs.variant }}
+      A840_UBO_COALESCE_64: ${{ inputs.a840_ubo_coalesce_64 }}
       BUILD_VERSION: ${{ github.run_number }}
       MESA_COMMIT: 6bdce2d3e53f35b3bed209688bffe83c0757b272
       ANDROID_API: "34"
@@ -41,7 +47,7 @@ jobs:
       WORK_ROOT: ${{ github.workspace }}/turnip_workdir
       MESA_SOURCE_DIR: ${{ github.workspace }}/turnip_workdir/mesa
       ANDROID_NDK_ROOT: ${{ github.workspace }}/turnip_workdir/android-ndk-r29
-      A840_BUILD_DIR: ${{ github.workspace }}/turnip_workdir/build-a840v2-${{ inputs.variant }}
+      A840_BUILD_DIR: ${{ github.workspace }}/turnip_workdir/build-a840v2-${{ inputs.variant }}-${{ inputs.a840_ubo_coalesce_64 }}
       A840_OUTPUT_DIR: ${{ github.workspace }}/turnip_workdir/out
 
     steps:
@@ -158,7 +164,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Turnip-A840v2-${{ inputs.variant }}-Mesa6bdce2d-Build${{ github.run_number }}
+          name: Turnip-A840v2-${{ inputs.variant }}-UBO64-${{ inputs.a840_ubo_coalesce_64 }}-Mesa6bdce2d-Build${{ github.run_number }}
           path: |
             turnip_workdir/out/
           if-no-files-found: warn

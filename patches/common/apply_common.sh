@@ -4,7 +4,7 @@ set -Eeuo pipefail
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 # Only the explicitly selected A840v2 workflow enters the fail-closed patch path.
-# All old build workflows continue to use their original common patch logic.
+# All old build workflows continue to run the original common patch logic.
 if [[ "${A840V2_SAFE_PIPELINE:-0}" == "1" ]]; then
     : "${A840_VARIANT:?A840_VARIANT is required for the A840v2 safe patch path}"
     [[ $# -eq 1 ]] || {
@@ -23,6 +23,20 @@ if [[ "${A840V2_SAFE_PIPELINE:-0}" == "1" ]]; then
         REQUIRE_A840_OPTIN=(--require-a840-optin)
     else
         REQUIRE_A840_OPTIN=()
+    fi
+
+    # Optional, isolated A840-only compiler candidate. The default workflow
+    # keeps the stable universal-plus code path unchanged.
+    if [[ "${A840_UBO_COALESCE_64:-false}" == "true" || "${A840_UBO_COALESCE_64:-0}" == "1" ]]; then
+        [[ "$A840_VARIANT" == "gen8-universal-plus" ]] || {
+            echo "[A840v2][FATAL] A840_UBO_COALESCE_64 requires gen8-universal-plus" >&2
+            exit 2
+        }
+        python3 "$FORGE_DIR/apply_ubo_candidate.py" \
+            --project-root "$HERE/../.." \
+            --mesa-dir "$MESA_DIR" \
+            --variant "$A840_VARIANT" \
+            --report "${A840_OUTPUT_DIR:-$PWD}/a840-ubo64-candidate.json"
     fi
 
     AUDIT_DIR="${A840_OUTPUT_DIR:-$PWD}"
