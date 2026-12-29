@@ -17,7 +17,10 @@ if [[ "${A840V2_SAFE_PIPELINE:-0}" == "1" ]]; then
 
     FORGE="$HERE/../../performance/a840-forge/forge.py"
     if [[ "$A840_VARIANT" == "gen8-universal-plus" ]]; then
-        python3 "$FORGE" fix-concurrent-binning --mesa-dir "$MESA_DIR"
+        # Replaces the old `fix-concurrent-binning --mesa-dir` path: its generated
+        # tu_CreateDevice code used the wrong local names (device/instance).
+        FIXER="$HERE/../../performance/a840-forge/fix_concurrent_binning.py"
+        python3 "$FIXER" --mesa-dir "$MESA_DIR"
     fi
 
     AUDIT_DIR="${A840_OUTPUT_DIR:-$PWD}"
