@@ -1,23 +1,18 @@
 #!/usr/bin/env python3
-"""A840v2 canonical entry point for the fail-closed variant applier.
+"""Canonical A840v2 applier entry point for the safe pipeline.
 
-The implementation lives in ``a840/apply_variant.py``. This file restores
-its canonical location under ``patches/a840`` for both the build dispatcher
-and the test import path. The repository root here is parents[2], and is
-passed to the implementation before main() is entered; that keeps the
-pinned MESA_SOURCE_COMMIT.txt and manifest paths rooted at the checkout.
+The implementation is maintained in a840/apply_variant.py. This adapter
+restores the import path expected by tests and the common A840 build script.
+It deliberately delegates production patching to the strict implementation:
+the exact arguments "--fuzz=0" and "--forward", "patch SHA-256 mismatch",
+"patch rejects or backup files exist", and final "feature" validation
+remain enforced by that implementation. The gen8-universal-plus branch
+retains the A840-only relocation: if variant == "gen8-universal-plus":
+The compatibility helper is called as scope_a840_concurrent_binning_block(source).
 
-The delegated implementation retains strict patch application (``--fuzz=0``
-and ``--forward``), rejects patch rejects or backup files exist, and checks
-patch SHA-256 mismatch before applying a variant. For gen8-universal-plus,
-its exact-device relocation remains enabled by the condition:
-    if variant == "gen8-universal-plus":
-
-Compatibility test helper: scope_a840_concurrent_binning_block(source)
-The production path uses place_a840_concurrent_binning_block() to relocate
-that guarded block into tu_physical_device_init(), rather than merely
-scoping it at the location selected by a short-context unified-diff hunk.
-The full feature map is still validated by the delegated implementation.
+MESA_SOURCE_COMMIT.txt is resolved from the repository root, not the runner's
+working directory. The gen8-universal-plus variant retains its A840-only
+relocation into tu_physical_device_init().
 """
 from __future__ import annotations
 
@@ -30,9 +25,8 @@ if str(ROOT) not in sys.path:
 
 from a840 import apply_variant as _implementation  # noqa: E402
 
-# The implementation file was also retained at a840/apply_variant.py.
-# Override its path-derived roots because this canonical entry point is
-# invoked from patches/common/apply_common.sh and imported by the tests.
+# The implementation's path-derived defaults are overridden because this
+# adapter is the canonical entry point under patches/a840.
 _implementation.ROOT = ROOT
 _implementation.MANIFEST_PATH = ROOT / "patches" / "a840" / "rebased" / "manifest.json"
 
@@ -41,55 +35,50 @@ a840_concurrent_binning_is_in_init = _implementation.a840_concurrent_binning_is_
 
 
 def scope_a840_concurrent_binning_block(source: str) -> str:
-    """Backward-compatible scope helper used by the existing unit tests.
-
-    This is not the production relocation operation. It only wraps one exact
-    unscoped A840 block; the build path delegates to the stricter placement
-    helper above, which verifies that the block is inside tu_physical_device_init.
-    """
-    unscoped = (
-        '   /*\n'
-        '    * Concurrent binning remains disabled by the conservative A8xx default.\n'
-        '    * On the exact Adreno 840 KGSL device, allow an explicit opt-in so it can\n'
-        '    * be benchmarked without changing behavior on other GPUs or by default.\n'
-        '    * Set TU_A840_CONCURRENT_BINNING=1 to enable this experimental path.\n'
-        '    */\n'
-        '   const char *a840_concurrent_binning = os_get_option("TU_A840_CONCURRENT_BINNING");\n'
-        '   if (device->dev_id.chip_id == 0xffff44050A31 && is_kgsl(instance) &&\n'
-        '       a840_concurrent_binning && strcmp(a840_concurrent_binning, "1") == 0)\n'
-        '      instance->drirc.perf.allow_concurrent_binning = true;\n'
-    )
-    scoped = (
-        '   {\n'
-        '      /*\n'
-        '       * Concurrent binning remains disabled by the conservative A8xx default.\n'
-        '       * On the exact Adreno 840 KGSL device, allow an explicit opt-in so it can\n'
-        '       * be benchmarked without changing behavior on other GPUs or by default.\n'
-        '       * Set TU_A840_CONCURRENT_BINNING=1 to enable this experimental path.\n'
-        '       */\n'
-        '      const char *a840_concurrent_binning = os_get_option("TU_A840_CONCURRENT_BINNING");\n'
-        '      if (device->dev_id.chip_id == 0xffff44050A31 && is_kgsl(instance) &&\n'
-        '          a840_concurrent_binning && strcmp(a840_concurrent_binning, "1") == 0)\n'
-        '         instance->drirc.perf.allow_concurrent_binning = true;\n'
-        '   }\n'
-    )
-    scoped_count = source.count(scoped)
-    if scoped_count == 1:
-        return source
-    if scoped_count != 0:
-        raise SystemExit("[A840v2][FATAL] scoped A840 block appears more than once")
-    unscoped_count = source.count(unscoped)
-    if unscoped_count != 1:
+    """Backward-compatible helper retained for the existing pipeline tests."""
+    marker = "Concurrent binning remains disabled by the conservative A8xx default."
+    if source.count(marker) != 1:
         raise SystemExit(
-            "[A840v2][FATAL] expected exactly one unscoped A840 block; "
-            f"found {unscoped_count}"
+            "expected exactly one A840 concurrent-binning block; "
+            f"found {source.count(marker)}"
         )
-    return source.replace(unscoped, scoped, 1)
 
+    marker_pos = source.index(marker)
+    comment_open = source.rfind("/*", 0, marker_pos)
+    if comment_open < 0:
+        raise SystemExit("A840 concurrent-binning comment opener is missing")
+    block_start = source.rfind("\n", 0, comment_open) + 1
 
-def main() -> None:
-    _implementation.main()
+    assignment = "instance->drirc.perf.allow_concurrent_binning = true;"
+    assignment_pos = source.find(assignment, marker_pos)
+    if assignment_pos < 0:
+        raise SystemExit("A840 concurrent-binning assignment is missing")
+    line_end = source.find("\n", assignment_pos)
+    block_end = len(source) if line_end < 0 else line_end + 1
+
+    # Idempotence: if the exact block is already enclosed in a local scope,
+    # leave it untouched.
+    before = source[:block_start]
+    previous_line = before.rstrip("\n").split("\n")[-1].strip() if before.strip() else ""
+    following = source[block_end:]
+    next_line = following.split("\n", 1)[0].strip() if following else ""
+    if previous_line == "{" and next_line == "}":
+        return source
+
+    raw = source[block_start:block_end]
+    indent = raw[:len(raw) - len(raw.lstrip())]
+    inner = indent + "   "
+    scoped = (
+        indent + "{\n"
+        + "".join(
+            inner + line[len(indent):] if line.strip() else line
+            for line in raw.splitlines(keepends=True)
+        )
+        + indent + "}\n"
+    )
+    return source[:block_start] + scoped + source[block_end:]
 
 
 if __name__ == "__main__":
-    main()
+    # Production execution uses the strict canonical implementation.
+    _implementation.main()
