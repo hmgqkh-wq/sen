@@ -62,6 +62,13 @@ if [[ "${A840V2_SAFE_PIPELINE:-0}" == "1" ]]; then
         python3 "$FORGE_DIR/optimize_a840_gmem_lifetime.py" --mesa-dir "$MESA_DIR"
     fi
 
+    # Compare deterministic A840 attachment-allocation orders after all selected
+    # GMEM allocator candidates have installed their final tu_gmem_alloc API.
+    if [[ "${A840_GMEM_MAXIMIZE:-false}" == "true" || "${A840_GMEM_MAXIMIZE:-0}" == "1" || \
+          "${A840_GMEM_LIFETIME_ALIAS:-false}" == "true" || "${A840_GMEM_LIFETIME_ALIAS:-0}" == "1" ]]; then
+        python3 "$FORGE_DIR/apply_a840_gmem_packing.py" --mesa-dir "$MESA_DIR"
+    fi
+
     AUDIT_DIR="${A840_OUTPUT_DIR:-$PWD}"
     mkdir -p "$AUDIT_DIR"
     python3 "$FORGE_DIR/audit_a840.py" \
