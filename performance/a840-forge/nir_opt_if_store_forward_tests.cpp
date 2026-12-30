@@ -22,16 +22,16 @@ TEST_F(nir_opt_if_store_forward_test, forwards_structurally_equal_branch_offsets
 
    nir_push_if(b, nir_imm_true(b));
    nir_def *then_offset = nir_iadd_imm(b, index, 16);
-   nir_store_ssbo(b, nir_imm_int(b, 11), buffer, then_offset, .align_mul = 4);
+   nir_store_ssbo(b, nir_imm_int(b, 11), buffer, then_offset);
 
    nir_push_else(b, NULL);
    nir_def *else_offset = nir_iadd_imm(b, index, 16);
-   nir_store_ssbo(b, nir_imm_int(b, 22), buffer, else_offset, .align_mul = 4);
+   nir_store_ssbo(b, nir_imm_int(b, 22), buffer, else_offset);
    nir_pop_if(b, NULL);
 
    /* The merge block recomputes the same address instead of reusing either SSA value. */
    nir_def *load_offset = nir_iadd_imm(b, index, 16);
-   nir_def *loaded = nir_load_ssbo(b, 1, 32, buffer, load_offset, .align_mul = 4);
+   nir_def *loaded = nir_load_ssbo(b, 1, 32, buffer, load_offset);
    nir_def *use = nir_iadd(b, loaded, nir_imm_int(b, 1));
 
    nir_validate_shader(b->shader, "before store forwarding");
@@ -50,16 +50,16 @@ TEST_F(nir_opt_if_store_forward_test, rejects_different_address_expression)
 
    nir_push_if(b, nir_imm_true(b));
    nir_def *then_offset = nir_ineg(b, nir_iadd_imm(b, index, 16));
-   nir_store_ssbo(b, nir_imm_int(b, 11), buffer, then_offset, .align_mul = 4);
+   nir_store_ssbo(b, nir_imm_int(b, 11), buffer, then_offset);
 
    nir_push_else(b, NULL);
    nir_def *else_offset = nir_ineg(b, nir_iadd_imm(b, index, 16));
-   nir_store_ssbo(b, nir_imm_int(b, 22), buffer, else_offset, .align_mul = 4);
+   nir_store_ssbo(b, nir_imm_int(b, 22), buffer, else_offset);
    nir_pop_if(b, NULL);
 
    /* Same opcode and SSA inputs, but a different source modifier means a different address. */
    nir_def *load_offset = nir_iadd_imm(b, index, 16);
-   nir_def *loaded = nir_load_ssbo(b, 1, 32, buffer, load_offset, .align_mul = 4);
+   nir_def *loaded = nir_load_ssbo(b, 1, 32, buffer, load_offset);
    nir_def *use = nir_iadd(b, loaded, nir_imm_int(b, 1));
 
    nir_validate_shader(b->shader, "before store forwarding");
@@ -79,16 +79,16 @@ TEST_F(nir_opt_if_store_forward_test, skips_sysval_intrinsic_without_memory_acce
    nir_def *offset_else = nir_iadd_imm(b, index, 16);
 
    nir_push_if(b, nir_imm_true(b));
-   nir_store_ssbo(b, nir_imm_int(b, 11), buffer, offset_then, .align_mul = 4);
+   nir_store_ssbo(b, nir_imm_int(b, 11), buffer, offset_then);
    nir_push_else(b, NULL);
-   nir_store_ssbo(b, nir_imm_int(b, 22), buffer, offset_else, .align_mul = 4);
+   nir_store_ssbo(b, nir_imm_int(b, 22), buffer, offset_else);
    nir_pop_if(b, NULL);
 
    /* A scalar 32-bit sysval has no memory-access metadata. It must be ignored. */
    nir_def *unrelated = nir_load_local_invocation_index(b);
    (void)unrelated;
    nir_def *load_offset = nir_iadd_imm(b, index, 16);
-   nir_def *loaded = nir_load_ssbo(b, 1, 32, buffer, load_offset, .align_mul = 4);
+   nir_def *loaded = nir_load_ssbo(b, 1, 32, buffer, load_offset);
    nir_def *use = nir_iadd(b, loaded, nir_imm_int(b, 1));
 
    nir_validate_shader(b->shader, "before store forwarding");
@@ -107,13 +107,14 @@ TEST_F(nir_opt_if_store_forward_test, rejects_volatile_load)
    nir_def *offset = nir_imm_int(b, 0);
 
    nir_push_if(b, nir_imm_true(b));
-   nir_store_ssbo(b, nir_imm_int(b, 11), buffer, offset, .align_mul = 4);
+   nir_store_ssbo(b, nir_imm_int(b, 11), buffer, offset);
    nir_push_else(b, NULL);
-   nir_store_ssbo(b, nir_imm_int(b, 22), buffer, offset, .align_mul = 4);
+   nir_store_ssbo(b, nir_imm_int(b, 22), buffer, offset);
    nir_pop_if(b, NULL);
 
-   nir_def *loaded = nir_load_ssbo(b, 1, 32, buffer, offset,
-                                   .access = ACCESS_VOLATILE, .align_mul = 4);
+   nir_def *loaded = nir_load_ssbo(b, 1, 32, buffer, offset);
+   nir_intrinsic_instr *load = nir_instr_as_intrinsic(nir_def_instr(loaded));
+   nir_intrinsic_set_access(load, ACCESS_VOLATILE);
    nir_def *use = nir_iadd(b, loaded, nir_imm_int(b, 1));
 
    nir_validate_shader(b->shader, "before store forwarding");

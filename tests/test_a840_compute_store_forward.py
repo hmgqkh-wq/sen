@@ -80,6 +80,13 @@ class ComputeStoreForwardTests(unittest.TestCase):
         with self.assertRaises(module.ApplyError):
             module._patch_ir3_source(source)
 
+    def test_native_nir_cpp_uses_cxx_compatible_intrinsic_metadata(self):
+        source = (ROOT / "performance/a840-forge/nir_opt_if_store_forward_tests.cpp").read_text()
+        self.assertNotIn(".align_mul =", source)
+        self.assertNotIn(".access =", source)
+        self.assertIn("nir_intrinsic_set_access(load, ACCESS_VOLATILE);", source)
+
+
     def test_refuses_ambiguous_native_nir_test_anchor(self):
         with tempfile.TemporaryDirectory() as temp:
             mesa = self._mesa(Path(temp))
