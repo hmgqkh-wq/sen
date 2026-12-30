@@ -46,6 +46,17 @@ def _candidate_costs(requests: list[tuple[int, int, int]]) -> tuple[int, int, in
 
 
 class A840GmemPackingTests(unittest.TestCase):
+    def test_request_loop_matches_pinned_mesa_source(self):
+        pinned = (ROOT / "tests/fixtures/a840_gmem_request_loop_6bdce2d3.txt").read_text(
+            encoding="utf-8"
+        ).rstrip("\n")
+        self.assertEqual(MODULE.ORIGINAL_REQUEST_LOOP.rstrip("\n"), pinned)
+        lifetime_loop = MODULE._with_lifetime_promotion(pinned)
+        fixture = "/* " + MODULE.LIFETIME_MARKER + " */\n" + lifetime_loop
+        patched = MODULE.patch_source(fixture)
+        self.assertIn("candidate_promotion_count", patched)
+        self.assertEqual(MODULE.patch_source(patched), patched)
+
     def test_patch_is_exact_idempotent_and_requires_a_gmem_candidate(self):
         fixture = "/* " + MODULE.GMEM_MARKER + " */\n" + MODULE.ORIGINAL_REQUEST_LOOP
         patched = MODULE.patch_source(fixture)

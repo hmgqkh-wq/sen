@@ -22,8 +22,8 @@ static void
 tu_render_pass_gmem_config(struct tu_render_pass *pass,
                            const struct tu_physical_device *phys_dev)
 {
-   STACK_ARRAY(struct tu_gmem_alloc, gmem_alloc, 2 * pass->attachment_count);
-   STACK_ARRAY(struct tu_gmem_alloc *, att_gmem_alloc, 2 * pass->attachment_count);
+   STACK_ARRAY(struct tu_gmem_alloc_slot, gmem_alloc, 2 * pass->attachment_count);
+   STACK_ARRAY(struct tu_gmem_alloc_slot *, att_gmem_alloc, 2 * pass->attachment_count);
 
    for (uint32_t i = 0; i < pass->attachment_count; i++) {
       struct tu_render_pass_attachment *att = &pass->attachments[i];
@@ -101,8 +101,7 @@ class A840GmemLifetimeTests(unittest.TestCase):
         compiler = shutil.which("c++") or shutil.which("g++") or shutil.which("clang++")
         if not compiler:
             self.skipTest("no C++ compiler is available")
-        allocator_cpp = MODULE.NEW_ALLOCATOR.replace("struct tu_gmem_alloc", "struct tu_gmem_alloc_slot")
-        code = CPP_PREFIX + allocator_cpp + CPP_MAIN
+        code = CPP_PREFIX + MODULE.NEW_ALLOCATOR + CPP_MAIN
         with tempfile.TemporaryDirectory(prefix="a840-gmem-lifetime-") as directory:
             source = Path(directory) / "allocator.cc"
             binary = Path(directory) / "allocator"

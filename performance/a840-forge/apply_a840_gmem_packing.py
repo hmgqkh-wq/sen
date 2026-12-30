@@ -25,7 +25,7 @@ ORIGINAL_REQUEST_LOOP = '''      for (uint32_t i = 0; i < pass->attachment_count
          if (att->gmem) {
             att_gmem_alloc[i * 2] =
                tu_gmem_alloc(gmem_alloc, &num_gmem_alloc, att->cpp,
-                            att->first_subpass_idx, att->last_subpass_idx);
+                           att->first_subpass_idx, att->last_subpass_idx);
 
             /* take into account the separate stencil: */
             if (att->format == VK_FORMAT_D32_SFLOAT_S8_UINT) {
@@ -66,7 +66,7 @@ REPLACEMENT_REQUEST_LOOP = '''      /* A840 FORGE: A840 multi-order GMEM lifetim
          if (att->gmem) {
             att_gmem_alloc[i * 2] =
                tu_gmem_alloc(gmem_alloc, &num_gmem_alloc, att->cpp,
-                            att->first_subpass_idx, att->last_subpass_idx);
+                           att->first_subpass_idx, att->last_subpass_idx);
             a840_requests[a840_request_count++] = {
                i * 2, att->cpp, att->first_subpass_idx, att->last_subpass_idx
             };
