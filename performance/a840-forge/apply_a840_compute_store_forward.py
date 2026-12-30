@@ -11,8 +11,8 @@ ROOT = Path(__file__).resolve().parents[2]
 NIR_SOURCE = Path("performance/a840-forge/nir_opt_if_store_forward.c")
 IR3_HOOK = "OPT(s, nir_opt_if_store_forward)"
 INITIAL_OPTIMIZE = re.compile(
-    r"(?m)^(?P<indent>[ \\t]*)struct ir3_optimize_options optimize_options = \\{\\};\\n"
-    r"(?P=indent)ir3_optimize_loop\\(compiler, &optimize_options, s\\);\\n"
+    r"(?m)^(?P<indent>[ \t]*)struct ir3_optimize_options optimize_options = \{\};\n"
+    r"(?P=indent)ir3_optimize_loop\(compiler, &optimize_options, s\);\n"
 )
 
 class ApplyError(RuntimeError):
@@ -84,10 +84,10 @@ def _patch_ir3_source(source: str) -> str:
     indent = match.group("indent")
     child = indent + "   "
     insertion = (
-        f"{indent}if (s->info.stage == MESA_SHADER_COMPUTE || s->info.stage == MESA_SHADER_KERNEL) {{\\n"
-        f"{child}if (OPT(s, nir_opt_if_store_forward))\\n"
-        f"{child}   ir3_optimize_loop(compiler, &optimize_options, s);\\n"
-        f"{indent}}}\\n"
+        f"{indent}if (s->info.stage == MESA_SHADER_COMPUTE || s->info.stage == MESA_SHADER_KERNEL) {{\n"
+        f"{child}if (OPT(s, nir_opt_if_store_forward))\n"
+        f"{child}   ir3_optimize_loop(compiler, &optimize_options, s);\n"
+        f"{indent}}}\n"
     )
     updated = source[:match.end()] + insertion + source[match.end():]
     if updated.count(IR3_HOOK) != 1:
@@ -100,7 +100,7 @@ def _install_ir3_hook(mesa: Path) -> None:
     updated = _patch_ir3_source(source)
     if updated != source:
         path.write_text(updated, encoding="utf-8")
-        print("[A840-FORGE] IR3 store-forward hook inserted after runtime unroll")
+        print("[A840-FORGE] IR3 store-forward hook inserted after initial optimization loop")
 
 def validate(mesa: Path) -> None:
     header = (mesa / "src/compiler/nir/nir.h").read_text(encoding="utf-8")

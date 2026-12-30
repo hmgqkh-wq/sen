@@ -27,10 +27,10 @@ class ComputeStoreForwardTests(unittest.TestCase):
             "bool nir_opt_intrinsics(nir_shader *shader);\n\n",
             encoding="utf-8")
         (root / "src/freedreno/ir3/ir3_nir.c").write_text(
-            "void ir3_finalize_nir() {\\n"
-            "   struct ir3_optimize_options optimize_options = {};\\n"
-            "   ir3_optimize_loop(compiler, &optimize_options, s);\\n"
-            "}\\n",
+            "void ir3_finalize_nir() {\n"
+            "   struct ir3_optimize_options optimize_options = {};\n"
+            "   ir3_optimize_loop(compiler, &optimize_options, s);\n"
+            "}\n",
             encoding="utf-8")
         return root
 
@@ -62,7 +62,7 @@ class ComputeStoreForwardTests(unittest.TestCase):
                 module._install_nir_pass(mesa)
 
     def test_refuses_missing_initial_optimizer_anchor(self):
-        source = "void ir3_finalize_nir() {\\n}\\n"
+        source = "void ir3_finalize_nir() {\n}\n"
         with self.assertRaises(module.ApplyError):
             module._patch_ir3_source(source)
 
