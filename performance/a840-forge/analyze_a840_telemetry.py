@@ -43,6 +43,7 @@ def _distribution(values: list[int]) -> dict[str, int | None]:
 
 def parse_log(content: str) -> dict:
     passes: dict[str, dict] = {}
+    seen_samples: set[tuple[str, int]] = set()
     for line in content.splitlines():
         header = HEADER_RE.search(line)
         if header:
@@ -65,6 +66,10 @@ def parse_log(content: str) -> dict:
         if stat:
             s = stat.groupdict()
             key = s["hash"].lower()
+            sample_key = (key, int(s["sample"]))
+            if sample_key in seen_samples:
+                continue
+            seen_samples.add(sample_key)
             item = passes.setdefault(key, {"hash": key, "samples": [], "mode_counts": defaultdict(int)})
             sample = {
                 "sample": int(s["sample"]),

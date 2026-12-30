@@ -13,12 +13,31 @@ from pathlib import Path
 import sys
 
 RELATIVE_PATH = Path("src/freedreno/vulkan/tu_autotune.cc")
-MARKER = "A840 FORGE: low-overhead render-pass telemetry v1"
+MARKER = "A840 FORGE: low-overhead render-pass telemetry v2 (dual sink)"
 
 HELPER_ANCHOR = "/** Configuration **/"
-HELPER = '''/* A840 FORGE: low-overhead render-pass telemetry v1
- * Opt-in only. Uses the GPU timestamps already emitted by Turnip autotune.
+INCLUDE_ANCHOR = "#include <atomic>\n"
+INCLUDE_REPLACEMENT = "#include <atomic>\n#include <cstdarg>\n#include <cstdio>\n"
+HELPER = '''/* A840 FORGE: low-overhead render-pass telemetry v2 (dual sink)
+ * Opt-in only. Reuses existing Turnip GPU timestamps and mirrors records to stderr.
  */
+static void
+a840_telemetry_log(const char *format, ...)
+{
+   char message[768];
+   va_list args;
+   va_start(args, format);
+   const int result = vsnprintf(message, sizeof(message), format, args);
+   va_end(args);
+   if (result < 0)
+      return;
+
+   message[sizeof(message) - 1] = 0;
+   mesa_logi("%s", message);
+   fprintf(stderr, "%s\\n", message);
+   fflush(stderr);
+}
+
 static bool
 a840_telemetry_is_enabled(const struct tu_device *device)
 {
@@ -27,8 +46,20 @@ a840_telemetry_is_enabled(const struct tu_device *device)
       return value && std::string_view(value) == "1";
    }();
 
-   return requested && device && device->physical_device &&
-          device->physical_device->dev_id.chip_id == 0xffff44050A31;
+   const bool enabled = requested && device && device->physical_device &&
+                        device->physical_device->dev_id.chip_id == 0xffff44050A31;
+   if (enabled) {
+      static std::atomic<bool> active_logged { false };
+      bool expected = false;
+      if (active_logged.compare_exchange_strong(expected, true, std::memory_order_relaxed)) {
+         const char *genome = os_get_option("TU_A840_WORKLOAD_GENOME");
+         const char *algo = os_get_option("TU_AUTOTUNE_ALGO");
+         const char *flags = os_get_option("TU_AUTOTUNE_FLAGS");
+         a840_telemetry_log("[A840-FORGE][ACTIVE] chip_id=0xffff44050A31 telemetry=1 workload_genome=%s autotune_algo=%s autotune_flags=%s sink=mesa+stderr",
+                            genome ? genome : "unset", algo ? algo : "unset", flags ? flags : "unset");
+      }
+   }
+   return enabled;
 }
 
 '''
@@ -44,7 +75,7 @@ HEADER_REPLACEMENT = HEADER_ANCHOR + '''   if (a840_telemetry_is_enabled(cmd_buf
       if (history.a840_telemetry_header_emitted.compare_exchange_strong(
              expected, true, std::memory_order_relaxed)) {
          const VkExtent2D &extent = cmd_state->render_areas[0].extent;
-         mesa_logi("[A840-FORGE][RP] hash=%016" PRIx64
+         a840_telemetry_log("[A840-FORGE][RP] hash=%016" PRIx64
                    " area=%ux%u fb=%ux%u attachments=%u subpasses=%u views=%u draws=%u"
                    " gmem_pixels=%u/%u gmem_bpp=%u sysmem_bpp=%u",
                    history.hash, extent.width, extent.height, framebuffer->width, framebuffer->height,
@@ -91,7 +122,7 @@ PROCESS_NEW = '''      if (entry_config.test(metric_flag::TS)) {
          if (a840_telemetry_is_enabled(at.device)) {
             const uint32_t sample = a840_telemetry_sample_count.fetch_add(1, std::memory_order_relaxed) + 1;
             if (sample == 1 || (sample % 32) == 0) {
-               mesa_logi("[A840-FORGE][RPSTAT] hash=%016" PRIx64
+               a840_telemetry_log("[A840-FORGE][RPSTAT] hash=%016" PRIx64
                          " sample=%u mode=%s gpu_rp_us=%" PRIu64
                          " draws=%u tiles=%u gmem_avg_us=%" PRIu64 " gmem_samples=%zu"
                          " sysmem_avg_us=%" PRIu64 " sysmem_samples=%zu",
@@ -118,6 +149,14 @@ def patch_source(source: str) -> str:
             "[A840-FORGE][RPSTAT]",
             "sample % 32",
             "entry.get_rp_duration()",
+        "a840_telemetry_log",
+        "[A840-FORGE][ACTIVE]",
+        "#include <cstdarg>",
+        "#include <cstdio>",
+            "a840_telemetry_log",
+            "[A840-FORGE][ACTIVE]",
+            "#include <cstdarg>",
+            "#include <cstdio>",
         )
         missing = [item for item in required if item not in source]
         if source.count(MARKER) != 1 or missing:
@@ -131,6 +170,7 @@ def patch_source(source: str) -> str:
         raise RuntimeError("partial A840 telemetry code exists without its unique marker")
 
     for anchor, replacement, label in (
+        (INCLUDE_ANCHOR, INCLUDE_REPLACEMENT, "stderr telemetry headers"),
         (HELPER_ANCHOR, HELPER + HELPER_ANCHOR, "runtime A840 guard"),
         (FIELD_ANCHOR, FIELD_REPLACEMENT, "render-pass telemetry state"),
         (HEADER_ANCHOR, HEADER_REPLACEMENT, "render-pass descriptor log"),

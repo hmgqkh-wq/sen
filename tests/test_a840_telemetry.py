@@ -53,6 +53,11 @@ class A840TelemetryInstallTests(unittest.TestCase):
         self.assertIn("device->physical_device->dev_id.chip_id == 0xffff44050A31", patched)
         self.assertIn("[A840-FORGE][RP]", patched)
         self.assertIn("[A840-FORGE][RPSTAT]", patched)
+        self.assertIn("[A840-FORGE][ACTIVE]", patched)
+        self.assertIn("a840_telemetry_log", patched)
+        self.assertIn('fprintf(stderr, "%s\\n", message)', patched)
+        self.assertIn("#include <cstdarg>", patched)
+        self.assertIn("#include <cstdio>", patched)
         self.assertIn("sample % 32", patched)
         self.assertEqual(INSTALL.patch_source(patched), patched)
 
@@ -86,6 +91,12 @@ I/Mesa: [A840-FORGE][RPSTAT] hash=00000000000000ab sample=32 mode=SYSMEM gpu_rp_
         self.assertEqual(item["descriptor"]["render_area"], [1920, 1080])
         self.assertEqual(item["mode_summary"]["GMEM"]["gpu_rp_us"]["median"], 100)
         self.assertEqual(item["mode_summary"]["SYSMEM"]["gpu_rp_us"]["median"], 120)
+
+    def test_duplicate_dual_sink_records_are_counted_once(self):
+        line = "I/Mesa: [A840-FORGE][RPSTAT] hash=00000000000000ab sample=1 mode=GMEM gpu_rp_us=100 draws=42 tiles=12 gmem_avg_us=100 gmem_samples=1 sysmem_avg_us=0 sysmem_samples=0"
+        report = ANALYZE.parse_log(line + "\n" + line + "\n")
+        self.assertEqual(report["gpu_timestamp_records"], 1)
+        self.assertEqual(report["passes"][0]["mode_summary"]["GMEM"]["records"], 1)
 
     def test_empty_log_is_valid(self):
         report = ANALYZE.parse_log("ordinary log without telemetry\n")
