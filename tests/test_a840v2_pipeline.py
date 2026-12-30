@@ -154,7 +154,10 @@ class A840v2PipelineTests(unittest.TestCase):
         self.assertIn("sha1sum --check", text)
         self.assertIn("A840_VARIANT", text)
         self.assertIn("actions/upload-artifact@v4", text)
-        self.assertNotRegex(text, r"(?m)^\s+push:")
+        self.assertIn("  push:\n    branches:\n      - A8xx", text)
+        self.assertIn("github.event_name == 'push' && 'gen8-universal-plus' || inputs.variant", text)
+        self.assertIn("github.event_name == 'push' && 'true' || inputs.a840_gmem_maximize", text)
+        self.assertIn("Snapshot patched A840 source for reproducible review", text)
 
     def test_all_build_scripts_have_shebangs_and_shell_mode(self):
         for name in ("build_turnip.sh", "build_turnip_legacy.sh", "build_turnip_a840.sh"):

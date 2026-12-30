@@ -114,7 +114,10 @@ class A840GmemAllocationTests(unittest.TestCase):
         common = (ROOT / "patches/common/apply_common.sh").read_text(encoding="utf-8")
         self.assertIn("a840_gmem_maximize:", workflow)
         self.assertIn("default: false", workflow)
-        self.assertIn("A840_GMEM_MAXIMIZE: ${{ inputs.a840_gmem_maximize }}", workflow)
+        self.assertIn("github.event_name == 'push' && 'true' || inputs.a840_gmem_maximize", workflow)
+        self.assertIn("github.event_name == 'push' && 'true' || inputs.a840_gmem_lifetime_alias", workflow)
+        self.assertIn("github.event_name == 'push' && 'false' || inputs.a840_ubo_coalesce_64", workflow)
+        self.assertIn("A840_GMEM_MAXIMIZE", workflow)
         self.assertIn("optimize_a840_gmem_alloc.py", common)
 
     def test_patched_cpp_compiles_and_preserves_non_a840_fallback(self):
