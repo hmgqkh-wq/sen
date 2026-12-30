@@ -14,6 +14,38 @@ assert SPEC and SPEC.loader
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
 
+SOURCE_FIXTURE = (
+    '#include "tu_image.h"\n'
+    + MODULE.OLD_ALLOCATOR
+    + """
+static void
+tu_render_pass_gmem_config(struct tu_render_pass *pass,
+                           const struct tu_physical_device *phys_dev)
+{
+   STACK_ARRAY(struct tu_gmem_alloc, gmem_alloc, 2 * pass->attachment_count);
+   STACK_ARRAY(struct tu_gmem_alloc *, att_gmem_alloc, 2 * pass->attachment_count);
+
+   for (uint32_t i = 0; i < pass->attachment_count; i++) {
+      struct tu_render_pass_attachment *att = &pass->attachments[i];
+      if (att->gmem) {
+            att_gmem_alloc[i * 2] =
+               tu_gmem_alloc(gmem_alloc, &num_gmem_alloc, att->cpp,
+                           att->first_subpass_idx, att->last_subpass_idx);
+
+            if (att->format == VK_FORMAT_D32_SFLOAT_S8_UINT) {
+               att_gmem_alloc[i * 2 + 1] =
+                  tu_gmem_alloc(gmem_alloc, &num_gmem_alloc, att->samples,
+                              att->first_subpass_idx, att->last_subpass_idx);
+            }
+      }
+   }
+   }
+out:
+   STACK_ARRAY_FINISH(gmem_alloc);
+}
+"""
+)
+
 CPP_PREFIX = r"""#include <algorithm>
 #include <cassert>
 #include <cstdint>
@@ -52,14 +84,18 @@ int main() {
 """
 
 class A840GmemLifetimeTests(unittest.TestCase):
-    def test_patch_source_anchors_match_reviewed_pinned_mesa(self):
-        workflow_path = ROOT / ".github/workflows/build-a840v2.yml"
-        common_path = ROOT / "patches/common/apply_common.sh"
-        workflow = workflow_path.read_text(encoding="utf-8")
-        common = common_path.read_text(encoding="utf-8")
-        self.assertIn("a840_gmem_lifetime_alias:", workflow)
-        self.assertIn("A840_GMEM_LIFETIME_ALIAS", common)
-        self.assertIn("optimize_a840_gmem_lifetime.py", common)
+    def test_patch_source_applies_all_pinned_anchors_and_is_idempotent(self):
+        patched = MODULE.patch_source(SOURCE_FIXTURE)
+        self.assertIn(MODULE.MARKER, patched)
+        self.assertEqual(patched.count("a840_lifetime_promotion, &a840_lifetime_promotion_count"), 2)
+        self.assertIn("[A840-FORGE][GMEM-LIFETIME]", patched)
+        self.assertEqual(MODULE.patch_source(patched), patched)
+
+    def test_patch_rejects_missing_or_duplicate_anchors(self):
+        with self.assertRaises(RuntimeError):
+            MODULE.patch_source(SOURCE_FIXTURE.replace("att->samples", "att->sample_count"))
+        with self.assertRaises(RuntimeError):
+            MODULE.patch_source(SOURCE_FIXTURE + SOURCE_FIXTURE)
 
     def test_cpp_allocator_lifetime_overlap_best_fit_and_fallback(self):
         compiler = shutil.which("c++") or shutil.which("g++") or shutil.which("clang++")
@@ -80,8 +116,10 @@ class A840GmemLifetimeTests(unittest.TestCase):
 
     def test_workflow_candidate_is_explicitly_opt_in(self):
         workflow = (ROOT / ".github/workflows/build-a840v2.yml").read_text(encoding="utf-8")
+        common = (ROOT / "patches/common/apply_common.sh").read_text(encoding="utf-8")
+        self.assertIn("a840_gmem_lifetime_alias:", workflow)
+        self.assertIn("A840_GMEM_LIFETIME_ALIAS", common)
         self.assertIn("default: false", workflow)
-        self.assertIn("A840_GMEM_LIFETIME_ALIAS", workflow)
 
 
 if __name__ == "__main__":
