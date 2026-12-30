@@ -138,7 +138,6 @@ if [[ "$A840_VARIANT" == "gen8-universal-plus" ]]; then
         -Dbuild-tests=true \
         -Dgallium-drivers=softpipe \
         -Dvulkan-drivers= \
-        -Ddri-drivers= \
         -Dplatforms= \
         -Dopengl=false \
         -Dgles1=false \
