@@ -109,6 +109,10 @@ def _candidate_costs(requests: list[tuple[int, int, int]]) -> tuple[int, int, in
 
 
 class A840GmemPackingTests(unittest.TestCase):
+    def test_patch_marker_matches_generated_source(self):
+        self.assertIn(MODULE.MARKER, MODULE.REPLACEMENT_REQUEST_LOOP)
+        self.assertEqual(MODULE.REPLACEMENT_REQUEST_LOOP.count(MODULE.MARKER), 1)
+
     def test_request_loop_matches_pinned_mesa_source(self):
         pinned = (ROOT / "tests/fixtures/a840_gmem_request_loop_6bdce2d3.txt").read_text(
             encoding="utf-8"

@@ -48,7 +48,7 @@ ORIGINAL_REQUEST_LOOP = '''      for (uint32_t i = 0; i < pass->attachment_count
       }
 '''
 
-REPLACEMENT_REQUEST_LOOP = '''      /* A840 FORGE: A840 multi-order GMEM lifetime packing v2
+REPLACEMENT_REQUEST_LOOP = '''      /* A840 FORGE: A840 multi-order GMEM lifetime packing v2 (exact interval optimizer)
        * Retain Mesa's original plan, then evaluate two deterministic orders.
        * Only a strict reduction in aggregate allocation cpp is accepted.
        */
