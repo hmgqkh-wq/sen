@@ -1,0 +1,6 @@
+/// Isolated formal-verification package for A840 candidate promotion.
+Package {
+    name: "a840-learning-policy"
+    toolchain: "0.0.28"
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}
