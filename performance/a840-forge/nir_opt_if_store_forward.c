@@ -42,12 +42,12 @@ defs_equal(nir_def *a, nir_def *b, unsigned depth)
          return false;
       for (unsigned i = 0; i < nir_op_infos[x->op].num_inputs; i++) {
          /*
-          * Source modifiers are part of the address expression. Ignoring
-          * abs/negate can make distinct effective addresses look identical.
+          * This pinned NIR API represents source modifiers as explicit ALU
+          * operations; nir_alu_src only carries the base SSA source and
+          * swizzle. Compare the complete swizzle and recursively compare
+          * each operand in order (not as a commutative expression).
           */
-         if (x->src[i].abs != y->src[i].abs ||
-             x->src[i].negate != y->src[i].negate ||
-             memcmp(x->src[i].swizzle, y->src[i].swizzle,
+         if (memcmp(x->src[i].swizzle, y->src[i].swizzle,
                     sizeof(x->src[i].swizzle)) ||
              !defs_equal(x->src[i].src.ssa, y->src[i].src.ssa, depth - 1))
             return false;
