@@ -127,6 +127,31 @@ export A840_VARIANT
 
 bash "$ROOT/patches/common/apply_common.sh" "$MESA_SOURCE_DIR"
 
+# Run Mesa's native NIR semantic regression suite against the exact patched source.
+# This is a host-side correctness gate, not an Adreno performance simulation.
+if [[ "$A840_VARIANT" == "gen8-universal-plus" ]]; then
+    HOST_NIR_TEST_BUILD_DIR="$WORK_ROOT/build-host-nir-tests"
+    rm -rf "$HOST_NIR_TEST_BUILD_DIR"
+    meson setup "$HOST_NIR_TEST_BUILD_DIR" "$MESA_SOURCE_DIR" \
+        --wrap-mode=nofallback \
+        --buildtype=debugoptimized \
+        -Dbuild-tests=true \
+        -Dgallium-drivers=softpipe \
+        -Dvulkan-drivers= \
+        -Ddri-drivers= \
+        -Dplatforms= \
+        -Dopengl=false \
+        -Dgles1=false \
+        -Dgles2=false \
+        -Dglx=disabled \
+        -Degl=disabled \
+        -Dgbm=disabled \
+        -Dllvm=disabled \
+        -Dzstd=disabled \
+        -Dzlib=enabled
+    meson test -C "$HOST_NIR_TEST_BUILD_DIR" nir_tests --print-errorlogs
+fi
+
 PATCH_SHA="$(python3 - "$ROOT" "$A840_VARIANT" <<'PY'
 import hashlib
 import json
@@ -157,6 +182,7 @@ if variant == "gen8-universal-plus":
         "performance/a840-forge/apply_a840_sage_policy.py",
         "performance/a840-forge/apply_a840_compute_store_forward.py",
         "performance/a840-forge/nir_opt_if_store_forward.c",
+        "performance/a840-forge/nir_opt_if_store_forward_tests.cpp",
         "performance/a840-forge/apply_a840_graphics_state.py",
         "performance/a840-forge/apply_ubo_candidate.py",
         "performance/a840-forge/optimize_a840_gmem_alloc.py",

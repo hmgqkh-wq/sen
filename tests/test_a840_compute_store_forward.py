@@ -16,10 +16,12 @@ class ComputeStoreForwardTests(unittest.TestCase):
     def _mesa(self, root: Path) -> Path:
         (root / "src/compiler/nir").mkdir(parents=True)
         (root / "src/freedreno/ir3").mkdir(parents=True)
+        (root / "src/compiler/nir/tests").mkdir(parents=True)
         (root / "src/compiler/nir/meson.build").write_text(
-            "  'nir_opt_gcm.c',\n  'nir_opt_idiv_const.c',\n"
-            "  'nir_opt_if.c',\n  'nir_opt_intrinsics.c',\n"
-            "  'nir_opt_large_constants.c',\n  'nir_opt_licm.c',\n",
+            "  'nir_opt_gcm.c',\\n  'nir_opt_idiv_const.c',\\n"
+            "  'nir_opt_if.c',\\n  'nir_opt_intrinsics.c',\\n"
+            "  'nir_opt_large_constants.c',\\n  'nir_opt_licm.c',\\n"
+            "          'tests/opt_if_tests.cpp',\\n",
             encoding="utf-8")
         (root / "src/compiler/nir/nir.h").write_text(
             "} nir_opt_if_options;\n\n"
@@ -49,6 +51,9 @@ class ComputeStoreForwardTests(unittest.TestCase):
             self.assertEqual((mesa / "src/compiler/nir/meson.build").read_text().count(
                 "  'nir_opt_if_store_forward.c',"), 1)
             self.assertTrue((mesa / "src/compiler/nir/nir_opt_if_store_forward.c").is_file())
+            self.assertTrue((mesa / "src/compiler/nir/tests/nir_opt_if_store_forward_tests.cpp").is_file())
+            self.assertEqual((mesa / "src/compiler/nir/meson.build").read_text().count(
+                "          'tests/nir_opt_if_store_forward_tests.cpp',"), 1)
             ir3 = (mesa / "src/freedreno/ir3/ir3_nir.c").read_text()
             self.assertEqual(ir3.count("OPT(s, nir_opt_if_store_forward)"), 1)
             self.assertLess(ir3.index("MESA_SHADER_COMPUTE"), ir3.index("OPT(s, nir_opt_if_store_forward)"))
@@ -69,6 +74,15 @@ class ComputeStoreForwardTests(unittest.TestCase):
         source = "void ir3_finalize_nir() {\n}\n"
         with self.assertRaises(module.ApplyError):
             module._patch_ir3_source(source)
+
+    def test_refuses_ambiguous_native_nir_test_anchor(self):
+        with tempfile.TemporaryDirectory() as temp:
+            mesa = self._mesa(Path(temp))
+            meson = mesa / "src/compiler/nir/meson.build"
+            meson.write_text(meson.read_text() + "          'tests/opt_if_tests.cpp',\\n")
+            with self.assertRaises(module.ApplyError):
+                module._install_nir_tests(mesa)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

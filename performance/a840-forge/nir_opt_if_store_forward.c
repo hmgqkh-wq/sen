@@ -35,10 +35,16 @@ defs_equal(nir_def *a, nir_def *b, unsigned depth)
 
    case nir_instr_type_alu: {
       nir_alu_instr *x = nir_instr_as_alu(ia), *y = nir_instr_as_alu(ib);
-      if (x->op != y->op)
+      if (x->op != y->op ||
+          x->no_signed_wrap != y->no_signed_wrap ||
+          x->no_unsigned_wrap != y->no_unsigned_wrap ||
+          x->fp_math_ctrl != y->fp_math_ctrl)
          return false;
       for (unsigned i = 0; i < nir_op_infos[x->op].num_inputs; i++) {
-         if (memcmp(x->src[i].swizzle, y->src[i].swizzle,
+         if (!x->src[i].src.is_ssa || !y->src[i].src.is_ssa ||
+             x->src[i].abs != y->src[i].abs ||
+             x->src[i].negate != y->src[i].negate ||
+             memcmp(x->src[i].swizzle, y->src[i].swizzle,
                     sizeof(x->src[i].swizzle)) ||
              !defs_equal(x->src[i].src.ssa, y->src[i].src.ssa, depth - 1))
             return false;
@@ -46,20 +52,13 @@ defs_equal(nir_def *a, nir_def *b, unsigned depth)
       return true;
    }
 
-   case nir_instr_type_intrinsic: {
-      nir_intrinsic_instr *x = nir_instr_as_intrinsic(ia);
-      nir_intrinsic_instr *y = nir_instr_as_intrinsic(ib);
-      const nir_intrinsic_info *info = &nir_intrinsic_infos[x->intrinsic];
-      if (x->intrinsic != y->intrinsic ||
-          !(info->flags & NIR_INTRINSIC_CAN_REORDER) ||
-          memcmp(x->const_index, y->const_index, sizeof(x->const_index)))
-         return false;
-      for (unsigned i = 0; i < info->num_srcs; i++) {
-         if (!defs_equal(x->src[i].ssa, y->src[i].ssa, depth - 1))
-            return false;
-      }
-      return true;
-   }
+   /*
+    * Non-identical intrinsics are deliberately not compared structurally.
+    * Reusing the exact same SSA definition is handled by the pointer-identity
+    * check above. For duplicated intrinsic definitions, hidden access and
+    * execution metadata can affect semantics; refusing the match is safer
+    * than trying to maintain an incomplete metadata whitelist.
+    */
 
    default:
       return false;

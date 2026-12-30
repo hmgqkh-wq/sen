@@ -9,6 +9,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 NIR_SOURCE = Path("performance/a840-forge/nir_opt_if_store_forward.c")
+NIR_TEST_SOURCE = Path("performance/a840-forge/nir_opt_if_store_forward_tests.cpp")
+NIR_TEST_ENTRY = "          'tests/nir_opt_if_store_forward_tests.cpp',"
+NIR_TEST_ANCHOR = "          'tests/opt_if_tests.cpp',"
 IR3_HOOK = "OPT(s, nir_opt_if_store_forward)"
 INITIAL_OPTIMIZE = re.compile(
     r"(?m)^(?P<indent>[ \t]*)struct ir3_optimize_options optimize_options = \{\};\n"
@@ -63,6 +66,33 @@ def _install_nir_pass(mesa: Path) -> None:
         meson_path.write_text(updated_meson, encoding="utf-8")
     print("[A840-FORGE] NIR store-forward pass source, declaration and Meson registration installed")
 
+def _install_nir_tests(mesa: Path) -> None:
+    meson_path = mesa / "src/compiler/nir/meson.build"
+    test_path = mesa / "src/compiler/nir/tests/nir_opt_if_store_forward_tests.cpp"
+    meson = meson_path.read_text(encoding="utf-8")
+    test_source = (ROOT / NIR_TEST_SOURCE).read_text(encoding="utf-8")
+
+    if test_path.exists() and test_path.read_text(encoding="utf-8") != test_source:
+        raise ApplyError("NIR store-forward test source exists with unexpected contents")
+    if meson.count(NIR_TEST_ENTRY) > 1:
+        raise ApplyError("NIR store-forward test Meson entry is duplicated")
+    if NIR_TEST_ENTRY not in meson and meson.count(NIR_TEST_ANCHOR) != 1:
+        raise ApplyError("cannot uniquely locate opt_if_tests.cpp in NIR test Meson list")
+
+    updated_meson = meson
+    if NIR_TEST_ENTRY not in meson:
+        updated_meson = meson.replace(NIR_TEST_ANCHOR,
+                                      NIR_TEST_ANCHOR + "\\n" + NIR_TEST_ENTRY, 1)
+
+    # Validate both destinations before changing either one.
+    if not test_path.exists():
+        test_path.parent.mkdir(parents=True, exist_ok=True)
+        test_path.write_text(test_source, encoding="utf-8")
+    if updated_meson != meson:
+        meson_path.write_text(updated_meson, encoding="utf-8")
+    print("[A840-FORGE] native NIR regression tests installed in nir_tests")
+
+
 def _patch_ir3_source(source: str) -> str:
     count = source.count(IR3_HOOK)
     if count == 1:
@@ -116,6 +146,8 @@ def validate(mesa: Path) -> None:
     prefix = ir3[fn:hook] if fn >= 0 and hook >= 0 else ""
     checks = {
         "NIR source": pass_src.is_file(),
+        "native NIR test source": (mesa / "src/compiler/nir/tests/nir_opt_if_store_forward_tests.cpp").is_file(),
+        "native NIR test registration": (mesa / "src/compiler/nir/meson.build").read_text(encoding="utf-8").count(NIR_TEST_ENTRY) == 1,
         "NIR declaration": header.count("bool nir_opt_if_store_forward(nir_shader *shader);") == 1,
         "Meson registration": meson.count("'nir_opt_if_store_forward.c',") == 1,
         "IR3 hook": ir3.count(IR3_HOOK) == 1,
@@ -153,6 +185,7 @@ def apply(mesa: Path) -> None:
     else:
         _install_nir_pass(mesa)
 
+    _install_nir_tests(mesa)
     _install_ir3_hook(mesa)
     validate(mesa)
 
