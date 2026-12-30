@@ -10,14 +10,13 @@
     "result": { "enum": ["pass", "fail"] },
     "config": {
       "type": "object",
-      "required": ["gmem_maximize", "gmem_lifetime_alias", "sage_policy", "ubo_coalesce_64", "workload_genome", "nir_store_forward"],
+      "required": ["gmem_maximize", "gmem_lifetime_alias", "sage_policy", "ubo_coalesce_64", "workload_genome"],
       "properties": {
         "gmem_maximize": { "type": "boolean" },
         "gmem_lifetime_alias": { "type": "boolean" },
         "sage_policy": { "type": "boolean" },
         "ubo_coalesce_64": { "type": "boolean" },
-        "workload_genome": { "type": "boolean" },
-        "nir_store_forward": { "type": "boolean" }
+        "workload_genome": { "type": "boolean" }
       },
       "additionalProperties": false
     },
