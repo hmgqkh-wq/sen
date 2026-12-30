@@ -5,7 +5,7 @@ import random
 from pathlib import Path
 import unittest
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "performance/a840-forge/learning_lab.py"
 SPEC = importlib.util.spec_from_file_location("a840_learning_lab", SCRIPT)
 assert SPEC and SPEC.loader
