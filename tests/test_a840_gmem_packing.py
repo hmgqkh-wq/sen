@@ -49,9 +49,11 @@ class A840GmemPackingTests(unittest.TestCase):
     def test_request_loop_matches_pinned_mesa_source(self):
         pinned = (ROOT / "tests/fixtures/a840_gmem_request_loop_6bdce2d3.txt").read_text(
             encoding="utf-8"
-        ).rstrip("\n")
-        self.assertEqual(MODULE.ORIGINAL_REQUEST_LOOP.rstrip("\n"), pinned)
+        )
+        self.assertEqual(MODULE.ORIGINAL_REQUEST_LOOP, pinned)
         lifetime_loop = MODULE._with_lifetime_promotion(pinned)
+        # Keep the source block's terminal newline: patch_source matches the
+        # upstream loop as a complete source fragment, not a trimmed snippet.
         fixture = "/* " + MODULE.LIFETIME_MARKER + " */\n" + lifetime_loop
         patched = MODULE.patch_source(fixture)
         self.assertIn("candidate_promotion_count", patched)
