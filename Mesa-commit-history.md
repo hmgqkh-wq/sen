@@ -5,6 +5,7 @@ A complete log of every Banners-Turnip release — newest first. Each entry link
 <!-- BUILDS_TABLE_START -->
 | Tag | Date | Mesa Commit | Commit Title | Vulkan |
 | :--- | :--- | :--- | :--- | :--- |
+| [v27.0.0-20261230](https://github.com/hmgqkh-wq/sen/releases/tag/v27.0.0-20261230) | 2026-12-29 | [`3fd4d5d`](https://gitlab.freedesktop.org/mesa/mesa/-/commit/3fd4d5d5afb34225519800c228ab459b39d06d32) | radv: queue the waits before applying sparse binds | Vulkan 1.4.370 |
 | [v27.0.0-20261229-r4](https://github.com/hmgqkh-wq/sen/releases/tag/v27.0.0-20261229-r4) | 2026-12-29 | [`f31412a`](https://gitlab.freedesktop.org/mesa/mesa/-/commit/f31412a27a9ffe69ea54b7d2c1c8a3651e1ab39d) | jay: scalarize bcsel after the final constant folding | Vulkan 1.4.370 |
 | [v27.0.0-20261229-r3](https://github.com/hmgqkh-wq/sen/releases/tag/v27.0.0-20261229-r3) | 2026-12-29 | [`5792e4a`](https://gitlab.freedesktop.org/mesa/mesa/-/commit/5792e4a2be079270e4245f1f3f2a53e65dc6a8a3) | iris: don't read pipe_surface templates as iris_surface in clears | Vulkan 1.4.370 |
 | [v27.0.0-20261227-r3](https://github.com/The412Banner/Banners-Turnip/releases/tag/v27.0.0-20261227-r3) | 2026-12-27 | [`6bdce2d`](https://gitlab.freedesktop.org/mesa/mesa/-/commit/6bdce2d3e53f35b3bed209688bffe83c0757b272) | tu: reserve heap budget before allocating BO | Vulkan 1.4.370 |
