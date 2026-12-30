@@ -118,11 +118,11 @@ test "model checker finds a short counterexample in the unsafe promotion mutant"
         PromotionPolicy { buggy_mutant: true, required_device_pairs: 5u8 },
     )
     let result = mutant.try_explore(.{ name: "a840_promotion_mutant", deadlock: false, max_states: .Some(256u64) })
-    assert result.verdict is verify.Proof.Violated {
+    let assert .Violated {
         id,
-        witness: verify.Witness.Trace { steps, .. },
+        witness: .Trace { steps, .. },
         ..
-    }
+    } = result.verdict
     assert id.kind == verify.FailureKind.Custom("promotion-without-complete-device-evidence")
     assert steps.len() == 3u64
 }
