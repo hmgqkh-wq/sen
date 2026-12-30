@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Install an A840-only multi-order GMEM lifetime packer.
+"""Install an A840-only exact interval-partition GMEM packer.
 
-The candidate evaluates two deterministic allocation orders in addition to
-Mesa's original attachment order. It replaces the upstream plan only when the
-sum of GMEM allocation cpp capacities is strictly lower. The exact max-min
-block allocator runs after this pass, so a better lifetime packing can expose
-more usable GMEM to the tile-capacity solver.
+The candidate evaluates two deterministic orders and an exact weighted interval
+partition for render passes with at most 12 GMEM requests. It minimizes the sum
+of slot cpp capacities while allowing a slot to be reused across disjoint
+subpass lifetimes. Larger passes retain the deterministic order candidates.
+The exact max-min block allocator runs after this pass.
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ RELATIVE_PATH = Path("src/freedreno/vulkan/tu_pass.cc")
 A840_CHIP_ID = "0xffff44050A31"
 GMEM_MARKER = "A840 FORGE: exact max-min GMEM block allocation"
 LIFETIME_MARKER = "A840 FORGE: A840 GMEM lifetime-slot capacity promotion v1"
-MARKER = "A840 FORGE: A840 multi-order GMEM lifetime packing v1"
+MARKER = "A840 FORGE: A840 multi-order GMEM lifetime packing v2 (exact interval optimizer)"
 
 ORIGINAL_REQUEST_LOOP = '''      for (uint32_t i = 0; i < pass->attachment_count; i++) {
          struct tu_render_pass_attachment *att = &pass->attachments[i];
@@ -48,7 +48,7 @@ ORIGINAL_REQUEST_LOOP = '''      for (uint32_t i = 0; i < pass->attachment_count
       }
 '''
 
-REPLACEMENT_REQUEST_LOOP = '''      /* A840 FORGE: A840 multi-order GMEM lifetime packing v1
+REPLACEMENT_REQUEST_LOOP = '''      /* A840 FORGE: A840 multi-order GMEM lifetime packing v2
        * Retain Mesa's original plan, then evaluate two deterministic orders.
        * Only a strict reduction in aggregate allocation cpp is accepted.
        */
@@ -172,6 +172,157 @@ REPLACEMENT_REQUEST_LOOP = '''      /* A840 FORGE: A840 multi-order GMEM lifetim
 
          a840_try_order(true);
          a840_try_order(false);
+
+         /* A840 FORGE: exact weighted interval partition v1
+          * A slot may serve multiple requests only when every pair of their
+          * subpass lifetimes is disjoint. Its cost is the maximum cpp in the
+          * group. Minimize the sum of those costs exactly for common RPs.
+          * The state space is bounded to 12 requests; larger passes retain the
+          * deterministic order candidates above.
+          */
+         if (a840_request_count <= 12) {
+            const uint32_t a840_state_count = 1u << a840_request_count;
+            STACK_ARRAY(uint32_t, a840_compatible, a840_request_count);
+            STACK_ARRAY(uint64_t, a840_exact_dp, a840_state_count);
+            STACK_ARRAY(uint32_t, a840_exact_choice, a840_state_count);
+
+            for (uint32_t i = 0; i < a840_request_count; i++) {
+               a840_compatible[i] = 0;
+               const auto &a = a840_requests[i];
+               for (uint32_t j = 0; j < a840_request_count; j++) {
+                  if (i == j)
+                     continue;
+                  const auto &b = a840_requests[j];
+                  if (a.first_subpass > b.last_subpass ||
+                      a.last_subpass < b.first_subpass)
+                     a840_compatible[i] |= 1u << j;
+               }
+            }
+
+            const uint64_t a840_infinite_cost = ~0ull;
+            for (uint32_t mask = 0; mask < a840_state_count; mask++) {
+               a840_exact_dp[mask] = a840_infinite_cost;
+               a840_exact_choice[mask] = 0;
+            }
+            a840_exact_dp[0] = 0;
+
+            /* dp[mask] = minimum cpp capacity to partition mask into
+             * pairwise non-overlapping lifetime groups. Always anchor each
+             * group on the lowest set bit to avoid exploring permutations.
+             */
+            for (uint32_t mask = 1; mask < a840_state_count; mask++) {
+               uint32_t first = 0;
+               while (!(mask & (1u << first)))
+                  first++;
+               const uint32_t first_bit = 1u << first;
+               const uint32_t possible = mask & a840_compatible[first];
+
+               for (uint32_t subset = possible;; subset = (subset - 1) & possible) {
+                  bool independent = true;
+                  for (uint32_t bits = subset; bits; bits &= bits - 1) {
+                     const uint32_t bit = bits & (~bits + 1u);
+                     uint32_t request_index = 0;
+                     while (bit != (1u << request_index))
+                        request_index++;
+                     if ((subset ^ bit) & ~a840_compatible[request_index]) {
+                        independent = false;
+                        break;
+                     }
+                  }
+
+                  if (independent) {
+                     const uint32_t group = subset | first_bit;
+                     uint32_t group_cpp = a840_requests[first].cpp;
+                     for (uint32_t bits = group; bits; bits &= bits - 1) {
+                        const uint32_t bit = bits & (~bits + 1u);
+                        uint32_t request_index = 0;
+                        while (bit != (1u << request_index))
+                           request_index++;
+                        group_cpp = MAX2(group_cpp, a840_requests[request_index].cpp);
+                     }
+
+                     const uint32_t remaining = mask ^ group;
+                     if (a840_exact_dp[remaining] != a840_infinite_cost) {
+                        const uint64_t cost = (uint64_t) group_cpp + a840_exact_dp[remaining];
+                        if (cost < a840_exact_dp[mask]) {
+                           a840_exact_dp[mask] = cost;
+                           a840_exact_choice[mask] = group;
+                        }
+                     }
+                  }
+
+                  if (subset == 0)
+                     break;
+               }
+            }
+
+            const uint32_t a840_full_mask = a840_state_count - 1;
+            if (a840_exact_dp[a840_full_mask] < a840_best_cost) {
+               uint32_t a840_exact_slot_count = 0;
+               bool a840_exact_valid = true;
+               for (uint32_t i = 0; i < 2 * pass->attachment_count; i++)
+                  a840_candidate_slot[i] = UINT32_MAX;
+
+               for (uint32_t remaining = a840_full_mask; remaining;) {
+                  const uint32_t group = a840_exact_choice[remaining];
+                  if (!group) {
+                     a840_exact_valid = false;
+                     break;
+                  }
+
+                  struct tu_gmem_alloc *slot =
+                     &a840_candidate_allocs[a840_exact_slot_count];
+                  bool first_in_group = true;
+                  for (uint32_t bits = group; bits; bits &= bits - 1) {
+                     const uint32_t bit = bits & (~bits + 1u);
+                     uint32_t request_index = 0;
+                     while (bit != (1u << request_index))
+                        request_index++;
+                     const auto &request = a840_requests[request_index];
+
+                     if (first_in_group) {
+                        slot->gmem_offset = 0;
+                        slot->cpp = request.cpp;
+                        slot->first_subpass = request.first_subpass;
+                        slot->last_subpass = request.last_subpass;
+                        first_in_group = false;
+                     } else {
+                        slot->cpp = MAX2(slot->cpp, request.cpp);
+                        slot->first_subpass = MIN2(slot->first_subpass, request.first_subpass);
+                        slot->last_subpass = MAX2(slot->last_subpass, request.last_subpass);
+                     }
+                     a840_candidate_slot[request.target_index] = a840_exact_slot_count;
+                  }
+
+                  a840_exact_slot_count++;
+                  remaining ^= group;
+               }
+
+               if (a840_exact_valid) {
+                  const uint64_t previous_cost = a840_best_cost;
+                  const uint32_t previous_count = num_gmem_alloc;
+                  mesa_logi("[A840-FORGE][GMEM-EXACT] requests=%u cpp=%llu->%llu slots=%u->%u",
+                            a840_request_count,
+                            (unsigned long long) previous_cost,
+                            (unsigned long long) a840_exact_dp[a840_full_mask],
+                            previous_count, a840_exact_slot_count);
+                  memcpy(gmem_alloc, a840_candidate_allocs,
+                         a840_exact_slot_count * sizeof(struct tu_gmem_alloc));
+                  num_gmem_alloc = a840_exact_slot_count;
+                  a840_best_cost = a840_exact_dp[a840_full_mask];
+                  /* A840_LIFETIME_PROMOTION_RESET */
+                  for (uint32_t i = 0; i < a840_request_count; i++) {
+                     const uint32_t target = a840_requests[i].target_index;
+                     a840_best_slot[target] = a840_candidate_slot[target];
+                  }
+               }
+            }
+
+            STACK_ARRAY_FINISH(a840_exact_choice);
+            STACK_ARRAY_FINISH(a840_exact_dp);
+            STACK_ARRAY_FINISH(a840_compatible);
+         }
+
          for (uint32_t i = 0; i < a840_request_count; i++) {
             const uint32_t target = a840_requests[i].target_index;
             att_gmem_alloc[target] = &gmem_alloc[a840_best_slot[target]];
@@ -241,11 +392,17 @@ def patch_source(source: str) -> str:
             "candidate_cost < a840_best_cost",
             "a840_candidate_slot",
             "[A840-FORGE][GMEM-PACK]",
+            "A840 FORGE: exact weighted interval partition v1",
+            "a840_request_count <= 12",
+            "a840_exact_dp",
+            "a840_exact_choice",
+            "[A840-FORGE][GMEM-EXACT]",
         )
         if GMEM_MARKER not in source and LIFETIME_MARKER not in source:
             required += (GMEM_MARKER,)
         if LIFETIME_MARKER in source:
-            required += ("candidate_promotion_count", "a840_lifetime_promotion_count = candidate_promotion_count")
+            required += ("candidate_promotion_count", "a840_lifetime_promotion_count = candidate_promotion_count",
+                         "a840_lifetime_promotion_count = 0")
         missing = [item for item in required if item not in source]
         if source.count(MARKER) != 1 or missing:
             raise RuntimeError("existing A840 GMEM packing patch is incomplete: " + ", ".join(missing))
@@ -263,6 +420,11 @@ def patch_source(source: str) -> str:
         original_loop = ORIGINAL_REQUEST_LOOP
         replacement_loop = REPLACEMENT_REQUEST_LOOP
 
+    lifetime_reset = "a840_lifetime_promotion_count = 0;" if has_lifetime_promotion else ""
+    replacement_loop = replacement_loop.replace(
+        "/* A840_LIFETIME_PROMOTION_RESET */", lifetime_reset
+    )
+
     if source.count(original_loop) != 1:
         raise RuntimeError(
             "expected exactly one pinned Mesa attachment-allocation loop; "
@@ -278,9 +440,15 @@ def patch_source(source: str) -> str:
         "candidate_cost < a840_best_cost",
         "a840_candidate_slot",
         "[A840-FORGE][GMEM-PACK]",
+        "A840 FORGE: exact weighted interval partition v1",
+        "a840_request_count <= 12",
+        "a840_exact_dp",
+        "a840_exact_choice",
+        "[A840-FORGE][GMEM-EXACT]",
     )
     if has_lifetime_promotion:
-        required += ("candidate_promotion_count", "a840_lifetime_promotion_count = candidate_promotion_count")
+        required += ("candidate_promotion_count", "a840_lifetime_promotion_count = candidate_promotion_count",
+                     "a840_lifetime_promotion_count = 0")
     missing = [item for item in required if item not in updated]
     if missing or updated.count(MARKER) != 1 or original_loop in updated:
         raise RuntimeError("post-patch validation failed: " + ", ".join(missing or ["non-unique patch marker"]))
@@ -298,7 +466,7 @@ def main(argv: list[str] | None = None) -> int:
         changed = updated != source
         if changed:
             path.write_text(updated, encoding="utf-8")
-        print("[A840-FORGE] A840 GMEM lifetime packing " + ("installed" if changed else "already installed"))
+        print("[A840-FORGE] A840 exact interval GMEM packing " + ("installed" if changed else "already installed"))
     except (OSError, RuntimeError) as exc:
         print(f"[A840-FORGE][ERROR] {exc}", file=sys.stderr)
         return 2

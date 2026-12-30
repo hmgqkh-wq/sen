@@ -38,6 +38,69 @@ def _greedy_pack(requests: list[tuple[int, int, int]], order: list[int]) -> int:
     return sum(slot[0] for slot in slots)
 
 
+def _exact_pack_cost(requests: list[tuple[int, int, int]]) -> int:
+    """Exact minimum sum(max cpp per slot) for pairwise-disjoint intervals."""
+    count = len(requests)
+    compatible = [0] * count
+    for i, (_, first_i, last_i) in enumerate(requests):
+        for j, (_, first_j, last_j) in enumerate(requests):
+            if i != j and (first_i > last_j or last_i < first_j):
+                compatible[i] |= 1 << j
+
+    state_count = 1 << count
+    infinity = 1 << 60
+    dp = [infinity] * state_count
+    dp[0] = 0
+    for mask in range(1, state_count):
+        first = (mask & -mask).bit_length() - 1
+        possible = mask & compatible[first]
+        subset = possible
+        while True:
+            independent = True
+            bits = subset
+            while bits:
+                bit = bits & -bits
+                index = bit.bit_length() - 1
+                if (subset ^ bit) & ~compatible[index]:
+                    independent = False
+                    break
+                bits ^= bit
+            if independent:
+                group = subset | (1 << first)
+                group_cpp = max(requests[i][0] for i in range(count) if group & (1 << i))
+                remaining = mask ^ group
+                dp[mask] = min(dp[mask], group_cpp + dp[remaining])
+            if subset == 0:
+                break
+            subset = (subset - 1) & possible
+    return dp[-1]
+
+
+def _brute_pack_cost(requests: list[tuple[int, int, int]]) -> int:
+    """Independent exhaustive partition oracle for small randomized cases."""
+    groups: list[list[int]] = []
+    best = [1 << 60]
+
+    def visit(index: int) -> None:
+        if index == len(requests):
+            best[0] = min(best[0], sum(max(requests[i][0] for i in group) for group in groups))
+            return
+
+        _, first, last = requests[index]
+        for group in groups:
+            if all(first > requests[i][2] or last < requests[i][1] for i in group):
+                group.append(index)
+                visit(index + 1)
+                group.pop()
+
+        groups.append([index])
+        visit(index + 1)
+        groups.pop()
+
+    visit(0)
+    return best[0]
+
+
 def _candidate_costs(requests: list[tuple[int, int, int]]) -> tuple[int, int, int]:
     order = list(range(len(requests)))
     size_order = sorted(order, key=lambda i: (-requests[i][0], requests[i][1], requests[i][2], i))
@@ -84,13 +147,15 @@ class A840GmemPackingTests(unittest.TestCase):
         fixture = "/* " + MODULE.LIFETIME_MARKER + " */\n" + lifetime_loop
         patched = MODULE.patch_source(fixture)
         self.assertIn("candidate_promotion_count", patched)
+        self.assertIn("a840_lifetime_promotion_count = 0", patched)
         self.assertEqual(MODULE.patch_source(patched), patched)
 
     def test_patch_is_exact_idempotent_and_requires_a_gmem_candidate(self):
         fixture = "/* " + MODULE.GMEM_MARKER + " */\n" + MODULE.ORIGINAL_REQUEST_LOOP
         patched = MODULE.patch_source(fixture)
         for token in (MODULE.MARKER, "a840_try_order(true)", "a840_try_order(false)",
-                      "candidate_cost < a840_best_cost", "[A840-FORGE][GMEM-PACK]"):
+                      "candidate_cost < a840_best_cost", "[A840-FORGE][GMEM-PACK]",
+                      "a840_exact_dp", "a840_request_count <= 12", "[A840-FORGE][GMEM-EXACT]"):
             self.assertIn(token, patched)
         self.assertEqual(MODULE.patch_source(patched), patched)
         with self.assertRaises(RuntimeError):
@@ -121,6 +186,26 @@ class A840GmemPackingTests(unittest.TestCase):
             original, size_first, life_first = _candidate_costs(requests)
             self.assertLessEqual(min(original, size_first, life_first), original)
 
+    def test_exact_packer_finds_global_partition_missed_by_all_orders(self):
+        requests = [
+            (16, 1, 1),
+            (16, 5, 6),
+            (4, 2, 5),
+            (8, 3, 4),
+        ]
+        self.assertEqual(min(_candidate_costs(requests)), 28)
+        self.assertEqual(_exact_pack_cost(requests), 20)
+
+    def test_exact_dynamic_program_matches_exhaustive_partitions(self):
+        rng = random.Random(840)
+        for _ in range(350):
+            requests = []
+            for _ in range(rng.randint(1, 8)):
+                first = rng.randint(0, 8)
+                requests.append((rng.choice([1, 2, 4, 8, 16, 32]),
+                                 first, first + rng.randint(0, 4)))
+            self.assertEqual(_exact_pack_cost(requests), _brute_pack_cost(requests))
+
     def test_generated_cpp_packer_compiles_and_selects_lower_cost_plan(self):
         compiler = shutil.which("c++") or shutil.which("g++") or shutil.which("clang++")
         if not compiler:
@@ -130,6 +215,8 @@ class A840GmemPackingTests(unittest.TestCase):
         code = r'''#include <cstdint>
 #include <cstring>
 #include <cassert>
+#define MAX2(a, b) ((a) > (b) ? (a) : (b))
+#define MIN2(a, b) ((a) < (b) ? (a) : (b))
 static void mesa_logi(const char *, ...) {}
 #define STACK_ARRAY(type, name, count) type name[128]
 #define STACK_ARRAY_FINISH(name) ((void)0)
@@ -172,6 +259,18 @@ int main() {
   tu_render_pass pass{2, atts}; tu_physical_device dev{};
   dev.dev_id.chip_id = 0xffff44050A31ull; assert(pack(&pass, &dev) == 4);
   dev.dev_id.chip_id = 0xffff44050A30ull; assert(pack(&pass, &dev) == 5);
+
+  tu_render_pass_attachment fragmented[4] = {
+    {16, 1, 1, 0, 1, true},
+    {16, 5, 6, 0, 1, true},
+    {4, 2, 5, 0, 1, true},
+    {8, 3, 4, 0, 1, true}
+  };
+  tu_render_pass fragmented_pass{4, fragmented};
+  dev.dev_id.chip_id = 0xffff44050A31ull;
+  assert(pack(&fragmented_pass, &dev) == 20);
+  dev.dev_id.chip_id = 0xffff44050A30ull;
+  assert(pack(&fragmented_pass, &dev) == 28);
   return 0;
 }
 '''
