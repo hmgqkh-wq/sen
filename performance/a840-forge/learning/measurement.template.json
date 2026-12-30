@@ -13,8 +13,7 @@
     "gmem_lifetime_alias": false,
     "sage_policy": false,
     "ubo_coalesce_64": false,
-    "workload_genome": false,
-    "nir_store_forward": false
+    "workload_genome": false
   },
   "controlled": true,
   "visual_validation": "pass",
