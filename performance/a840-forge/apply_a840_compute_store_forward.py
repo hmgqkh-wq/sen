@@ -73,7 +73,10 @@ def _patch_ir3_source(source: str) -> str:
     fn = source.find("ir3_finalize_nir(")
     if fn < 0:
         raise ApplyError("ir3_finalize_nir() was not found")
-    matches = list(INITIAL_OPTIMIZE.finditer(source, fn))
+    function_end = source.find("\n}\n", fn)
+    if function_end < 0:
+        raise ApplyError("could not find the end of ir3_finalize_nir()")
+    matches = list(INITIAL_OPTIMIZE.finditer(source, fn, function_end + 1))
     if len(matches) != 1:
         raise ApplyError(
             "expected one initial ir3_optimize_loop anchor inside ir3_finalize_nir(); "

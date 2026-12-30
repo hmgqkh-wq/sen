@@ -30,6 +30,10 @@ class ComputeStoreForwardTests(unittest.TestCase):
             "void ir3_finalize_nir() {\n"
             "   struct ir3_optimize_options optimize_options = {};\n"
             "   ir3_optimize_loop(compiler, &optimize_options, s);\n"
+            "}\n"
+            "void ir3_other() {\n"
+            "   struct ir3_optimize_options optimize_options = {};\n"
+            "   ir3_optimize_loop(compiler, &optimize_options, s);\n"
             "}\n",
             encoding="utf-8")
         return root
