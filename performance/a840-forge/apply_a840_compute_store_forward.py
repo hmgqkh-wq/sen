@@ -31,26 +31,24 @@ def _apply_nir_patch(mesa: Path) -> None:
     if result.returncode:
         raise ApplyError("strict zero-fuzz NIR store-forward patch failed")
 
-def _install_ir3_hook(mesa: Path) -> None:
-    path = mesa / "src/freedreno/ir3/ir3_nir.c"
-    source = path.read_text(encoding="utf-8")
+def _patch_ir3_source(source: str) -> str:
     count = source.count(IR3_HOOK)
     if count == 1:
-        return
+        return source
     if count > 1:
         raise ApplyError("IR3 store-forward hook is duplicated")
 
     fn = source.find("ir3_finalize_nir(")
     if fn < 0:
         raise ApplyError("ir3_finalize_nir() was not found")
-    anchor_matches = list(RUNTIME_UNROLL.finditer(source, fn))
-    if len(anchor_matches) != 1:
+    matches = list(RUNTIME_UNROLL.finditer(source, fn))
+    if len(matches) != 1:
         raise ApplyError(
             "expected one runtime-unroll anchor inside ir3_finalize_nir(); "
-            f"found {len(anchor_matches)}"
+            f"found {len(matches)}"
         )
 
-    match = anchor_matches[0]
+    match = matches[0]
     prefix = source[fn:match.start()]
     if "MESA_SHADER_COMPUTE" not in prefix or "MESA_SHADER_KERNEL" not in prefix:
         raise ApplyError(
@@ -59,14 +57,21 @@ def _install_ir3_hook(mesa: Path) -> None:
 
     indent = match.group("indent")
     insertion = (
-        f"{indent}if (OPT(s, nir_opt_if_store_forward))\n"
-        f"{indent}   ir3_optimize_loop(compiler, &loop_options, s);\n"
+        f"{indent}if (OPT(s, nir_opt_if_store_forward))\\n"
+        f"{indent}   ir3_optimize_loop(compiler, &loop_options, s);\\n"
     )
     updated = source[:match.end()] + insertion + source[match.end():]
     if updated.count(IR3_HOOK) != 1:
         raise ApplyError("IR3 hook post-insertion verification failed")
-    path.write_text(updated, encoding="utf-8")
-    print("[A840-FORGE] IR3 store-forward hook inserted after runtime unroll")
+    return updated
+
+def _install_ir3_hook(mesa: Path) -> None:
+    path = mesa / "src/freedreno/ir3/ir3_nir.c"
+    source = path.read_text(encoding="utf-8")
+    updated = _patch_ir3_source(source)
+    if updated != source:
+        path.write_text(updated, encoding="utf-8")
+        print("[A840-FORGE] IR3 store-forward hook inserted after runtime unroll")
 
 def validate(mesa: Path) -> None:
     header = (mesa / "src/compiler/nir/nir.h").read_text(encoding="utf-8")

@@ -56,7 +56,7 @@ class ComputeStoreForwardTests(unittest.TestCase):
             "}\n"
         )
         with self.assertRaises(module.ApplyError):
-            module._install_ir3_hook_in_text(source)
+            module._patch_ir3_source(source)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
