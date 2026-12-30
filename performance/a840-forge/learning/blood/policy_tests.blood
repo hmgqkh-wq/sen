@@ -94,9 +94,9 @@ impl verify.Model<EvidenceState, PolicyAction> for PromotionPolicy {
         }
     }
 
-    fn check(_m: Self, s: EvidenceState, mut broken: Vec<verify.FailureId>) {
+    fn check(m: Self, s: EvidenceState, mut broken: Vec<verify.FailureId>) {
         if s.promoted && (!s.static_passed || !s.compiler_passed || !s.crash_free ||
-                          s.device_pairs < 5u8 || s.rejected) {
+                          s.device_pairs < m.required_device_pairs || s.rejected) {
             broken.push(verify.FailureId.invariant(
                 "promotion",
                 verify.FailureKind.Custom("promotion-without-complete-device-evidence"),
