@@ -22,8 +22,8 @@ static void
 tu_render_pass_gmem_config(struct tu_render_pass *pass,
                            const struct tu_physical_device *phys_dev)
 {
-   STACK_ARRAY(struct tu_gmem_alloc, gmem_alloc, 2 * pass->attachment_count);
-   STACK_ARRAY(struct tu_gmem_alloc *, att_gmem_alloc, 2 * pass->attachment_count);
+   STACK_ARRAY(struct tu_gmem_alloc_slot, gmem_alloc, 2 * pass->attachment_count);
+   STACK_ARRAY(struct tu_gmem_alloc_slot *, att_gmem_alloc, 2 * pass->attachment_count);
 
    for (uint32_t i = 0; i < pass->attachment_count; i++) {
       struct tu_render_pass_attachment *att = &pass->attachments[i];
@@ -51,12 +51,12 @@ CPP_PREFIX = r"""#include <algorithm>
 #include <cstdint>
 #define MIN2(a,b) ((a) < (b) ? (a) : (b))
 #define MAX2(a,b) ((a) > (b) ? (a) : (b))
-struct tu_gmem_alloc { uint32_t gmem_offset, cpp, first_subpass, last_subpass; };
+struct tu_gmem_alloc_slot { uint32_t gmem_offset, cpp, first_subpass, last_subpass; };
 """
 
 CPP_MAIN = r"""
 int main() {
-  tu_gmem_alloc slots[8]{};
+  tu_gmem_alloc_slot slots[8]{};
   uint32_t count = 0, promotions = 0;
   auto *small = tu_gmem_alloc(slots, &count, 1, 0, 0, true, &promotions);
   auto *promoted = tu_gmem_alloc(slots, &count, 4, 2, 2, true, &promotions);
