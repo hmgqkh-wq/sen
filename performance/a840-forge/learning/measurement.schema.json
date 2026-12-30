@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "A840 FORGE measurement ledger record",
+  "type": "object",
+  "required": ["schema_version", "record_id", "tier", "config"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "record_id": { "type": "string", "minLength": 1 },
+    "tier": { "enum": ["static", "compiler", "device"] },
+    "result": { "enum": ["pass", "fail"] },
+    "config": {
+      "type": "object",
+      "required": ["gmem_maximize", "gmem_lifetime_alias", "sage_policy", "ubo_coalesce_64", "workload_genome", "nir_store_forward"],
+      "properties": {
+        "gmem_maximize": { "type": "boolean" },
+        "gmem_lifetime_alias": { "type": "boolean" },
+        "sage_policy": { "type": "boolean" },
+        "ubo_coalesce_64": { "type": "boolean" },
+        "workload_genome": { "type": "boolean" },
+        "nir_store_forward": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "pair_id": { "type": "string", "minLength": 1 },
+    "device_fingerprint": { "type": "string", "minLength": 1 },
+    "workload_fingerprint": { "type": "string", "minLength": 1 },
+    "environment_fingerprint": { "type": "string", "minLength": 1 },
+    "baseline_driver_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "candidate_driver_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "controlled": { "type": "boolean" },
+    "visual_validation": { "enum": ["pass", "fail", "not_run"] },
+    "crash_count": { "type": "integer", "minimum": 0 },
+    "baseline": { "$ref": "#/$defs/metrics" },
+    "candidate": { "$ref": "#/$defs/metrics" }
+  },
+  "$defs": {
+    "metrics": {
+      "type": "object",
+      "required": ["frame_p50_ms", "frame_p95_ms", "gpu_p50_ms", "gpu_p95_ms"],
+      "properties": {
+        "frame_p50_ms": { "type": "number", "exclusiveMinimum": 0 },
+        "frame_p95_ms": { "type": "number", "exclusiveMinimum": 0 },
+        "gpu_p50_ms": { "type": "number", "exclusiveMinimum": 0 },
+        "gpu_p95_ms": { "type": "number", "exclusiveMinimum": 0 }
+      },
+      "additionalProperties": false
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "tier": { "const": "device" } } },
+      "then": { "required": ["pair_id", "device_fingerprint", "workload_fingerprint", "environment_fingerprint", "baseline_driver_sha256", "candidate_driver_sha256", "controlled", "visual_validation", "crash_count", "baseline", "candidate"] },
+      "else": { "required": ["result"] }
+    }
+  ],
+  "additionalProperties": true
+}
