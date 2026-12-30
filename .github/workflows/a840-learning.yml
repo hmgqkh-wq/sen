@@ -1,0 +1,59 @@
+name: A840 Learning Lab
+
+on:
+  push:
+    branches: [A840-Learning]
+    paths:
+      - "performance/a840-forge/learning/**"
+      - ".github/workflows/a840-learning.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python-learning-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run learner and evidence-gate tests
+        run: |
+          python -m unittest discover \
+            -s performance/a840-forge/learning \
+            -p 'test_*.py' -v
+      - name: Generate explicit no-hardware experiment plan
+        run: |
+          python performance/a840-forge/learning/learner.py plan \
+            --output "\${RUNNER_TEMP}/a840-learning-plan.json"
+      - name: Upload learning plan
+        uses: actions/upload-artifact@v4
+        with:
+          name: A840-Learning-Plan
+          path: "\${RUNNER_TEMP}/a840-learning-plan.json"
+          if-no-files-found: error
+
+  blood-policy-model-check:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up pinned Blood toolchain
+        uses: anomalyco/blood/.github/actions/setup-blood@v0.0.28
+        with:
+          working-directory: performance/a840-forge/learning/blood
+      - name: Lock and fetch verify dependency
+        working-directory: performance/a840-forge/learning/blood
+        run: |
+          blood pkg lock
+          blood pkg fetch
+      - name: Check Blood sources
+        working-directory: performance/a840-forge/learning/blood
+        run: blood check
+      - name: Run exhaustive promotion-policy model checks
+        working-directory: performance/a840-forge/learning/blood
+        run: blood test --show-output
