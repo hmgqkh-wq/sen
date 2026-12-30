@@ -27,12 +27,10 @@ class ComputeStoreForwardTests(unittest.TestCase):
             "bool nir_opt_intrinsics(nir_shader *shader);\n\n",
             encoding="utf-8")
         (root / "src/freedreno/ir3/ir3_nir.c").write_text(
-            "void ir3_finalize_nir() {\n"
-            "   if (s->info.stage == MESA_SHADER_COMPUTE || s->info.stage == MESA_SHADER_KERNEL) {\n"
-            "      if (OPT(s, nir_opt_loop_unroll_runtime, 4, 80))\n"
-            "         ir3_optimize_loop(compiler, &loop_options, s);\n"
-            "   }\n"
-            "}\n",
+            "void ir3_finalize_nir() {\\n"
+            "   struct ir3_optimize_options optimize_options = {};\\n"
+            "   ir3_optimize_loop(compiler, &optimize_options, s);\\n"
+            "}\\n",
             encoding="utf-8")
         return root
 
@@ -50,7 +48,8 @@ class ComputeStoreForwardTests(unittest.TestCase):
             ir3 = (mesa / "src/freedreno/ir3/ir3_nir.c").read_text()
             self.assertEqual(ir3.count("OPT(s, nir_opt_if_store_forward)"), 1)
             self.assertLess(ir3.index("MESA_SHADER_COMPUTE"), ir3.index("OPT(s, nir_opt_if_store_forward)"))
-            self.assertLess(ir3.index("nir_opt_loop_unroll_runtime"), ir3.index("OPT(s, nir_opt_if_store_forward)"))
+            self.assertLess(ir3.index("ir3_optimize_loop(compiler, &optimize_options, s);"),
+                            ir3.index("OPT(s, nir_opt_if_store_forward)"))
 
 
     def test_refuses_ambiguous_nir_header_anchor(self):
@@ -62,13 +61,8 @@ class ComputeStoreForwardTests(unittest.TestCase):
             with self.assertRaises(module.ApplyError):
                 module._install_nir_pass(mesa)
 
-    def test_refuses_missing_compute_kernel_scope(self):
-        source = (
-            "void ir3_finalize_nir() {\n"
-            "   if (OPT(s, nir_opt_loop_unroll_runtime, 4, 80))\n"
-            "      ir3_optimize_loop(compiler, &loop_options, s);\n"
-            "}\n"
-        )
+    def test_refuses_missing_initial_optimizer_anchor(self):
+        source = "void ir3_finalize_nir() {\\n}\\n"
         with self.assertRaises(module.ApplyError):
             module._patch_ir3_source(source)
 

@@ -10,9 +10,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 NIR_SOURCE = Path("performance/a840-forge/nir_opt_if_store_forward.c")
 IR3_HOOK = "OPT(s, nir_opt_if_store_forward)"
-RUNTIME_UNROLL = re.compile(
-    r"(?m)^(?P<indent>[ \t]*)if \(OPT\(s, nir_opt_loop_unroll_runtime, 4, 80\)\)\n"
-    r"(?P=indent)   ir3_optimize_loop\(compiler, &loop_options, s\);\n"
+INITIAL_OPTIMIZE = re.compile(
+    r"(?m)^(?P<indent>[ \\t]*)struct ir3_optimize_options optimize_options = \\{\\};\\n"
+    r"(?P=indent)ir3_optimize_loop\\(compiler, &optimize_options, s\\);\\n"
 )
 
 class ApplyError(RuntimeError):
@@ -47,12 +47,12 @@ def _install_nir_pass(mesa: Path) -> None:
     updated_header = header
     if declaration not in header:
         anchor = "bool nir_opt_if(nir_shader *shader, nir_opt_if_options options);"
-        updated_header = header.replace(anchor, anchor + "\\n" + declaration, 1)
+        updated_header = header.replace(anchor, anchor + "\n" + declaration, 1)
 
     updated_meson = meson
     if meson_entry not in meson:
         anchor = "  'nir_opt_if.c',"
-        updated_meson = meson.replace(anchor, anchor + "\\n" + meson_entry, 1)
+        updated_meson = meson.replace(anchor, anchor + "\n" + meson_entry, 1)
 
     # All anchors are validated before any file is changed.
     if not pass_path.exists():
@@ -73,24 +73,21 @@ def _patch_ir3_source(source: str) -> str:
     fn = source.find("ir3_finalize_nir(")
     if fn < 0:
         raise ApplyError("ir3_finalize_nir() was not found")
-    matches = list(RUNTIME_UNROLL.finditer(source, fn))
+    matches = list(INITIAL_OPTIMIZE.finditer(source, fn))
     if len(matches) != 1:
         raise ApplyError(
-            "expected one runtime-unroll anchor inside ir3_finalize_nir(); "
+            "expected one initial ir3_optimize_loop anchor inside ir3_finalize_nir(); "
             f"found {len(matches)}"
         )
 
     match = matches[0]
-    prefix = source[fn:match.start()]
-    if "MESA_SHADER_COMPUTE" not in prefix or "MESA_SHADER_KERNEL" not in prefix:
-        raise ApplyError(
-            "runtime-unroll anchor is not preceded by the compute/kernel stage guard"
-        )
-
     indent = match.group("indent")
+    child = indent + "   "
     insertion = (
-        f"{indent}if (OPT(s, nir_opt_if_store_forward))\\n"
-        f"{indent}   ir3_optimize_loop(compiler, &loop_options, s);\\n"
+        f"{indent}if (s->info.stage == MESA_SHADER_COMPUTE || s->info.stage == MESA_SHADER_KERNEL) {{\\n"
+        f"{child}if (OPT(s, nir_opt_if_store_forward))\\n"
+        f"{child}   ir3_optimize_loop(compiler, &optimize_options, s);\\n"
+        f"{indent}}}\\n"
     )
     updated = source[:match.end()] + insertion + source[match.end():]
     if updated.count(IR3_HOOK) != 1:
