@@ -58,10 +58,11 @@ class ComputeStoreForwardTests(unittest.TestCase):
             mesa = self._mesa(Path(temp))
             header = mesa / "src/compiler/nir/nir.h"
             header.write_text(header.read_text() +
-                "bool nir_opt_if(nir_shader *shader, nir_opt_if_options options);\\n")
+                "bool nir_opt_if(nir_shader *shader, nir_opt_if_options options);\n")
             with self.assertRaises(module.ApplyError):
                 module._install_nir_pass(mesa)
-\n    def test_refuses_missing_compute_kernel_scope(self):
+
+    def test_refuses_missing_compute_kernel_scope(self):
         source = (
             "void ir3_finalize_nir() {\n"
             "   if (OPT(s, nir_opt_loop_unroll_runtime, 4, 80))\n"
