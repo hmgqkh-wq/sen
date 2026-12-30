@@ -82,7 +82,7 @@ def _install_nir_tests(mesa: Path) -> None:
     updated_meson = meson
     if NIR_TEST_ENTRY not in meson:
         updated_meson = meson.replace(NIR_TEST_ANCHOR,
-                                      NIR_TEST_ANCHOR + "\\n" + NIR_TEST_ENTRY, 1)
+                                      NIR_TEST_ANCHOR + chr(10) + NIR_TEST_ENTRY, 1)
 
     # Validate both destinations before changing either one.
     if not test_path.exists():

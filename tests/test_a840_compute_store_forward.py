@@ -17,12 +17,17 @@ class ComputeStoreForwardTests(unittest.TestCase):
         (root / "src/compiler/nir").mkdir(parents=True)
         (root / "src/freedreno/ir3").mkdir(parents=True)
         (root / "src/compiler/nir/tests").mkdir(parents=True)
+        meson_lines = [
+            "  'nir_opt_gcm.c',",
+            "  'nir_opt_idiv_const.c',",
+            "  'nir_opt_if.c',",
+            "  'nir_opt_intrinsics.c',",
+            "  'nir_opt_large_constants.c',",
+            "  'nir_opt_licm.c',",
+            "          'tests/opt_if_tests.cpp',",
+        ]
         (root / "src/compiler/nir/meson.build").write_text(
-            "  'nir_opt_gcm.c',\\n  'nir_opt_idiv_const.c',\\n"
-            "  'nir_opt_if.c',\\n  'nir_opt_intrinsics.c',\\n"
-            "  'nir_opt_large_constants.c',\\n  'nir_opt_licm.c',\\n"
-            "          'tests/opt_if_tests.cpp',\\n",
-            encoding="utf-8")
+            "\n".join(meson_lines) + "\n", encoding="utf-8")
         (root / "src/compiler/nir/nir.h").write_text(
             "} nir_opt_if_options;\n\n"
             "bool nir_opt_if(nir_shader *shader, nir_opt_if_options options);\n\n"
@@ -79,7 +84,7 @@ class ComputeStoreForwardTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             mesa = self._mesa(Path(temp))
             meson = mesa / "src/compiler/nir/meson.build"
-            meson.write_text(meson.read_text() + "          'tests/opt_if_tests.cpp',\\n")
+            meson.write_text(meson.read_text() + "\n          'tests/opt_if_tests.cpp',")
             with self.assertRaises(module.ApplyError):
                 module._install_nir_tests(mesa)
 
