@@ -41,10 +41,7 @@ defs_equal(nir_def *a, nir_def *b, unsigned depth)
           x->fp_math_ctrl != y->fp_math_ctrl)
          return false;
       for (unsigned i = 0; i < nir_op_infos[x->op].num_inputs; i++) {
-         if (!x->src[i].src.is_ssa || !y->src[i].src.is_ssa ||
-             x->src[i].abs != y->src[i].abs ||
-             x->src[i].negate != y->src[i].negate ||
-             memcmp(x->src[i].swizzle, y->src[i].swizzle,
+         if (memcmp(x->src[i].swizzle, y->src[i].swizzle,
                     sizeof(x->src[i].swizzle)) ||
              !defs_equal(x->src[i].src.ssa, y->src[i].src.ssa, depth - 1))
             return false;

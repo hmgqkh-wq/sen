@@ -43,19 +43,17 @@ TEST_F(nir_opt_if_store_forward_test, forwards_structurally_equal_branch_offsets
    EXPECT_EQ(nir_def_instr(use_alu->src[0].src.ssa)->type, nir_instr_type_phi);
 }
 
-TEST_F(nir_opt_if_store_forward_test, rejects_different_alu_source_modifiers)
+TEST_F(nir_opt_if_store_forward_test, rejects_different_address_expression)
 {
    nir_def *buffer = nir_imm_int(b, 0);
    nir_def *index = nir_load_local_invocation_index(b);
 
    nir_push_if(b, nir_imm_true(b));
-   nir_def *then_offset = nir_iadd_imm(b, index, 16);
-   nir_def_as_alu(then_offset)->src[0].negate = true;
+   nir_def *then_offset = nir_ineg(b, nir_iadd_imm(b, index, 16));
    nir_store_ssbo(b, nir_imm_int(b, 11), buffer, then_offset, .align_mul = 4);
 
    nir_push_else(b, NULL);
-   nir_def *else_offset = nir_iadd_imm(b, index, 16);
-   nir_def_as_alu(else_offset)->src[0].negate = true;
+   nir_def *else_offset = nir_ineg(b, nir_iadd_imm(b, index, 16));
    nir_store_ssbo(b, nir_imm_int(b, 22), buffer, else_offset, .align_mul = 4);
    nir_pop_if(b, NULL);
 
