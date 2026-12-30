@@ -1,0 +1,89 @@
+namespace a840.learning
+
+@derive(Eq, Ord, Hash, Copy)
+pub struct SageState {
+    pub paired_samples: u8,
+    pub gmem_wins: u8,
+    pub decision: u8,
+}
+
+@derive(Eq, Ord, Hash, Copy)
+pub enum SageAction {
+    ObserveGmemWin,
+    ObserveSysmemWin,
+    LockGmem,
+    LockSysmem,
+}
+
+@derive(Copy)
+pub struct SageModel {
+    pub required_pairs: u8,
+    pub allow_early_lock_bug: bool,
+}
+
+pub fn sage_expected_decision(s: SageState) -> u8 {
+    if s.gmem_wins * 2u8 >= s.paired_samples { 1u8 } else { 2u8 }
+}
+
+impl verify.Model<SageState, SageAction> for SageModel {
+    fn init(_m: Self, mut out: Vec<SageState>) {
+        out.push(SageState { paired_samples: 0u8, gmem_wins: 0u8, decision: 0u8 })
+    }
+
+    fn actions(m: Self, s: SageState, mut out: Vec<SageAction>) {
+        if s.decision != 0u8 { return }
+        if s.paired_samples < m.required_pairs {
+            out.push(SageAction.ObserveGmemWin)
+            out.push(SageAction.ObserveSysmemWin)
+        }
+        if s.paired_samples >= m.required_pairs || m.allow_early_lock_bug {
+            out.push(SageAction.LockGmem)
+            out.push(SageAction.LockSysmem)
+        }
+    }
+
+    fn step(m: Self, s: SageState, a: SageAction) -> Option<SageState> {
+        if s.decision != 0u8 { return .None }
+        match a {
+            SageAction.ObserveGmemWin => {
+                if s.paired_samples >= m.required_pairs { return .None }
+                .Some(SageState {
+                    paired_samples: s.paired_samples + 1u8,
+                    gmem_wins: s.gmem_wins + 1u8,
+                    decision: 0u8,
+                })
+            },
+            SageAction.ObserveSysmemWin => {
+                if s.paired_samples >= m.required_pairs { return .None }
+                .Some(SageState {
+                    paired_samples: s.paired_samples + 1u8,
+                    gmem_wins: s.gmem_wins,
+                    decision: 0u8,
+                })
+            },
+            SageAction.LockGmem => {
+                if !m.allow_early_lock_bug && (s.paired_samples < m.required_pairs || sage_expected_decision(s) != 1u8) {
+                    return .None
+                }
+                .Some(SageState { decision: 1u8, ..s })
+            },
+            SageAction.LockSysmem => {
+                if !m.allow_early_lock_bug && (s.paired_samples < m.required_pairs || sage_expected_decision(s) != 2u8) {
+                    return .None
+                }
+                .Some(SageState { decision: 2u8, ..s })
+            },
+        }
+    }
+
+    fn check(m: Self, s: SageState, mut broken: Vec<verify.FailureId>) {
+        if s.gmem_wins > s.paired_samples {
+            broken.push(verify.FailureId.invariant("sage-counter", .Custom("gmem-wins-exceeds-pairs")))
+        }
+        if s.decision != 0u8 {
+            if s.paired_samples < m.required_pairs || s.decision != sage_expected_decision(s) {
+                broken.push(verify.FailureId.invariant("sage-decision", .Custom("premature-or-wrong-lock")))
+            }
+        }
+    }
+}

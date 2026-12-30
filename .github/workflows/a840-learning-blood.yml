@@ -1,0 +1,53 @@
+name: A840 FORGE Blood Verification Pilot
+
+on:
+  push:
+    branches:
+      - A840-FORGE-LEARNING
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: a840-blood-pilot-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  blood-verification:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install pinned Blood compiler 0.0.27
+        uses: anomalyco/blood/.github/actions/setup-blood@v0.0.27
+        with:
+          version: "0.0.27"
+
+      - name: Record compiler identity and lock verify dependency
+        working-directory: performance/a840-forge/blood-lab
+        run: |
+          set -euo pipefail
+          blood --version
+          blood pkg lock
+
+      - name: Type-check isolated verification package
+        working-directory: performance/a840-forge/blood-lab
+        run: blood check
+
+      - name: Run Blood property and model-checking tests
+        working-directory: performance/a840-forge/blood-lab
+        run: |
+          set -euo pipefail
+          blood test 2>&1 | tee blood-test.log
+
+      - name: Upload Blood verification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: A840-FORGE-Blood-Verification-${{ github.run_number }}
+          path: performance/a840-forge/blood-lab/blood-test.log
+          if-no-files-found: warn
+          retention-days: 30

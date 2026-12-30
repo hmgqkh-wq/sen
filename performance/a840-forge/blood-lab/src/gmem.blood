@@ -1,0 +1,94 @@
+namespace a840.learning
+
+/// Number of aligned GMEM blocks required to hold pixel_count pixels for one attachment.
+pub fn required_blocks(pixel_count: u64, cpp: u64, gmem_align: u64) -> u64 {
+    let align: u64 = std.num.max<u64>(1u64, cpp >> 3u64)
+    let bytes: u64 = pixel_count * cpp
+    let raw: u64 = (bytes + gmem_align - 1u64) / gmem_align
+    ((raw + align - 1u64) / align) * align
+}
+
+/// Exact feasibility predicate for a common tile capacity.
+pub fn fits(gmem_blocks: u64, gmem_align: u64, cpp_values: Vec<u64>, pixels: u64) -> bool {
+    let used: u64 = 0u64
+    for i in 0..cpp_values.len() {
+        used += required_blocks(pixels, cpp_values[i], gmem_align)
+        if used > gmem_blocks { return false }
+    }
+    true
+}
+
+/// Exact max-min allocator model. Returns the maximum common pixel capacity and each aligned
+/// attachment allocation. The precondition is non-empty positive cpp values and power-of-two
+/// alignment quanta, matching the A840 candidate's guarded fast path.
+pub fn solve_exact(gmem_blocks: u64, gmem_align: u64, cpp_values: Vec<u64>) -> (u64, Vec<u64>) {
+    if gmem_blocks == 0u64 || gmem_align == 0u64 || cpp_values.is_empty() {
+        return (0u64, [])
+    }
+    if !fits(gmem_blocks, gmem_align, cpp_values, 1u64) {
+        return (0u64, [])
+    }
+    let low: u64 = 1u64
+    let high: u64 = gmem_blocks * gmem_align
+    let best: u64 = loop (lo: u64 = low, hi: u64 = high) {
+        if lo >= hi { break lo }
+        let mid: u64 = lo + (hi - lo + 1u64) / 2u64
+        if fits(gmem_blocks, gmem_align, cpp_values, mid) {
+            continue(mid, hi)
+        } else {
+            continue(lo, mid - 1u64)
+        }
+    }
+    let allocations: Vec<u64> = []
+    for i in 0..cpp_values.len() {
+        allocations.push(required_blocks(best, cpp_values[i], gmem_align))
+    }
+    (best, allocations)
+}
+
+/// Independent slow oracle: enumerate every possible pixel capacity.
+pub fn solve_bruteforce(gmem_blocks: u64, gmem_align: u64, cpp_values: Vec<u64>) -> (u64, Vec<u64>) {
+    if gmem_blocks == 0u64 || gmem_align == 0u64 || cpp_values.is_empty() {
+        return (0u64, [])
+    }
+    let best: u64 = 0u64
+    for pixels in 1u64..=gmem_blocks * gmem_align {
+        if fits(gmem_blocks, gmem_align, cpp_values, pixels) {
+            best = pixels
+        } else {
+            break
+        }
+    }
+    let allocations: Vec<u64> = []
+    if best > 0u64 {
+        for i in 0..cpp_values.len() {
+            allocations.push(required_blocks(best, cpp_values[i], gmem_align))
+        }
+    }
+    (best, allocations)
+}
+
+/// Pinned Mesa proportional allocator model, kept as a differential baseline.
+pub fn solve_legacy(gmem_blocks: u64, gmem_align: u64, cpp_values: Vec<u64>) -> (u64, Vec<u64>) {
+    if gmem_blocks == 0u64 || gmem_align == 0u64 || cpp_values.is_empty() {
+        return (0u64, [])
+    }
+    let remaining_blocks: u64 = gmem_blocks
+    let remaining_cpp: u64 = 0u64
+    for i in 0..cpp_values.len() { remaining_cpp += cpp_values[i] }
+    if remaining_cpp == 0u64 { return (0u64, []) }
+    let pixels: u64 = std.u64.MAX
+    let allocations: Vec<u64> = []
+    for i in 0..cpp_values.len() {
+        let cpp: u64 = cpp_values[i]
+        let align: u64 = std.num.max<u64>(1u64, cpp >> 3u64)
+        let raw: u64 = (remaining_blocks * cpp) / remaining_cpp
+        let nblocks: u64 = std.num.max<u64>((raw / align) * align, align)
+        if nblocks > remaining_blocks { return (0u64, allocations) }
+        allocations.push(nblocks)
+        pixels = std.num.min<u64>(pixels, nblocks * gmem_align / cpp)
+        remaining_blocks -= nblocks
+        remaining_cpp -= cpp
+    }
+    (pixels, allocations)
+}
