@@ -135,20 +135,47 @@ import sys
 
 root = pathlib.Path(sys.argv[1])
 variant = sys.argv[2]
-
-manifest = json.loads(
-    (root / "patches/a840/rebased/manifest.json").read_text()
-)
-
+manifest = json.loads((root / "patches/a840/rebased/manifest.json").read_text())
 entry = manifest["variants"][variant]
-path = root / entry["patch"]
-
-actual = hashlib.sha256(path.read_bytes()).hexdigest()
-
-if actual != entry["sha256"]:
+base_patch = root / entry["patch"]
+base_bytes = base_patch.read_bytes()
+if hashlib.sha256(base_bytes).hexdigest() != entry["sha256"]:
     raise SystemExit("manifest patch hash mismatch")
 
-print(actual)
+# Include every A840 source transformer and add-on patch in the cache/build
+# identity. This prevents shader-cache reuse across different driver logic.
+parts = [base_patch]
+if variant == "gen8-universal-plus":
+    relative = [
+        "patches/a840/rebased/nir-if-store-forward.patch",
+        "patches/a840/rebased/ir3-if-store-forward.patch",
+        "patches/a840/rebased/a840-ubo-coalesce-64.patch",
+        "patches/common/apply_common.sh",
+        "performance/a840-forge/fix_concurrent_binning.py",
+        "performance/a840-forge/apply_a840_workload_genome.py",
+        "performance/a840-forge/apply_a840_telemetry.py",
+        "performance/a840-forge/apply_a840_sage_policy.py",
+        "performance/a840-forge/apply_a840_compute_store_forward.py",
+        "performance/a840-forge/apply_a840_graphics_state.py",
+        "performance/a840-forge/apply_ubo_candidate.py",
+        "performance/a840-forge/optimize_a840_gmem_alloc.py",
+        "performance/a840-forge/optimize_a840_gmem_lifetime.py",
+        "performance/a840-forge/apply_a840_gmem_packing.py",
+        "a840/apply_variant.py",
+        "patches/a840/apply_variant.py",
+        "patches/a840/rebased/manifest.json",
+    ]
+    parts.extend(root / path for path in relative)
+
+digest = hashlib.sha256()
+for path in sorted(parts, key=lambda item: item.relative_to(root).as_posix()):
+    if not path.is_file():
+        raise SystemExit(f"missing A840 patch-bundle input: {path}")
+    digest.update(path.relative_to(root).as_posix().encode("utf-8"))
+    digest.update(b"\\0")
+    digest.update(path.read_bytes())
+    digest.update(b"\\0")
+print(digest.hexdigest())
 PY
 )"
 
