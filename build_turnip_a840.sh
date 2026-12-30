@@ -136,8 +136,9 @@ if [[ "$A840_VARIANT" == "gen8-universal-plus" ]]; then
         --wrap-mode=nofallback \
         --buildtype=debugoptimized \
         -Dbuild-tests=true \
-        -Dgallium-drivers=softpipe \
+        -Dgallium-drivers=freedreno \
         -Dvulkan-drivers= \
+        -Dfreedreno-kmds=msm \
         -Dplatforms= \
         -Dopengl=false \
         -Dgles1=false \

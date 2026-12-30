@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: MIT
  */
 
+#include "nir.h"
+#include "nir_builder.h"
 #include "nir_test.h"
 
 class nir_opt_if_store_forward_test : public nir_test {
