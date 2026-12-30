@@ -52,6 +52,16 @@ if [[ "${A840V2_SAFE_PIPELINE:-0}" == "1" ]]; then
         python3 "$FORGE_DIR/optimize_a840_gmem_alloc.py" --mesa-dir "$MESA_DIR"
     fi
 
+    # Experimental GMEM transient-attachment lifetime-slot capacity promotion.
+    # Default off; installed only for the exact A840 chip and explicit opt-in.
+    if [[ "${A840_GMEM_LIFETIME_ALIAS:-false}" == "true" || "${A840_GMEM_LIFETIME_ALIAS:-0}" == "1" ]]; then
+        [[ "$A840_VARIANT" == "gen8-universal-plus" ]] || {
+            echo "[A840v2][FATAL] A840_GMEM_LIFETIME_ALIAS requires gen8-universal-plus" >&2
+            exit 2
+        }
+        python3 "$FORGE_DIR/optimize_a840_gmem_lifetime.py" --mesa-dir "$MESA_DIR"
+    fi
+
     AUDIT_DIR="${A840_OUTPUT_DIR:-$PWD}"
     mkdir -p "$AUDIT_DIR"
     python3 "$FORGE_DIR/audit_a840.py" \
