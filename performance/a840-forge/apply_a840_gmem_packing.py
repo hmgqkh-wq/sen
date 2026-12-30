@@ -191,8 +191,8 @@ def _with_lifetime_promotion(source_fragment: str, *, candidate: bool = False) -
     # stencil attachment calls use different continuation-column offsets in
     # Mesa; normalizing both to one indent makes the production patch fail.
     baseline_pattern = re.compile(
-        r"(?m)^(?P<indent>[ \\t]*)att->first_subpass_idx, "
-        r"att->last_subpass_idx\\);$"
+        r"(?m)^(?P<indent>[ \t]*)att->first_subpass_idx, "
+        r"att->last_subpass_idx\);$"
     )
     matches = list(baseline_pattern.finditer(source_fragment))
     if len(matches) != 2:
@@ -204,7 +204,7 @@ def _with_lifetime_promotion(source_fragment: str, *, candidate: bool = False) -
     def add_promotion_argument(match: re.Match[str]) -> str:
         indent = match.group("indent")
         return (
-            f"{indent}att->first_subpass_idx, att->last_subpass_idx,\\n"
+            f"{indent}att->first_subpass_idx, att->last_subpass_idx,\n"
             f"{indent}a840_lifetime_promotion, &a840_lifetime_promotion_count);"
         )
 
