@@ -1,0 +1,128 @@
+namespace a840.learning.policy.tests
+
+@derive(Copy, Eq, Hash)
+pub struct EvidenceState {
+    pub static_passed: bool,
+    pub compiler_passed: bool,
+    pub device_pairs: u8,
+    pub crash_free: bool,
+    pub promoted: bool,
+    pub rejected: bool,
+}
+
+@derive(Copy, Eq)
+pub enum PolicyAction {
+    StaticPass,
+    CompilerPass,
+    DevicePairPass,
+    DeviceCrash,
+    RequestPromotion,
+    Reject,
+    Rollback,
+}
+
+@derive(Copy)
+pub struct PromotionPolicy {
+    pub buggy_mutant: bool,
+    pub required_device_pairs: u8,
+}
+
+impl verify.Named<PolicyAction> for PromotionPolicy {
+    fn action_name(_m: Self, a: PolicyAction) -> str {
+        match a {
+            .StaticPass => "static-pass",
+            .CompilerPass => "compiler-pass",
+            .DevicePairPass => "device-pair-pass",
+            .DeviceCrash => "device-crash",
+            .RequestPromotion => "request-promotion",
+            .Reject => "reject",
+            .Rollback => "rollback",
+        }
+    }
+}
+
+impl verify.Model<EvidenceState, PolicyAction> for PromotionPolicy {
+    fn init(_m: Self, mut out: Vec<EvidenceState>) {
+        out.push(EvidenceState {
+            static_passed: false,
+            compiler_passed: false,
+            device_pairs: 0u8,
+            crash_free: true,
+            promoted: false,
+            rejected: false,
+        })
+    }
+
+    fn actions(_m: Self, _s: EvidenceState, mut out: Vec<PolicyAction>) {
+        out.push(.StaticPass)
+        out.push(.CompilerPass)
+        out.push(.DevicePairPass)
+        out.push(.DeviceCrash)
+        out.push(.RequestPromotion)
+        out.push(.Reject)
+        out.push(.Rollback)
+    }
+
+    fn step(m: Self, s: EvidenceState, a: PolicyAction) -> Option<EvidenceState> {
+        if s.promoted {
+            return if a is .Rollback { .Some(EvidenceState { promoted: false, ..s }) } else { .None }
+        }
+        if s.rejected { return .None }
+
+        match a {
+            .StaticPass => .Some(EvidenceState { static_passed: true, ..s }),
+            .CompilerPass => {
+                if s.static_passed { .Some(EvidenceState { compiler_passed: true, ..s }) }
+                else { .None }
+            },
+            .DevicePairPass => {
+                if s.compiler_passed && s.crash_free && s.device_pairs < m.required_device_pairs {
+                    .Some(EvidenceState { device_pairs: s.device_pairs + 1u8, ..s })
+                } else { .None }
+            },
+            .DeviceCrash => .Some(EvidenceState { crash_free: false, ..s }),
+            .RequestPromotion => {
+                let evidence_complete = s.static_passed && s.compiler_passed &&
+                    s.crash_free && s.device_pairs >= m.required_device_pairs
+                let mutant_shortcut = m.buggy_mutant && s.static_passed && s.compiler_passed
+                if evidence_complete || mutant_shortcut {
+                    .Some(EvidenceState { promoted: true, ..s })
+                } else { .None }
+            },
+            .Reject => .Some(EvidenceState { rejected: true, ..s }),
+            .Rollback => .None,
+        }
+    }
+
+    fn check(_m: Self, s: EvidenceState, mut broken: Vec<verify.FailureId>) {
+        if s.promoted && (!s.static_passed || !s.compiler_passed || !s.crash_free ||
+                          s.device_pairs < 5u8 || s.rejected) {
+            broken.push(verify.FailureId.invariant(
+                "promotion",
+                verify.FailureKind.Custom("promotion-without-complete-device-evidence"),
+            ))
+        }
+    }
+}
+
+test "safe promotion policy proves every reachable state satisfies the evidence invariant" {
+    let safe = verify.spec<PromotionPolicy, EvidenceState, PolicyAction>(
+        PromotionPolicy { buggy_mutant: false, required_device_pairs: 5u8 },
+    )
+    let result = safe.try_explore(.{ name: "a840_promotion_safe", deadlock: false, max_states: .Some(256u64) })
+    assert result.verdict is verify.Proof.Proved { .. }
+}
+
+test "model checker finds a short counterexample in the unsafe promotion mutant" {
+    let mutant = verify.spec<PromotionPolicy, EvidenceState, PolicyAction>(
+        PromotionPolicy { buggy_mutant: true, required_device_pairs: 5u8 },
+    )
+    let result = mutant.try_explore(.{ name: "a840_promotion_mutant", deadlock: false, max_states: .Some(256u64) })
+    assert result.verdict is verify.Proof.Violated {
+        id,
+        witness: verify.Witness.Trace { steps, .. },
+        ..
+    }
+    assert id.kind == verify.FailureKind.Custom("promotion-without-complete-device-evidence")
+    assert steps.len() == 3u64
+}
