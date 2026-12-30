@@ -18,12 +18,13 @@ class ComputeStoreForwardTests(unittest.TestCase):
         (root / "src/freedreno/ir3").mkdir(parents=True)
         (root / "src/compiler/nir/meson.build").write_text(
             "  'nir_opt_gcm.c',\n  'nir_opt_idiv_const.c',\n"
-            "  'nir_opt_if.c',\n  'nir_opt_intrinsics.c',\n",
+            "  'nir_opt_if.c',\n  'nir_opt_intrinsics.c',\n"
+            "  'nir_opt_large_constants.c',\n  'nir_opt_licm.c',\n",
             encoding="utf-8")
         (root / "src/compiler/nir/nir.h").write_text(
             "} nir_opt_if_options;\n\n"
             "bool nir_opt_if(nir_shader *shader, nir_opt_if_options options);\n\n"
-            "bool nir_opt_intrinsics(nir_shader *shader);\n",
+            "bool nir_opt_intrinsics(nir_shader *shader);\n\n",
             encoding="utf-8")
         (root / "src/freedreno/ir3/ir3_nir.c").write_text(
             "      ir3_optimize_loop(compiler, &loop_options, s);\n"
