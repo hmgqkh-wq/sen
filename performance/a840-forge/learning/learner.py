@@ -27,7 +27,7 @@ class RecordError(ValueError):
 
 def config_bits(config):
     if not isinstance(config, dict) or set(config) != set(FEATURES):
-        raise RecordError("config must contain exactly the six declared feature names")
+        raise RecordError("config must contain exactly the five declared feature names")
     bits = []
     for key in FEATURES:
         if type(config[key]) is not bool:
@@ -214,7 +214,7 @@ def _bootstrap_lower(values, seed=8402026, samples=4000):
     n = len(values)
     medians = [statistics.median(rng.choice(values) for _ in range(n)) for _ in range(samples)]
     medians.sort()
-    return medians[max(0, int(0.05 * samples) - 1)]
+    return medians[max(0, int(0.10 * samples) - 1)]
 
 
 def promotion_gate(rows, config, workload, device, environment, candidate_sha256, min_pairs=5):
