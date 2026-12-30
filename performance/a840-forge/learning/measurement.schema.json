@@ -52,5 +52,5 @@
       "else": { "required": ["result"] }
     }
   ],
-  "additionalProperties": true
+  "additionalProperties": false
 }
