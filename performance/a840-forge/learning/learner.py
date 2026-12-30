@@ -14,7 +14,7 @@ from pathlib import Path
 SCHEMA_VERSION = 1
 FEATURES = (
     "gmem_maximize", "gmem_lifetime_alias", "sage_policy",
-    "ubo_coalesce_64", "workload_genome", "nir_store_forward",
+    "ubo_coalesce_64", "workload_genome",
 )
 PRIOR_STD = 0.08
 NOISE_FLOOR = 0.0001
@@ -279,6 +279,14 @@ def empty_plan():
         "performance_claims": False,
         "search_space_size": 2 ** len(FEATURES),
         "features": list(FEATURES),
+        "control_map": {
+            "gmem_maximize": "A840_GMEM_MAXIMIZE build input",
+            "gmem_lifetime_alias": "A840_GMEM_LIFETIME_ALIAS build input",
+            "ubo_coalesce_64": "A840_UBO_COALESCE_64 build input",
+            "sage_policy": "TU_A840_POLICY=sage versus default",
+            "workload_genome": "TU_A840_WORKLOAD_GENOME=1 versus unset/0",
+        },
+        "fixed_features": {"nir_store_forward": "held constant until a safe build toggle and correctness matrix exist"},
         "baseline_config": bits_config((0,) * len(FEATURES)),
         "initial_candidates": initial_design(12),
         "policy": {
