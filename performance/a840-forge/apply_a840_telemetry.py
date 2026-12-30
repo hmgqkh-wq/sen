@@ -147,16 +147,13 @@ def patch_source(source: str) -> str:
             "a840_telemetry_sample_count",
             "[A840-FORGE][RP]",
             "[A840-FORGE][RPSTAT]",
-            "sample % 32",
-            "entry.get_rp_duration()",
-        "a840_telemetry_log",
-        "[A840-FORGE][ACTIVE]",
-        "#include <cstdarg>",
-        "#include <cstdio>",
-            "a840_telemetry_log",
             "[A840-FORGE][ACTIVE]",
+            "a840_telemetry_log",
+            'fprintf(stderr, "%s\\n", message)',
             "#include <cstdarg>",
             "#include <cstdio>",
+            "sample % 32",
+            "entry.get_rp_duration()",
         )
         missing = [item for item in required if item not in source]
         if source.count(MARKER) != 1 or missing:
@@ -164,8 +161,13 @@ def patch_source(source: str) -> str:
         return source
 
     # Do not silently layer over an incomplete or hand-edited version.
-    partial_tokens = ("a840_telemetry_header_emitted", "a840_telemetry_sample_count",
-                      "[A840-FORGE][RPSTAT]", 'os_get_option("TU_A840_TELEMETRY")')
+    partial_tokens = (
+        "a840_telemetry_header_emitted",
+        "a840_telemetry_sample_count",
+        "[A840-FORGE][RPSTAT]",
+        'os_get_option("TU_A840_TELEMETRY")',
+        "a840_telemetry_log",
+    )
     if any(token in source for token in partial_tokens):
         raise RuntimeError("partial A840 telemetry code exists without its unique marker")
 
@@ -188,6 +190,11 @@ def patch_source(source: str) -> str:
         "a840_telemetry_sample_count",
         "[A840-FORGE][RP]",
         "[A840-FORGE][RPSTAT]",
+        "[A840-FORGE][ACTIVE]",
+        "a840_telemetry_log",
+        'fprintf(stderr, "%s\\n", message)',
+        "#include <cstdarg>",
+        "#include <cstdio>",
         "sample % 32",
         "entry.get_rp_duration()",
     )
