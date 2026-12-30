@@ -137,12 +137,12 @@ The A8xx recipe above plus the A722 entry, in one driver that runs on every Adre
 | :--- | :--- |
 | **Mesa version** | 27.0.0 |
 | **Vulkan version** | Vulkan 1.4.370 |
-| **Commit** | [`97657bd`](https://gitlab.freedesktop.org/mesa/mesa/-/commit/97657bd7605d1a9691a00ec6b90b309a4bfcd434) |
+| **Commit** | [`466b755`](https://gitlab.freedesktop.org/mesa/mesa/-/commit/466b755bf3dfa5470c7de5b6abd4579567d7ff31) |
 | **Commit date** | 2026-12-30 |
-| **Commit title** | aco: fix MRTZ alpha channel for 32_AR on GFX10+ |
+| **Commit title** | freedreno: Reject texture allocations >4GB |
 | **Build date** | 20261230 |
 | **Downloads** | X11 / AdrenoTools: 5 ZIPs · Bannerlator Wayland: 5 ZIPs · Linux runtime: 5 ZIPs |
-| **Release** | [v27.0.0-20261230-r2](https://github.com/hmgqkh-wq/sen/releases/tag/v27.0.0-20261230-r2) |
+| **Release** | [v27.0.0-20261230-r3](https://github.com/hmgqkh-wq/sen/releases/tag/v27.0.0-20261230-r3) |
 <!-- LATEST_BUILD_END -->
 
 ---
@@ -152,10 +152,10 @@ The A8xx recipe above plus the A722 entry, in one driver that runs on every Adre
 <!-- RECENT_BUILDS_START -->
 | Tag | Date | Commit | Description | Vulkan |
 | :--- | :--- | :--- | :--- | :--- |
+| [v27.0.0-20261230-r3](https://github.com/hmgqkh-wq/sen/releases/tag/v27.0.0-20261230-r3) | 2026-12-30 | [`466b755`](https://gitlab.freedesktop.org/mesa/mesa/-/commit/466b755bf3dfa5470c7de5b6abd4579567d7ff31) | freedreno: Reject texture allocations >4GB | Vulkan 1.4.370 |
 | [v27.0.0-20261230-r2](https://github.com/hmgqkh-wq/sen/releases/tag/v27.0.0-20261230-r2) | 2026-12-30 | [`97657bd`](https://gitlab.freedesktop.org/mesa/mesa/-/commit/97657bd7605d1a9691a00ec6b90b309a4bfcd434) | aco: fix MRTZ alpha channel for 32_AR on GFX10+ | Vulkan 1.4.370 |
 | [v27.0.0-20261230](https://github.com/hmgqkh-wq/sen/releases/tag/v27.0.0-20261230) | 2026-12-30 | [`3fd4d5d`](https://gitlab.freedesktop.org/mesa/mesa/-/commit/3fd4d5d5afb34225519800c228ab459b39d06d32) | radv: queue the waits before applying sparse binds | Vulkan 1.4.370 |
 | [v27.0.0-20261229-r4](https://github.com/hmgqkh-wq/sen/releases/tag/v27.0.0-20261229-r4) | 2026-12-29 | [`f31412a`](https://gitlab.freedesktop.org/mesa/mesa/-/commit/f31412a27a9ffe69ea54b7d2c1c8a3651e1ab39d) | jay: scalarize bcsel after the final constant folding | Vulkan 1.4.370 |
-| [v27.0.0-20261229-r3](https://github.com/hmgqkh-wq/sen/releases/tag/v27.0.0-20261229-r3) | 2026-12-29 | [`5792e4a`](https://gitlab.freedesktop.org/mesa/mesa/-/commit/5792e4a2be079270e4245f1f3f2a53e65dc6a8a3) | iris: don't read pipe_surface templates as iris_surface in clears | Vulkan 1.4.370 |
 <!-- RECENT_BUILDS_END -->
 
 ---
