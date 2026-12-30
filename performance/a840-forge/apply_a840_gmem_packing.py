@@ -259,6 +259,7 @@ REPLACEMENT_REQUEST_LOOP = '''      /* A840 FORGE: A840 multi-order GMEM lifetim
             const uint32_t a840_full_mask = a840_state_count - 1;
             if (a840_exact_dp[a840_full_mask] < a840_best_cost) {
                uint32_t a840_exact_slot_count = 0;
+               uint32_t a840_exact_promotion_count = 0;
                bool a840_exact_valid = true;
                for (uint32_t i = 0; i < 2 * pass->attachment_count; i++)
                   a840_candidate_slot[i] = UINT32_MAX;
@@ -273,12 +274,16 @@ REPLACEMENT_REQUEST_LOOP = '''      /* A840 FORGE: A840 multi-order GMEM lifetim
                   struct tu_gmem_alloc *slot =
                      &a840_candidate_allocs[a840_exact_slot_count];
                   bool first_in_group = true;
+                  uint32_t group_min_cpp = UINT32_MAX;
+                  uint32_t group_max_cpp = 0;
                   for (uint32_t bits = group; bits; bits &= bits - 1) {
                      const uint32_t bit = bits & (~bits + 1u);
                      uint32_t request_index = 0;
                      while (bit != (1u << request_index))
                         request_index++;
                      const auto &request = a840_requests[request_index];
+                     group_min_cpp = MIN2(group_min_cpp, request.cpp);
+                     group_max_cpp = MAX2(group_max_cpp, request.cpp);
 
                      if (first_in_group) {
                         slot->gmem_offset = 0;
@@ -294,6 +299,8 @@ REPLACEMENT_REQUEST_LOOP = '''      /* A840 FORGE: A840 multi-order GMEM lifetim
                      a840_candidate_slot[request.target_index] = a840_exact_slot_count;
                   }
 
+                  if (group_max_cpp > group_min_cpp)
+                     a840_exact_promotion_count++;
                   a840_exact_slot_count++;
                   remaining ^= group;
                }
@@ -301,11 +308,12 @@ REPLACEMENT_REQUEST_LOOP = '''      /* A840 FORGE: A840 multi-order GMEM lifetim
                if (a840_exact_valid) {
                   const uint64_t previous_cost = a840_best_cost;
                   const uint32_t previous_count = num_gmem_alloc;
-                  mesa_logi("[A840-FORGE][GMEM-EXACT] requests=%u cpp=%llu->%llu slots=%u->%u",
+                  mesa_logi("[A840-FORGE][GMEM-EXACT] requests=%u cpp=%llu->%llu slots=%u->%u promoted=%u",
                             a840_request_count,
                             (unsigned long long) previous_cost,
                             (unsigned long long) a840_exact_dp[a840_full_mask],
-                            previous_count, a840_exact_slot_count);
+                            previous_count, a840_exact_slot_count,
+                            a840_exact_promotion_count);
                   memcpy(gmem_alloc, a840_candidate_allocs,
                          a840_exact_slot_count * sizeof(struct tu_gmem_alloc));
                   num_gmem_alloc = a840_exact_slot_count;
@@ -397,12 +405,14 @@ def patch_source(source: str) -> str:
             "a840_exact_dp",
             "a840_exact_choice",
             "[A840-FORGE][GMEM-EXACT]",
+            "a840_exact_promotion_count",
+            "promoted=%u",
         )
         if GMEM_MARKER not in source and LIFETIME_MARKER not in source:
             required += (GMEM_MARKER,)
         if LIFETIME_MARKER in source:
             required += ("candidate_promotion_count", "a840_lifetime_promotion_count = candidate_promotion_count",
-                         "a840_lifetime_promotion_count = 0")
+                         "a840_lifetime_promotion_count = a840_exact_promotion_count")
         missing = [item for item in required if item not in source]
         if source.count(MARKER) != 1 or missing:
             raise RuntimeError("existing A840 GMEM packing patch is incomplete: " + ", ".join(missing))
@@ -420,7 +430,7 @@ def patch_source(source: str) -> str:
         original_loop = ORIGINAL_REQUEST_LOOP
         replacement_loop = REPLACEMENT_REQUEST_LOOP
 
-    lifetime_reset = "a840_lifetime_promotion_count = 0;" if has_lifetime_promotion else ""
+    lifetime_reset = "a840_lifetime_promotion_count = a840_exact_promotion_count;" if has_lifetime_promotion else ""
     replacement_loop = replacement_loop.replace(
         "/* A840_LIFETIME_PROMOTION_RESET */", lifetime_reset
     )
@@ -445,10 +455,12 @@ def patch_source(source: str) -> str:
         "a840_exact_dp",
         "a840_exact_choice",
         "[A840-FORGE][GMEM-EXACT]",
+        "a840_exact_promotion_count",
+        "promoted=%u",
     )
     if has_lifetime_promotion:
         required += ("candidate_promotion_count", "a840_lifetime_promotion_count = candidate_promotion_count",
-                     "a840_lifetime_promotion_count = 0")
+                     "a840_lifetime_promotion_count = a840_exact_promotion_count")
     missing = [item for item in required if item not in updated]
     if missing or updated.count(MARKER) != 1 or original_loop in updated:
         raise RuntimeError("post-patch validation failed: " + ", ".join(missing or ["non-unique patch marker"]))

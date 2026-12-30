@@ -147,7 +147,7 @@ class A840GmemPackingTests(unittest.TestCase):
         fixture = "/* " + MODULE.LIFETIME_MARKER + " */\n" + lifetime_loop
         patched = MODULE.patch_source(fixture)
         self.assertIn("candidate_promotion_count", patched)
-        self.assertIn("a840_lifetime_promotion_count = 0", patched)
+        self.assertIn("a840_lifetime_promotion_count = a840_exact_promotion_count", patched)
         self.assertEqual(MODULE.patch_source(patched), patched)
 
     def test_patch_is_exact_idempotent_and_requires_a_gmem_candidate(self):
