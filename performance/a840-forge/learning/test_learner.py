@@ -35,7 +35,7 @@ def make_row(i, config, ratio=0.95, tier="device", crash=0, p50_ratio=1.0,
 
 class LearnerTests(unittest.TestCase):
     def test_search_space_and_one_factor_screen(self):
-        self.assertEqual(len(all_configs()), 64)
+        self.assertEqual(len(all_configs()), 32)
         report = empty_plan()
         self.assertEqual(report["hardware_measurements"], 0)
         self.assertFalse(report["performance_claims"])
