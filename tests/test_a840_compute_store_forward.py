@@ -27,11 +27,11 @@ class ComputeStoreForwardTests(unittest.TestCase):
             "bool nir_opt_intrinsics(nir_shader *shader);\n\n",
             encoding="utf-8")
         (root / "src/freedreno/ir3/ir3_nir.c").write_text(
-            "      ir3_optimize_loop(compiler, &loop_options, s);\n"
+            "         ir3_optimize_loop(compiler, &loop_options, s);\n"
             "      if (OPT(s, nir_opt_loop_unroll_runtime, 4, 80))\n"
             "         ir3_optimize_loop(compiler, &loop_options, s);\n"
-            "   }\n\n"
-            "   if (compiler->gen >= 6)\n",
+            "      }\n\n"
+            "      if (compiler->gen >= 6)\n",
             encoding="utf-8")
         return root
 
