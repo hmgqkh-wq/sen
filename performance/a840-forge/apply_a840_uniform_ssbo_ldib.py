@@ -7,6 +7,8 @@ from pathlib import Path
 import sys
 
 SOURCE = Path("src/freedreno/ir3/ir3_compiler_nir.c")
+SSBO_BEGIN = "static void\nemit_intrinsic_load_ssbo("
+UAV_BEGIN = "\nstatic void\nemit_intrinsic_load_uav("
 ANCHOR = "       !ctx->compiler->has_isam_ssbo) {"
 MARKER = "A840 FORGE: uniform-address SSBO LDIB candidate"
 REPLACEMENT = """       !ctx->compiler->has_isam_ssbo ||
@@ -24,32 +26,57 @@ class ApplyError(RuntimeError):
     pass
 
 
+def _ssbo_function_span(source: str) -> tuple[int, int]:
+    begin_count = source.count(SSBO_BEGIN)
+    end_count = source.count(UAV_BEGIN)
+    if begin_count != 1 or end_count != 1:
+        raise ApplyError(
+            "expected one SSBO function and one following UAV function boundary; "
+            f"found SSBO={begin_count}, UAV={end_count}"
+        )
+    start = source.index(SSBO_BEGIN)
+    end = source.index(UAV_BEGIN, start + len(SSBO_BEGIN))
+    if end < 0:
+        raise ApplyError("the SSBO function does not precede the expected UAV function")
+    return start, end
+
+
 def transform_source(source: str) -> str:
-    marker_count = source.count(MARKER)
+    start, end = _ssbo_function_span(source)
+    function = source[start:end]
+    marker_count = function.count(MARKER)
+    global_marker_count = source.count(MARKER)
     if marker_count:
-        if marker_count != 1:
-            raise ApplyError(f"expected one LDIB marker, found {marker_count}")
+        if marker_count != 1 or global_marker_count != 1:
+            raise ApplyError(
+                "expected exactly one LDIB marker scoped to emit_intrinsic_load_ssbo"
+            )
         required = (
             "ctx->compiler->dev_id->chip_id == 0xffff44050A31",
             "!intr->def.divergent",
             "intr->def.bit_size == 32",
             "nir_intrinsic_base(intr) < 128",
         )
-        missing = [item for item in required if source.count(item) != 1]
+        missing = [item for item in required if function.count(item) != 1]
         if missing:
-            raise ApplyError(f"existing LDIB marker has incomplete or duplicated guards: {missing}")
+            raise ApplyError(
+                f"existing LDIB marker has incomplete or duplicated guards: {missing}"
+            )
         return source
 
-    anchor_count = source.count(ANCHOR)
+    if global_marker_count:
+        raise ApplyError("LDIB marker exists outside emit_intrinsic_load_ssbo")
+    anchor_count = function.count(ANCHOR)
     if anchor_count != 1:
         raise ApplyError(
-            "expected exactly one pinned SSBO/ISAM selection anchor; "
-            f"found {anchor_count}"
+            "expected exactly one SSBO selection anchor inside "
+            f"emit_intrinsic_load_ssbo; found {anchor_count}"
         )
-    updated = source.replace(ANCHOR, REPLACEMENT, 1)
-    if updated.count(MARKER) != 1:
+
+    updated_function = function.replace(ANCHOR, REPLACEMENT, 1)
+    if updated_function.count(MARKER) != 1:
         raise ApplyError("LDIB transformation did not install exactly one marker")
-    return updated
+    return source[:start] + updated_function + source[end:]
 
 
 def apply_to_mesa(mesa_dir: Path) -> None:
