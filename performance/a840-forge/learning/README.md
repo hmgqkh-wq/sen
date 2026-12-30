@@ -24,11 +24,16 @@ Static/compiler observations never train the FPS model. Host replay or software 
 
 The learner reads newline-delimited JSON. See measurement.schema.json and measurement.template.json. Every device record contains a unique pair ID, baseline/candidate metrics, build hashes, candidate configuration, visual-validation status and crash count. Different games, scenes, resolutions, refresh rates or settings must not be mixed.
 
-## Blood
+## Blood — scope frozen
 
-The pinned Blood proof in blood/ model-checks the promotion state machine and contains an intentionally unsafe mutant. It proves that static and compiler checks alone cannot authorize promotion. Blood remains test-only; the Mesa/Turnip driver stays in C/C++. NIR store-forward stays fixed during this experiment series because it does not yet have a separately validated on/off build control.
+Blood is retained as a **small, test-only policy guard**. Its only responsibility is to model-check the promotion gate:
+- no promotion before at least five matched device pairs, passing visual validation and zero crashes;
+- candidate status becomes eligible for human review only after that evidence is complete;
+- actual promotion requires a separate human approval;
+- an intentionally unsafe automatic-promotion mutant must be detected by the model checker.
 
-Blood is pinned to v0.0.28 because the language is pre-alpha and not suitable as a production dependency.
+The pinned CI job runs only this policy model. There is no Blood dependency in Mesa/Turnip, no runtime code, and no GPU-path instrumentation. The scope is frozen: no additional Blood features, tooling or abstractions will be added unless the promotion policy itself changes. The implementation remains deliberately small and pinned to Blood v0.0.28; the language is pre-alpha.
+
 
 ## Run
 

@@ -5,7 +5,10 @@ pub struct EvidenceState {
     pub static_passed: bool,
     pub compiler_passed: bool,
     pub device_pairs: u8,
+    pub visual_validated: bool,
     pub crash_free: bool,
+    pub review_requested: bool,
+    pub human_approved: bool,
     pub promoted: bool,
     pub rejected: bool,
 }
@@ -15,8 +18,11 @@ pub enum PolicyAction {
     StaticPass,
     CompilerPass,
     DevicePairPass,
+    VisualValidationPass,
     DeviceCrash,
-    RequestPromotion,
+    RequestReview,
+    HumanApprove,
+    AutoPromote,
     Reject,
     Rollback,
 }
@@ -33,8 +39,11 @@ impl verify.Named<PolicyAction> for PromotionPolicy {
             .StaticPass => "static-pass",
             .CompilerPass => "compiler-pass",
             .DevicePairPass => "device-pair-pass",
+            .VisualValidationPass => "visual-validation-pass",
             .DeviceCrash => "device-crash",
-            .RequestPromotion => "request-promotion",
+            .RequestReview => "request-human-review",
+            .HumanApprove => "human-approve",
+            .AutoPromote => "unsafe-auto-promote",
             .Reject => "reject",
             .Rollback => "rollback",
         }
@@ -47,7 +56,10 @@ impl verify.Model<EvidenceState, PolicyAction> for PromotionPolicy {
             static_passed: false,
             compiler_passed: false,
             device_pairs: 0u8,
+            visual_validated: false,
             crash_free: true,
+            review_requested: false,
+            human_approved: false,
             promoted: false,
             rejected: false,
         })
@@ -57,35 +69,78 @@ impl verify.Model<EvidenceState, PolicyAction> for PromotionPolicy {
         out.push(.StaticPass)
         out.push(.CompilerPass)
         out.push(.DevicePairPass)
+        out.push(.VisualValidationPass)
         out.push(.DeviceCrash)
-        out.push(.RequestPromotion)
+        out.push(.RequestReview)
+        out.push(.HumanApprove)
+        out.push(.AutoPromote)
         out.push(.Reject)
         out.push(.Rollback)
     }
 
     fn step(m: Self, s: EvidenceState, a: PolicyAction) -> Option<EvidenceState> {
         if s.promoted {
-            return if a is .Rollback { .Some(EvidenceState { promoted: false, ..s }) } else { .None }
+            return if a is .Rollback {
+                .Some(EvidenceState {
+                    promoted: false,
+                    human_approved: false,
+                    ..s
+                })
+            } else { .None }
         }
         if s.rejected { return .None }
+
+        let evidence_complete = s.static_passed && s.compiler_passed &&
+            s.crash_free && s.device_pairs >= m.required_device_pairs &&
+            s.visual_validated
 
         match a {
             .StaticPass => .Some(EvidenceState { static_passed: true, ..s }),
             .CompilerPass => {
-                if s.static_passed { .Some(EvidenceState { compiler_passed: true, ..s }) }
-                else { .None }
-            },
-            .DevicePairPass => {
-                if s.compiler_passed && s.crash_free && s.device_pairs < m.required_device_pairs {
-                    .Some(EvidenceState { device_pairs: s.device_pairs + 1u8, ..s })
+                if s.static_passed {
+                    .Some(EvidenceState { compiler_passed: true, ..s })
                 } else { .None }
             },
-            .DeviceCrash => .Some(EvidenceState { crash_free: false, ..s }),
-            .RequestPromotion => {
-                let evidence_complete = s.static_passed && s.compiler_passed &&
-                    s.crash_free && s.device_pairs >= m.required_device_pairs
-                let mutant_shortcut = m.buggy_mutant && s.static_passed && s.compiler_passed
-                if evidence_complete || mutant_shortcut {
+            .DevicePairPass => {
+                if s.compiler_passed && s.crash_free &&
+                   s.device_pairs < m.required_device_pairs {
+                    .Some(EvidenceState {
+                        device_pairs: s.device_pairs + 1u8,
+                        visual_validated: false,
+                        review_requested: false,
+                        human_approved: false,
+                        ..s
+                    })
+                } else { .None }
+            },
+            .VisualValidationPass => {
+                if s.crash_free && s.device_pairs >= m.required_device_pairs {
+                    .Some(EvidenceState { visual_validated: true, ..s })
+                } else { .None }
+            },
+            .DeviceCrash => .Some(EvidenceState {
+                crash_free: false,
+                visual_validated: false,
+                review_requested: false,
+                human_approved: false,
+                ..s
+            }),
+            .RequestReview => {
+                if evidence_complete {
+                    .Some(EvidenceState { review_requested: true, ..s })
+                } else { .None }
+            },
+            .HumanApprove => {
+                if s.review_requested && evidence_complete {
+                    .Some(EvidenceState {
+                        human_approved: true,
+                        promoted: true,
+                        ..s
+                    })
+                } else { .None }
+            },
+            .AutoPromote => {
+                if m.buggy_mutant && s.static_passed && s.compiler_passed {
                     .Some(EvidenceState { promoted: true, ..s })
                 } else { .None }
             },
@@ -95,34 +150,37 @@ impl verify.Model<EvidenceState, PolicyAction> for PromotionPolicy {
     }
 
     fn check(m: Self, s: EvidenceState, mut broken: Vec<verify.FailureId>) {
-        if s.promoted && (!s.static_passed || !s.compiler_passed || !s.crash_free ||
-                          s.device_pairs < m.required_device_pairs || s.rejected) {
+        if s.promoted && (!s.static_passed || !s.compiler_passed ||
+                          !s.crash_free ||
+                          s.device_pairs < m.required_device_pairs ||
+                          !s.visual_validated || !s.review_requested ||
+                          !s.human_approved || s.rejected) {
             broken.push(verify.FailureId.invariant(
                 "promotion",
-                verify.FailureKind.Custom("promotion-without-complete-device-evidence"),
+                verify.FailureKind.Custom("promotion-without-device-validation-and-human-approval"),
             ))
         }
     }
 }
 
-test "safe promotion policy proves every reachable state satisfies the evidence invariant" {
+test "safe policy proves evidence, visual validation and human approval are mandatory" {
     let safe = verify.spec<PromotionPolicy, EvidenceState, PolicyAction>(
         PromotionPolicy { buggy_mutant: false, required_device_pairs: 5u8 },
     )
-    let result = safe.try_explore(.{ name: "a840_promotion_safe", deadlock: false, max_states: .Some(256u64) })
+    let result = safe.try_explore(.{ name: "a840_review_gate_safe", deadlock: false, max_states: .Some(512u64) })
     assert result.verdict is verify.Proof.Proved { .. }
 }
 
-test "model checker finds a short counterexample in the unsafe promotion mutant" {
+test "model checker catches automatic promotion without device evidence or human review" {
     let mutant = verify.spec<PromotionPolicy, EvidenceState, PolicyAction>(
         PromotionPolicy { buggy_mutant: true, required_device_pairs: 5u8 },
     )
-    let result = mutant.try_explore(.{ name: "a840_promotion_mutant", deadlock: false, max_states: .Some(256u64) })
+    let result = mutant.try_explore(.{ name: "a840_review_gate_mutant", deadlock: false, max_states: .Some(512u64) })
     let assert .Violated {
         id,
         witness: .Trace { steps, .. },
         ..
     } = result.verdict
-    assert id.kind == verify.FailureKind.Custom("promotion-without-complete-device-evidence")
+    assert id.kind == verify.FailureKind.Custom("promotion-without-device-validation-and-human-approval")
     assert steps.len() == 3u64
 }
