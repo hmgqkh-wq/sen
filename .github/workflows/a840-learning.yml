@@ -29,12 +29,12 @@ jobs:
       - name: Generate explicit no-hardware experiment plan
         run: |
           python performance/a840-forge/learning/learner.py plan \
-            --output "\${RUNNER_TEMP}/a840-learning-plan.json"
+            --output "${RUNNER_TEMP}/a840-learning-plan.json"
       - name: Upload learning plan
         uses: actions/upload-artifact@v4
         with:
           name: A840-Learning-Plan
-          path: "\${RUNNER_TEMP}/a840-learning-plan.json"
+          path: "${{ runner.temp }}/a840-learning-plan.json"
           if-no-files-found: error
 
   blood-policy-model-check:
