@@ -1,6 +1,9 @@
 name: Build Turnip A840v2 (pinned Mesa, strict patches)
 
 on:
+  push:
+    branches:
+      - A8xx
   workflow_dispatch:
     inputs:
       variant:
@@ -37,7 +40,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: a840v2-build-${{ github.ref }}-${{ inputs.variant }}-${{ inputs.a840_ubo_coalesce_64 }}-${{ inputs.a840_gmem_maximize }}-${{ inputs.a840_gmem_lifetime_alias }}
+  group: a840v2-build-${{ github.ref }}-${{ github.event_name == 'push' && 'gen8-universal-plus' || inputs.variant }}-${{ github.event_name == 'push' && 'false' || inputs.a840_ubo_coalesce_64 }}-${{ github.event_name == 'push' && 'true' || inputs.a840_gmem_maximize }}-${{ github.event_name == 'push' && 'true' || inputs.a840_gmem_lifetime_alias }}
   cancel-in-progress: false
 
 jobs:
@@ -46,10 +49,10 @@ jobs:
     timeout-minutes: 180
 
     env:
-      A840_VARIANT: ${{ inputs.variant }}
-      A840_UBO_COALESCE_64: ${{ inputs.a840_ubo_coalesce_64 }}
-      A840_GMEM_MAXIMIZE: ${{ inputs.a840_gmem_maximize }}
-      A840_GMEM_LIFETIME_ALIAS: ${{ inputs.a840_gmem_lifetime_alias }}
+      A840_VARIANT: ${{ github.event_name == 'push' && 'gen8-universal-plus' || inputs.variant }}
+      A840_UBO_COALESCE_64: ${{ github.event_name == 'push' && 'false' || inputs.a840_ubo_coalesce_64 }}
+      A840_GMEM_MAXIMIZE: ${{ github.event_name == 'push' && 'true' || inputs.a840_gmem_maximize }}
+      A840_GMEM_LIFETIME_ALIAS: ${{ github.event_name == 'push' && 'true' || inputs.a840_gmem_lifetime_alias }}
       BUILD_VERSION: ${{ github.run_number }}
       MESA_COMMIT: 6bdce2d3e53f35b3bed209688bffe83c0757b272
       ANDROID_API: "34"
@@ -59,7 +62,7 @@ jobs:
       WORK_ROOT: ${{ github.workspace }}/turnip_workdir
       MESA_SOURCE_DIR: ${{ github.workspace }}/turnip_workdir/mesa
       ANDROID_NDK_ROOT: ${{ github.workspace }}/turnip_workdir/android-ndk-r29
-      A840_BUILD_DIR: ${{ github.workspace }}/turnip_workdir/build-a840v2-${{ inputs.variant }}-${{ inputs.a840_ubo_coalesce_64 }}-${{ inputs.a840_gmem_maximize }}-${{ inputs.a840_gmem_lifetime_alias }}
+      A840_BUILD_DIR: ${{ github.workspace }}/turnip_workdir/build-a840v2-${{ github.event_name == 'push' && 'gen8-universal-plus' || inputs.variant }}-${{ github.event_name == 'push' && 'false' || inputs.a840_ubo_coalesce_64 }}-${{ github.event_name == 'push' && 'true' || inputs.a840_gmem_maximize }}-${{ github.event_name == 'push' && 'true' || inputs.a840_gmem_lifetime_alias }}
       A840_OUTPUT_DIR: ${{ github.workspace }}/turnip_workdir/out
 
     steps:
@@ -172,11 +175,27 @@ jobs:
 
           exit 0
 
+      - name: Snapshot patched A840 source for reproducible review
+        if: always()
+        run: |
+          set +e
+          SNAP_DIR="$A840_OUTPUT_DIR/diagnostics/source-snapshots"
+          mkdir -p "$SNAP_DIR"
+          for name in tu_autotune.cc tu_pass.cc tu_cmd_buffer.cc tu_device.cc tu_util.cc; do
+            if [[ -f "$MESA_SOURCE_DIR/src/freedreno/vulkan/$name" ]]; then
+              cp "$MESA_SOURCE_DIR/src/freedreno/vulkan/$name" "$SNAP_DIR/$name"
+            fi
+          done
+          if [[ -f "$MESA_SOURCE_DIR/src/freedreno/common/freedreno_devices.py" ]]; then
+            cp "$MESA_SOURCE_DIR/src/freedreno/common/freedreno_devices.py" "$SNAP_DIR/freedreno_devices.py"
+          fi
+          exit 0
+
       - name: Upload driver, manifest, symbols and diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Turnip-A840v2-${{ inputs.variant }}-UBO64-${{ inputs.a840_ubo_coalesce_64 }}-GMEMMAX-${{ inputs.a840_gmem_maximize }}-GMEMLIFE-${{ inputs.a840_gmem_lifetime_alias }}-Mesa6bdce2d-Build${{ github.run_number }}
+          name: Turnip-A840v2-${{ github.event_name == 'push' && 'gen8-universal-plus' || inputs.variant }}-UBO64-${{ github.event_name == 'push' && 'false' || inputs.a840_ubo_coalesce_64 }}-GMEMMAX-${{ github.event_name == 'push' && 'true' || inputs.a840_gmem_maximize }}-GMEMLIFE-${{ github.event_name == 'push' && 'true' || inputs.a840_gmem_lifetime_alias }}-Mesa6bdce2d-Build${{ github.run_number }}
           path: |
             turnip_workdir/out/
           if-no-files-found: warn

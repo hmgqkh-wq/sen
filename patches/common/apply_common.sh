@@ -24,6 +24,8 @@ if [[ "${A840V2_SAFE_PIPELINE:-0}" == "1" ]]; then
         python3 "$FORGE_DIR/apply_a840_workload_genome.py" --mesa-dir "$MESA_DIR"
         # Hardware-timestamp telemetry, exact A840 guard, no extra GPU commands.
         python3 "$FORGE_DIR/apply_a840_telemetry.py" --mesa-dir "$MESA_DIR"
+        # SAGE: sample-balanced, confidence-aware GMEM/SYSMEM policy; opt-in at runtime.
+        python3 "$FORGE_DIR/apply_a840_sage_policy.py" --mesa-dir "$MESA_DIR"
         REQUIRE_A840_OPTIN=(--require-a840-optin)
     else
         REQUIRE_A840_OPTIN=()
