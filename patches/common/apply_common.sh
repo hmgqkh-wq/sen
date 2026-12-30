@@ -22,6 +22,8 @@ if [[ "${A840V2_SAFE_PIPELINE:-0}" == "1" ]]; then
         python3 "$FORGE_DIR/fix_concurrent_binning.py" --mesa-dir "$MESA_DIR"
         # A840 compute compiler optimization: forward branch stores to matching post-merge loads.
         python3 "$FORGE_DIR/apply_a840_compute_store_forward.py" --mesa-dir "$MESA_DIR"
+        # A840-only LDIB selection for proven uniform-address 32-bit SSBO loads.
+        python3 "$FORGE_DIR/apply_a840_uniform_ssbo_ldib.py" --mesa-dir "$MESA_DIR"
         # A8XX graphics state: use the per-MRT LRZ component mask and Qualcomm-matched resolve control.
         python3 "$FORGE_DIR/apply_a840_graphics_state.py" --mesa-dir "$MESA_DIR"
         # Contextual per-render-pass history partitioning; runtime opt-in.
