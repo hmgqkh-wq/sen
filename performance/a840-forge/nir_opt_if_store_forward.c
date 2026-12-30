@@ -107,6 +107,11 @@ last_store(nir_block *block)
 static bool
 load_matches_store(nir_intrinsic_instr *load, nir_intrinsic_instr *store)
 {
+   /* Only these two memory-load intrinsics have the address/access shape below. */
+   if (load->intrinsic != nir_intrinsic_load_ssbo &&
+       load->intrinsic != nir_intrinsic_load_global)
+      return false;
+
    if (store->src[0].ssa->num_components != load->def.num_components ||
        store->src[0].ssa->bit_size != load->def.bit_size ||
        (nir_intrinsic_access(load) & (ACCESS_VOLATILE | ACCESS_COHERENT)))

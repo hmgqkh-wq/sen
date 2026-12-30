@@ -140,7 +140,6 @@ if [[ "$A840_VARIANT" == "gen8-universal-plus" ]]; then
         -Dvulkan-drivers= \
         -Dopengl=true \
         -Dplatforms= \
-        -Dopengl=false \
         -Dgles1=false \
         -Dgles2=false \
         -Dglx=disabled \
