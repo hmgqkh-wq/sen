@@ -57,7 +57,7 @@ TEST_F(nir_opt_if_store_forward_test, rejects_different_address_expression)
    nir_store_ssbo(b, nir_imm_int(b, 22), buffer, else_offset);
    nir_pop_if(b, NULL);
 
-   /* Same opcode and SSA inputs, but a different source modifier means a different address. */
+   /* The branch stores and merge load use different address expressions. */
    nir_def *load_offset = nir_iadd_imm(b, index, 16);
    nir_def *loaded = nir_load_ssbo(b, 1, 32, buffer, load_offset);
    nir_def *use = nir_iadd(b, loaded, nir_imm_int(b, 1));
