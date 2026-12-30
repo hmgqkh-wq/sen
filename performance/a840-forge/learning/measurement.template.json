@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "record_id": "unique-run-record-id",
+  "tier": "device",
+  "pair_id": "unique-baseline-candidate-pair",
+  "device_fingerprint": "stable-device-and-driver-profile",
+  "workload_fingerprint": "game-build-scene-and-repeatable-workload",
+  "environment_fingerprint": "resolution-refresh-rate-render-settings-profile",
+  "baseline_driver_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "candidate_driver_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "config": {
+    "gmem_maximize": false,
+    "gmem_lifetime_alias": false,
+    "sage_policy": false,
+    "ubo_coalesce_64": false,
+    "workload_genome": false,
+    "nir_store_forward": false
+  },
+  "controlled": true,
+  "visual_validation": "pass",
+  "crash_count": 0,
+  "baseline": {
+    "frame_p50_ms": 8.0,
+    "frame_p95_ms": 12.0,
+    "gpu_p50_ms": 7.0,
+    "gpu_p95_ms": 10.0
+  },
+  "candidate": {
+    "frame_p50_ms": 7.9,
+    "frame_p95_ms": 11.6,
+    "gpu_p50_ms": 6.9,
+    "gpu_p95_ms": 9.9
+  }
+}
