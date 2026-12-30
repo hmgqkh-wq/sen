@@ -1,0 +1,118 @@
+{
+  "schema": "a840-forge-hypothesis-catalog-v1",
+  "version": 1,
+  "policy": {
+    "correctness_is_hard_gate": true,
+    "hardware_improvement_requires_paired_device_evidence": true,
+    "compiler_metrics_are_proxies": true,
+    "automatic_source_modification": false
+  },
+  "hypotheses": [
+    {
+      "id": "GMEM-MAXMIN-CAPACITY",
+      "subsystem": "GMEM allocator",
+      "title": "Improve common tile capacity through exact max-min allocation",
+      "rationale": "Validate tile-capacity gains under realistic attachment cpp and alignment patterns; do not equate modeled capacity with FPS.",
+      "risk": "medium",
+      "cost": 2,
+      "priority": 5,
+      "success_metric": "gpu_frame_time_ns p50/p95 plus GMEM tile capacity",
+      "required_evidence": [
+        "exhaustive allocator oracle",
+        "randomized regression gate",
+        "paired physical-device workload"
+      ]
+    },
+    {
+      "id": "GMEM-LIFETIME-REUSE",
+      "subsystem": "GMEM allocator",
+      "title": "Reduce reserved GMEM capacity with lifetime-aware slot reuse",
+      "rationale": "Test whether non-overlapping attachment lifetimes permit safe slot promotion and reduce allocation fragmentation.",
+      "risk": "high",
+      "cost": 3,
+      "priority": 4,
+      "success_metric": "GMEM capacity, tile count, GPU p95",
+      "required_evidence": [
+        "lifetime overlap oracle",
+        "render-pass correctness tests",
+        "paired physical-device workload"
+      ]
+    },
+    {
+      "id": "SAGE-RENDER-MODE",
+      "subsystem": "Render-mode policy",
+      "title": "Improve per-pass GMEM/SYSMEM choice with controlled profiling",
+      "rationale": "Test hysteresis, balanced training, and counterfactual probing against stable scene workloads.",
+      "risk": "medium",
+      "cost": 3,
+      "priority": 5,
+      "success_metric": "GPU frame-time p50/p95 and mode-specific render-pass timings",
+      "required_evidence": [
+        "timestamp validity",
+        "matched workload pairs",
+        "tail-latency guard"
+      ]
+    },
+    {
+      "id": "IR3-REGISTER-PRESSURE",
+      "subsystem": "IR3 compiler",
+      "title": "Reduce register pressure without increasing critical-path instructions",
+      "rationale": "Explore register-live-range and instruction scheduling opportunities while tracking spills and occupancy proxies.",
+      "risk": "high",
+      "cost": 4,
+      "priority": 5,
+      "success_metric": "max_vgpr, spill bytes, shader_instruction_count, GPU p95",
+      "required_evidence": [
+        "shader corpus",
+        "ISA comparison",
+        "spill and register analysis",
+        "physical-device confirmation"
+      ]
+    },
+    {
+      "id": "NIR-STORE-FORWARD-SAFETY",
+      "subsystem": "NIR compiler",
+      "title": "Validate and extend branch-store forwarding",
+      "rationale": "Build semantic regression coverage before broadening a compute/kernel optimization.",
+      "risk": "medium",
+      "cost": 2,
+      "priority": 4,
+      "success_metric": "NIR correctness coverage and generated IR/ISA",
+      "required_evidence": [
+        "native NIR gtests",
+        "negative alias and barrier cases",
+        "shader corpus comparison"
+      ]
+    },
+    {
+      "id": "UBO-COALESCE-RANGES",
+      "subsystem": "Descriptor and memory access",
+      "title": "Evaluate UBO range coalescing against extra memory traffic and register use",
+      "rationale": "Determine whether fewer descriptor ranges outweigh address arithmetic, larger live ranges, or wasted bytes.",
+      "risk": "high",
+      "cost": 3,
+      "priority": 3,
+      "success_metric": "shader_instruction_count, max_vgpr, GPU frame time",
+      "required_evidence": [
+        "range-boundary correctness",
+        "descriptor-heavy shader corpus",
+        "paired physical-device workload"
+      ]
+    },
+    {
+      "id": "COMMAND-SUBMISSION-OVERHEAD",
+      "subsystem": "Command submission",
+      "title": "Identify CPU and GPU bubbles around command recording and submission",
+      "rationale": "Separate CPU recording cost, queue submission latency, synchronization stalls, and actual GPU busy time.",
+      "risk": "medium",
+      "cost": 4,
+      "priority": 4,
+      "success_metric": "cpu_frame_time_ns, gpu_frame_time_ns, GPU busy intervals",
+      "required_evidence": [
+        "timestamp-aligned traces",
+        "submission microbenchmarks",
+        "matched physical-device workload"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,49 @@
+name: A840 FORGE Learning Lab
+
+on:
+  push:
+    branches:
+      - A840-FORGE-LEARNING
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: a840-learning-lab-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  learning-lab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run learning laboratory unit tests
+        run: python -m unittest discover -s tests -p 'test_learning_lab.py' -v
+
+      - name: Validate hypothesis catalog and rank next experiments
+        run: |
+          set -euo pipefail
+          mkdir -p learning-lab-output
+          python performance/a840-forge/learning_lab.py validate-catalog \
+            --catalog performance/a840-forge/learning/hypotheses.json
+          python performance/a840-forge/learning_lab.py rank \
+            --catalog performance/a840-forge/learning/hypotheses.json \
+            --history performance/a840-forge/learning/history.json \
+            --output learning-lab-output/next-experiments.json
+
+      - name: Upload learning laboratory report
+        uses: actions/upload-artifact@v4
+        with:
+          name: A840-FORGE-Learning-Lab-${{ github.run_number }}
+          path: learning-lab-output/
+          if-no-files-found: error
+          retention-days: 30
