@@ -41,7 +41,13 @@ defs_equal(nir_def *a, nir_def *b, unsigned depth)
           x->fp_math_ctrl != y->fp_math_ctrl)
          return false;
       for (unsigned i = 0; i < nir_op_infos[x->op].num_inputs; i++) {
-         if (memcmp(x->src[i].swizzle, y->src[i].swizzle,
+         /*
+          * Source modifiers are part of the address expression. Ignoring
+          * abs/negate can make distinct effective addresses look identical.
+          */
+         if (x->src[i].abs != y->src[i].abs ||
+             x->src[i].negate != y->src[i].negate ||
+             memcmp(x->src[i].swizzle, y->src[i].swizzle,
                     sizeof(x->src[i].swizzle)) ||
              !defs_equal(x->src[i].src.ssa, y->src[i].src.ssa, depth - 1))
             return false;
