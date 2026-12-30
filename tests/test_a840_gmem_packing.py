@@ -52,6 +52,35 @@ class A840GmemPackingTests(unittest.TestCase):
         )
         self.assertEqual(MODULE.ORIGINAL_REQUEST_LOOP, pinned)
         lifetime_loop = MODULE._with_lifetime_promotion(pinned)
+
+        # Assert byte-for-byte compatibility with the actual lifetime patch's
+        # two separate color/stencil replacements (their indentation differs).
+        color_old = (
+            "            att_gmem_alloc[i * 2] =\\n"
+            "               tu_gmem_alloc(gmem_alloc, &num_gmem_alloc, att->cpp,\\n"
+            "                           att->first_subpass_idx, att->last_subpass_idx);"
+        )
+        color_new = (
+            "            att_gmem_alloc[i * 2] =\\n"
+            "               tu_gmem_alloc(gmem_alloc, &num_gmem_alloc, att->cpp,\\n"
+            "                           att->first_subpass_idx, att->last_subpass_idx,\\n"
+            "                           a840_lifetime_promotion, &a840_lifetime_promotion_count);"
+        )
+        stencil_old = (
+            "               att_gmem_alloc[i * 2 + 1] =\\n"
+            "                  tu_gmem_alloc(gmem_alloc, &num_gmem_alloc, att->samples,\\n"
+            "                              att->first_subpass_idx, att->last_subpass_idx);"
+        )
+        stencil_new = (
+            "               att_gmem_alloc[i * 2 + 1] =\\n"
+            "                  tu_gmem_alloc(gmem_alloc, &num_gmem_alloc, att->samples,\\n"
+            "                              att->first_subpass_idx, att->last_subpass_idx,\\n"
+            "                              a840_lifetime_promotion, &a840_lifetime_promotion_count);"
+        )
+        expected_lifetime_loop = pinned.replace(color_old, color_new, 1).replace(
+            stencil_old, stencil_new, 1
+        )
+        self.assertEqual(lifetime_loop, expected_lifetime_loop)
         # Keep the source block's terminal newline: patch_source matches the
         # upstream loop as a complete source fragment, not a trimmed snippet.
         fixture = "/* " + MODULE.LIFETIME_MARKER + " */\n" + lifetime_loop

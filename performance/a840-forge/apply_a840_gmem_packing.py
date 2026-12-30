@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+import re
 import sys
 
 RELATIVE_PATH = Path("src/freedreno/vulkan/tu_pass.cc")
@@ -186,12 +187,30 @@ REPLACEMENT_REQUEST_LOOP = '''      /* A840 FORGE: A840 multi-order GMEM lifetim
 
 
 def _with_lifetime_promotion(source_fragment: str, *, candidate: bool = False) -> str:
-    old_baseline = "att->first_subpass_idx, att->last_subpass_idx);"
-    new_baseline = ("att->first_subpass_idx, att->last_subpass_idx,\n"
-                    "                           a840_lifetime_promotion, &a840_lifetime_promotion_count);")
-    if source_fragment.count(old_baseline) != 2:
+    # Preserve the exact indentation of each pinned call. The color and
+    # stencil attachment calls use different continuation-column offsets in
+    # Mesa; normalizing both to one indent makes the production patch fail.
+    baseline_pattern = re.compile(
+        r"(?m)^(?P<indent>[ \\t]*)att->first_subpass_idx, "
+        r"att->last_subpass_idx\\);$"
+    )
+    matches = list(baseline_pattern.finditer(source_fragment))
+    if len(matches) != 2:
+        raise RuntimeError(
+            "expected exactly two pinned baseline attachment calls; "
+            f"found {len(matches)}"
+        )
+
+    def add_promotion_argument(match: re.Match[str]) -> str:
+        indent = match.group("indent")
+        return (
+            f"{indent}att->first_subpass_idx, att->last_subpass_idx,\\n"
+            f"{indent}a840_lifetime_promotion, &a840_lifetime_promotion_count);"
+        )
+
+    updated, count = baseline_pattern.subn(add_promotion_argument, source_fragment)
+    if count != 2:
         raise RuntimeError("could not adapt both pinned baseline attachment calls")
-    updated = source_fragment.replace(old_baseline, new_baseline)
     if not candidate:
         return updated
 
