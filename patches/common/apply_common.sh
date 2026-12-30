@@ -20,8 +20,10 @@ if [[ "${A840V2_SAFE_PIPELINE:-0}" == "1" ]]; then
         # This context-aware fixer operates only inside tu_CreateDevice() and
         # uses the physical_device handle, not tu_device locals from another scope.
         python3 "$FORGE_DIR/fix_concurrent_binning.py" --mesa-dir "$MESA_DIR"
-        # Build-time install; runtime is inactive unless TU_A840_WORKLOAD_GENOME=1.
+        # Contextual per-render-pass history partitioning; runtime opt-in.
         python3 "$FORGE_DIR/apply_a840_workload_genome.py" --mesa-dir "$MESA_DIR"
+        # Hardware-timestamp telemetry, exact A840 guard, no extra GPU commands.
+        python3 "$FORGE_DIR/apply_a840_telemetry.py" --mesa-dir "$MESA_DIR"
         REQUIRE_A840_OPTIN=(--require-a840-optin)
     else
         REQUIRE_A840_OPTIN=()

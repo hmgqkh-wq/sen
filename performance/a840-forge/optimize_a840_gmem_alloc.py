@@ -134,7 +134,7 @@ def _function_body_span(source: str, name: str) -> tuple[int, int]:
     import re
 
     definitions: list[tuple[int, int]] = []
-    for match in re.finditer(rf"\b{ name }\s*\(", source):
+    for match in re.finditer(rf"\b{name}\s*\(", source):
         opening_paren = source.find("(", match.start())
         closing_paren = _matching_delimiter(source, opening_paren, "(", ")")
         if closing_paren < 0:
@@ -310,6 +310,8 @@ def patch_source(source: str) -> str:
     function = source[fn_open:fn_close]
     if "TU_GMEM_LAYOUT_AVOID_CCU" not in function or "custom_resolve_depth_stencil" not in function:
         raise RuntimeError("tu_pass.cc does not match the reviewed pinned GMEM-layout implementation")
+    # First accept the exact reviewed source block. If whitespace-only changes
+    # ever occur, fail closed rather than replacing a guessed C++ region.
     if source.count(ORIGINAL_REGION) != 1 or ORIGINAL_REGION not in function:
         raise RuntimeError(
             "expected exactly one pinned Mesa GMEM allocation block; "

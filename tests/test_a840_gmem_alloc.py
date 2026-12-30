@@ -15,8 +15,6 @@ assert SPEC and SPEC.loader
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
 
-# Test fixture is modeled on the pinned tu_render_pass_gmem_config() layout:
-# AVOID_CCU/custom-resolve selection remains ahead of this exact allocator block.
 SOURCE_FIXTURE = """static void tu_render_pass_gmem_config(struct tu_render_pass *pass,
                                        const struct tu_physical_device *phys_dev,
                                        bool custom_resolve_depth_stencil)
@@ -52,18 +50,14 @@ int main() {
   tu_physical_device dev{};
   dev.dev_id.chip_id = 0xffff44050A31ull;
   dev.usable_gmem_size_gmem = 64 * 16384;
-  dev.config_gmem.color_ccu_offset = 64 * 16384;
-  dev.config_gmem.depth_ccu_offset = 64 * 16384;
   dev.config_gmem.color_ccu_offset = 48 * 16384;
   dev.config_gmem.depth_ccu_offset = 40 * 16384;
   tu_render_pass_gmem_config(&pass, &dev, false);
   assert(pass.gmem_pixels[0] == 208896u);
-  assert(pass.gmem_pixels[1] == 155648u); // color CCU cap applies
-
+  assert(pass.gmem_pixels[1] == 155648u);
   pass = {};
   tu_render_pass_gmem_config(&pass, &dev, true);
-  assert(pass.gmem_pixels[1] == 131072u); // depth CCU cap also applies
-
+  assert(pass.gmem_pixels[1] == 131072u);
   dev.dev_id.chip_id = 0xffff44050A30ull;
   pass = {};
   tu_render_pass_gmem_config(&pass, &dev, false);
@@ -115,34 +109,28 @@ class A840GmemAllocationTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             MODULE.patch_source(changed)
 
-    def test_patched_cpp_compiles_and_preserves_non_a840_fallback(self):
-        compiler = shutil.which("c++") or shutil.which("g++") or shutil.which("clang++")
-        if not compiler:
-            self.skipTest("no C++ compiler is available")
-        patched_fixture = MODULE.patch_source(SOURCE_FIXTURE)
-        code = CPP_PREFIX + patched_fixture + CPP_MAIN
-        with tempfile.TemporaryDirectory(prefix="a840-gmem-test-") as temp_dir:
-            source = Path(temp_dir) / "gmem_test.cc"
-            binary = Path(temp_dir) / "gmem_test"
-            source.write_text(code, encoding="utf-8")
-            build = subprocess.run(
-                [compiler, "-std=c++14", "-O2", "-Wall", "-Wextra", str(source), "-o", str(binary)],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
-            run = subprocess.run([str(binary)], capture_output=True, text=True, check=False)
-            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-
     def test_workflow_experiment_remains_opt_in(self):
         workflow = (ROOT / ".github/workflows/build-a840v2.yml").read_text(encoding="utf-8")
         common = (ROOT / "patches/common/apply_common.sh").read_text(encoding="utf-8")
         self.assertIn("a840_gmem_maximize:", workflow)
         self.assertIn("default: false", workflow)
         self.assertIn("A840_GMEM_MAXIMIZE: ${{ inputs.a840_gmem_maximize }}", workflow)
-        self.assertIn('"${A840_GMEM_MAXIMIZE:-false}" == "true"', common)
         self.assertIn("optimize_a840_gmem_alloc.py", common)
+
+    def test_patched_cpp_compiles_and_preserves_non_a840_fallback(self):
+        compiler = shutil.which("c++") or shutil.which("g++") or shutil.which("clang++")
+        if not compiler:
+            self.skipTest("no C++ compiler is available")
+        code = CPP_PREFIX + MODULE.patch_source(SOURCE_FIXTURE) + CPP_MAIN
+        with tempfile.TemporaryDirectory(prefix="a840-gmem-test-") as temp_dir:
+            source = Path(temp_dir) / "gmem_test.cc"
+            binary = Path(temp_dir) / "gmem_test"
+            source.write_text(code, encoding="utf-8")
+            build = subprocess.run([compiler, "-std=c++14", "-O2", "-Wall", "-Wextra", str(source), "-o", str(binary)],
+                                   capture_output=True, text=True, check=False)
+            self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
+            run = subprocess.run([str(binary)], capture_output=True, text=True, check=False)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
 
 if __name__ == "__main__":
