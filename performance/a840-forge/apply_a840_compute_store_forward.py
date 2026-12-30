@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import argparse
 import re
-import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-NIR_PATCH = Path("patches/a840/rebased/nir-if-store-forward.patch")
+NIR_SOURCE = Path("performance/a840-forge/nir_opt_if_store_forward.c")
 IR3_HOOK = "OPT(s, nir_opt_if_store_forward)"
 RUNTIME_UNROLL = re.compile(
     r"(?m)^(?P<indent>[ \t]*)if \(OPT\(s, nir_opt_loop_unroll_runtime, 4, 80\)\)\n"
@@ -19,17 +18,50 @@ RUNTIME_UNROLL = re.compile(
 class ApplyError(RuntimeError):
     pass
 
-def _apply_nir_patch(mesa: Path) -> None:
-    result = subprocess.run(
-        ["patch", "--batch", "-p1", "--fuzz=0", "--forward", "--no-backup-if-mismatch"],
-        cwd=mesa, input=(ROOT / NIR_PATCH).read_bytes(),
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False,
-    )
-    output = result.stdout.decode("utf-8", errors="replace")
-    if output:
-        print(output, end="")
-    if result.returncode:
-        raise ApplyError("strict zero-fuzz NIR store-forward patch failed")
+def _install_nir_pass(mesa: Path) -> None:
+    header_path = mesa / "src/compiler/nir/nir.h"
+    meson_path = mesa / "src/compiler/nir/meson.build"
+    pass_path = mesa / "src/compiler/nir/nir_opt_if_store_forward.c"
+
+    header = header_path.read_text(encoding="utf-8")
+    meson = meson_path.read_text(encoding="utf-8")
+    pass_source = (ROOT / NIR_SOURCE).read_text(encoding="utf-8")
+    declaration = "bool nir_opt_if_store_forward(nir_shader *shader);"
+    meson_entry = "  'nir_opt_if_store_forward.c',"
+
+    if pass_path.exists():
+        if pass_path.read_text(encoding="utf-8") != pass_source:
+            raise ApplyError("NIR store-forward source exists with unexpected contents")
+    if header.count(declaration) > 1:
+        raise ApplyError("NIR store-forward declaration is duplicated")
+    if meson.count(meson_entry) > 1:
+        raise ApplyError("NIR store-forward Meson entry is duplicated")
+
+    if declaration not in header and header.count(
+        "bool nir_opt_if(nir_shader *shader, nir_opt_if_options options);"
+    ) != 1:
+        raise ApplyError("cannot uniquely locate nir_opt_if declaration in nir.h")
+    if meson_entry not in meson and meson.count("  'nir_opt_if.c',") != 1:
+        raise ApplyError("cannot uniquely locate nir_opt_if.c in NIR meson.build")
+
+    updated_header = header
+    if declaration not in header:
+        anchor = "bool nir_opt_if(nir_shader *shader, nir_opt_if_options options);"
+        updated_header = header.replace(anchor, anchor + "\\n" + declaration, 1)
+
+    updated_meson = meson
+    if meson_entry not in meson:
+        anchor = "  'nir_opt_if.c',"
+        updated_meson = meson.replace(anchor, anchor + "\\n" + meson_entry, 1)
+
+    # All anchors are validated before any file is changed.
+    if not pass_path.exists():
+        pass_path.write_text(pass_source, encoding="utf-8")
+    if updated_header != header:
+        header_path.write_text(updated_header, encoding="utf-8")
+    if updated_meson != meson:
+        meson_path.write_text(updated_meson, encoding="utf-8")
+    print("[A840-FORGE] NIR store-forward pass source, declaration and Meson registration installed")
 
 def _patch_ir3_source(source: str) -> str:
     count = source.count(IR3_HOOK)
@@ -119,7 +151,7 @@ def apply(mesa: Path) -> None:
     elif nir_partial:
         raise ApplyError("partial NIR store-forward installation; refusing to guess")
     else:
-        _apply_nir_patch(mesa)
+        _install_nir_pass(mesa)
 
     _install_ir3_hook(mesa)
     validate(mesa)

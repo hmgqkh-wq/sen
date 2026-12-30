@@ -156,6 +156,7 @@ if variant == "gen8-universal-plus":
         "performance/a840-forge/apply_a840_telemetry.py",
         "performance/a840-forge/apply_a840_sage_policy.py",
         "performance/a840-forge/apply_a840_compute_store_forward.py",
+        "performance/a840-forge/nir_opt_if_store_forward.c",
         "performance/a840-forge/apply_a840_graphics_state.py",
         "performance/a840-forge/apply_ubo_candidate.py",
         "performance/a840-forge/optimize_a840_gmem_alloc.py",
