@@ -27,15 +27,16 @@ class ComputeStoreForwardTests(unittest.TestCase):
             "bool nir_opt_intrinsics(nir_shader *shader);\n\n",
             encoding="utf-8")
         (root / "src/freedreno/ir3/ir3_nir.c").write_text(
-            "         ir3_optimize_loop(compiler, &loop_options, s);\n"
+            "void ir3_finalize_nir() {\n"
+            "   if (s->info.stage == MESA_SHADER_COMPUTE || s->info.stage == MESA_SHADER_KERNEL) {\n"
             "      if (OPT(s, nir_opt_loop_unroll_runtime, 4, 80))\n"
             "         ir3_optimize_loop(compiler, &loop_options, s);\n"
-            "      }\n\n"
-            "      if (compiler->gen >= 6)\n",
+            "   }\n"
+            "}\n",
             encoding="utf-8")
         return root
 
-    def test_strict_patch_installation_and_idempotence(self):
+    def test_strict_nir_installation_and_structural_ir3_hook(self):
         with tempfile.TemporaryDirectory() as temp:
             mesa = self._mesa(Path(temp))
             module.apply(mesa)
@@ -44,6 +45,18 @@ class ComputeStoreForwardTests(unittest.TestCase):
             self.assertTrue((mesa / "src/compiler/nir/nir_opt_if_store_forward.c").is_file())
             ir3 = (mesa / "src/freedreno/ir3/ir3_nir.c").read_text()
             self.assertEqual(ir3.count("OPT(s, nir_opt_if_store_forward)"), 1)
+            self.assertLess(ir3.index("MESA_SHADER_COMPUTE"), ir3.index("OPT(s, nir_opt_if_store_forward)"))
+            self.assertLess(ir3.index("nir_opt_loop_unroll_runtime"), ir3.index("OPT(s, nir_opt_if_store_forward)"))
+
+    def test_refuses_missing_compute_kernel_scope(self):
+        source = (
+            "void ir3_finalize_nir() {\n"
+            "   if (OPT(s, nir_opt_loop_unroll_runtime, 4, 80))\n"
+            "      ir3_optimize_loop(compiler, &loop_options, s);\n"
+            "}\n"
+        )
+        with self.assertRaises(module.ApplyError):
+            module._install_ir3_hook_in_text(source)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

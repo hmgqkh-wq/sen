@@ -1,53 +1,72 @@
 #!/usr/bin/env python3
-"""Install the conservative IR3/NIR if-store-forward optimization."""
+"""Install conservative NIR store forwarding and its IR3 compute/kernel hook."""
 from __future__ import annotations
 
 import argparse
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-PATCHES = (
-    Path("patches/a840/rebased/nir-if-store-forward.patch"),
-    Path("patches/a840/rebased/ir3-if-store-forward.patch"),
+NIR_PATCH = Path("patches/a840/rebased/nir-if-store-forward.patch")
+IR3_HOOK = "OPT(s, nir_opt_if_store_forward)"
+RUNTIME_UNROLL = re.compile(
+    r"(?m)^(?P<indent>[ \t]*)if \(OPT\(s, nir_opt_loop_unroll_runtime, 4, 80\)\)\n"
+    r"(?P=indent)   ir3_optimize_loop\(compiler, &loop_options, s\);\n"
 )
 
 class ApplyError(RuntimeError):
     pass
 
-def _state(mesa: Path, patch_path: Path) -> str:
-    header = (mesa / "src/compiler/nir/nir.h").read_text(encoding="utf-8")
-    meson = (mesa / "src/compiler/nir/meson.build").read_text(encoding="utf-8")
-    pass_src = mesa / "src/compiler/nir/nir_opt_if_store_forward.c"
-    ir3 = (mesa / "src/freedreno/ir3/ir3_nir.c").read_text(encoding="utf-8")
-    if patch_path.name.startswith("nir-"):
-        flags = [
-            pass_src.is_file(),
-            header.count("bool nir_opt_if_store_forward(nir_shader *shader);") == 1,
-            meson.count("'nir_opt_if_store_forward.c',") == 1,
-        ]
-        partial = pass_src.exists() or "nir_opt_if_store_forward" in header or "nir_opt_if_store_forward.c" in meson
-    else:
-        flags = [ir3.count("OPT(s, nir_opt_if_store_forward)") == 1]
-        partial = "nir_opt_if_store_forward" in ir3
-    if all(flags):
-        return "present"
-    if partial:
-        raise ApplyError(f"partial/ambiguous installation detected for {patch_path.name}")
-    return "absent"
-
-def _apply(mesa: Path, patch_path: Path) -> None:
+def _apply_nir_patch(mesa: Path) -> None:
     result = subprocess.run(
         ["patch", "--batch", "-p1", "--fuzz=0", "--forward", "--no-backup-if-mismatch"],
-        cwd=mesa, input=(ROOT / patch_path).read_bytes(),
+        cwd=mesa, input=(ROOT / NIR_PATCH).read_bytes(),
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False,
     )
     output = result.stdout.decode("utf-8", errors="replace")
     if output:
         print(output, end="")
     if result.returncode:
-        raise ApplyError(f"strict zero-fuzz patch application failed: {patch_path.name}")
+        raise ApplyError("strict zero-fuzz NIR store-forward patch failed")
+
+def _install_ir3_hook(mesa: Path) -> None:
+    path = mesa / "src/freedreno/ir3/ir3_nir.c"
+    source = path.read_text(encoding="utf-8")
+    count = source.count(IR3_HOOK)
+    if count == 1:
+        return
+    if count > 1:
+        raise ApplyError("IR3 store-forward hook is duplicated")
+
+    fn = source.find("ir3_finalize_nir(")
+    if fn < 0:
+        raise ApplyError("ir3_finalize_nir() was not found")
+    anchor_matches = list(RUNTIME_UNROLL.finditer(source, fn))
+    if len(anchor_matches) != 1:
+        raise ApplyError(
+            "expected one runtime-unroll anchor inside ir3_finalize_nir(); "
+            f"found {len(anchor_matches)}"
+        )
+
+    match = anchor_matches[0]
+    prefix = source[fn:match.start()]
+    if "MESA_SHADER_COMPUTE" not in prefix or "MESA_SHADER_KERNEL" not in prefix:
+        raise ApplyError(
+            "runtime-unroll anchor is not preceded by the compute/kernel stage guard"
+        )
+
+    indent = match.group("indent")
+    insertion = (
+        f"{indent}if (OPT(s, nir_opt_if_store_forward))\n"
+        f"{indent}   ir3_optimize_loop(compiler, &loop_options, s);\n"
+    )
+    updated = source[:match.end()] + insertion + source[match.end():]
+    if updated.count(IR3_HOOK) != 1:
+        raise ApplyError("IR3 hook post-insertion verification failed")
+    path.write_text(updated, encoding="utf-8")
+    print("[A840-FORGE] IR3 store-forward hook inserted after runtime unroll")
 
 def validate(mesa: Path) -> None:
     header = (mesa / "src/compiler/nir/nir.h").read_text(encoding="utf-8")
@@ -55,11 +74,15 @@ def validate(mesa: Path) -> None:
     pass_src = mesa / "src/compiler/nir/nir_opt_if_store_forward.c"
     ir3 = (mesa / "src/freedreno/ir3/ir3_nir.c").read_text(encoding="utf-8")
     source = pass_src.read_text(encoding="utf-8") if pass_src.is_file() else ""
+    fn = ir3.find("ir3_finalize_nir(")
+    hook = ir3.find(IR3_HOOK, fn if fn >= 0 else 0)
+    prefix = ir3[fn:hook] if fn >= 0 and hook >= 0 else ""
     checks = {
         "NIR source": pass_src.is_file(),
         "NIR declaration": header.count("bool nir_opt_if_store_forward(nir_shader *shader);") == 1,
         "Meson registration": meson.count("'nir_opt_if_store_forward.c',") == 1,
-        "IR3 hook": ir3.count("OPT(s, nir_opt_if_store_forward)") == 1,
+        "IR3 hook": ir3.count(IR3_HOOK) == 1,
+        "compute/kernel guard": "MESA_SHADER_COMPUTE" in prefix and "MESA_SHADER_KERNEL" in prefix,
         "SSBO/global load-store coverage": all(x in source for x in (
             "nir_intrinsic_store_ssbo", "nir_intrinsic_load_ssbo",
             "nir_intrinsic_store_global", "nir_intrinsic_load_global")),
@@ -70,14 +93,30 @@ def validate(mesa: Path) -> None:
     failed = [name for name, ok in checks.items() if not ok]
     if failed:
         raise ApplyError("store-forward source validation failed: " + ", ".join(failed))
-    print("[A840-FORGE] NIR branch-store forwarding enabled for IR3 compute/kernel lowering")
+    print("[A840-FORGE] NIR branch-store forwarding enabled for compute/kernel lowering")
 
 def apply(mesa: Path) -> None:
-    for patch_path in PATCHES:
-        if _state(mesa, patch_path) == "present":
-            print(f"[A840-FORGE] {patch_path.name}: already installed")
-        else:
-            _apply(mesa, patch_path)
+    header = (mesa / "src/compiler/nir/nir.h").read_text(encoding="utf-8")
+    meson = (mesa / "src/compiler/nir/meson.build").read_text(encoding="utf-8")
+    pass_src = mesa / "src/compiler/nir/nir_opt_if_store_forward.c"
+    nir_present = (
+        pass_src.is_file()
+        and header.count("bool nir_opt_if_store_forward(nir_shader *shader);") == 1
+        and meson.count("'nir_opt_if_store_forward.c',") == 1
+    )
+    nir_partial = (
+        pass_src.exists()
+        or "nir_opt_if_store_forward" in header
+        or "nir_opt_if_store_forward.c" in meson
+    )
+    if nir_present:
+        print("[A840-FORGE] NIR pass: already installed")
+    elif nir_partial:
+        raise ApplyError("partial NIR store-forward installation; refusing to guess")
+    else:
+        _apply_nir_patch(mesa)
+
+    _install_ir3_hook(mesa)
     validate(mesa)
 
 def main() -> int:
