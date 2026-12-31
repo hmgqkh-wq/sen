@@ -179,7 +179,9 @@ LoweringResult lower_scalar_function(
         if (materialized_constants.insert(id).second) {
             const ConstantValue value = found->second;
             const Opcode opcode = value.type == ValueType::u32
-                ? Opcode::constant_u32 : Opcode::constant_bool;
+                ? Opcode::constant_u32
+                : value.type == ValueType::boolean
+                    ? Opcode::constant_bool : Opcode::constant_f32;
             result.function.instructions.emplace_back(
                 id, opcode, rift::ir::kInvalidValue, rift::ir::kInvalidValue,
                 value.bits);
@@ -284,6 +286,20 @@ LoweringResult lower_scalar_function(
                 return SPV_SUCCESS;
             }
 
+            if (instruction.opcode == SpvOpTypeFloat) {
+                std::uint32_t width = 0U;
+                if (!read_operand_word(instruction, 1U, width)) {
+                    fail("malformed OpTypeFloat");
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                // Keep binary32 as raw bits; other widths stay unsupported.
+                if (width == 32U) {
+                    scalar_types.insert_or_assign(instruction.result_id,
+                                                   ValueType::f32);
+                }
+                return SPV_SUCCESS;
+            }
+
             if (instruction.opcode == SpvOpConstant) {
                 ValueType type{};
                 std::uint32_t bits = 0U;
@@ -383,7 +399,9 @@ LoweringResult lower_scalar_function(
                     static_cast<std::uint32_t>(result.function.parameters.size());
                 result.function.parameters.push_back(type);
                 const Opcode opcode = type == ValueType::u32
-                    ? Opcode::parameter_u32 : Opcode::parameter_bool;
+                    ? Opcode::parameter_u32
+                    : type == ValueType::boolean
+                        ? Opcode::parameter_bool : Opcode::parameter_f32;
                 result.function.instructions.emplace_back(
                     instruction.result_id, opcode, rift::ir::kInvalidValue,
                     rift::ir::kInvalidValue, parameter_index);
@@ -475,6 +493,37 @@ LoweringResult lower_scalar_function(
                 return emit_binary(instruction, Opcode::unsigned_less_than_u32,
                                    ValueType::boolean, ValueType::u32)
                     ? SPV_SUCCESS : SPV_ERROR_INVALID_DATA;
+            }
+
+            if (instruction.opcode == SpvOpFAdd) {
+                return emit_binary(instruction, Opcode::add_f32,
+                                   ValueType::f32, ValueType::f32)
+                    ? SPV_SUCCESS : SPV_ERROR_INVALID_DATA;
+            }
+            if (instruction.opcode == SpvOpFSub) {
+                return emit_binary(instruction, Opcode::subtract_f32,
+                                   ValueType::f32, ValueType::f32)
+                    ? SPV_SUCCESS : SPV_ERROR_INVALID_DATA;
+            }
+            if (instruction.opcode == SpvOpFMul) {
+                return emit_binary(instruction, Opcode::multiply_f32,
+                                   ValueType::f32, ValueType::f32)
+                    ? SPV_SUCCESS : SPV_ERROR_INVALID_DATA;
+            }
+            if (instruction.opcode == SpvOpFNegate) {
+                ValueId source = 0U;
+                if (!result_type_is(instruction, ValueType::f32) ||
+                    !read_id_operand(instruction, 2U, source) ||
+                    !materialize(source) ||
+                    !lowered_type_is(source, ValueType::f32)) {
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                result.function.instructions.emplace_back(
+                    instruction.result_id, Opcode::negate_f32, source,
+                    rift::ir::kInvalidValue, 0U);
+                lowered_value_types.emplace(instruction.result_id,
+                                             ValueType::f32);
+                return SPV_SUCCESS;
             }
 
             if (instruction.opcode == SpvOpLogicalNot) {

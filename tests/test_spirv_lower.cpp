@@ -3,7 +3,9 @@
 #include "rift/ir/passes.hpp"
 #include "rift/spirv/lower.hpp"
 
+#include <bit>
 #include <cstdint>
+#include <random>
 #include <random>
 #include <string_view>
 #include <unordered_map>
@@ -90,6 +92,7 @@ OpName %float_calc "float_calc"
 %float = OpTypeFloat 32
 %void_fn = OpTypeFunction %void
 %float_fn = OpTypeFunction %float %float %float
+%one = OpConstant %float 1.0
 %main = OpFunction %void None %void_fn
 %main_label = OpLabel
 OpReturn
@@ -98,7 +101,36 @@ OpFunctionEnd
 %a = OpFunctionParameter %float
 %b = OpFunctionParameter %float
 %float_label = OpLabel
-%sum = OpFAdd %float %a %b
+%sum = OpFAdd %float %a %one
+%difference = OpFSub %float %sum %b
+%product = OpFMul %float %difference %b
+%negated = OpFNegate %float %product
+%result = OpFAdd %float %negated %a
+OpReturnValue %result
+OpFunctionEnd
+)";
+
+constexpr std::string_view kFloat64HelperModule = R"(
+OpCapability Shader
+OpCapability Float64
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %main "main"
+OpExecutionMode %main LocalSize 1 1 1
+OpName %main "main"
+OpName %float64_calc "float64_calc"
+%void = OpTypeVoid
+%double = OpTypeFloat 64
+%void_fn = OpTypeFunction %void
+%double_fn = OpTypeFunction %double %double %double
+%main = OpFunction %void None %void_fn
+%main_label = OpLabel
+OpReturn
+OpFunctionEnd
+%float64_calc = OpFunction %double None %double_fn
+%a = OpFunctionParameter %double
+%b = OpFunctionParameter %double
+%float64_label = OpLabel
+%sum = OpFAdd %double %a %b
 OpReturnValue %sum
 OpFunctionEnd
 )";
@@ -163,6 +195,31 @@ std::vector<std::uint32_t> evaluate(
         case Opcode::logical_or:
             value = (get(instruction.src0) != 0U ||
                      get(instruction.src1) != 0U) ? 1U : 0U;
+            break;
+        case Opcode::parameter_f32:
+            value = arguments.at(instruction.immediate);
+            break;
+        case Opcode::constant_f32:
+            value = instruction.immediate;
+            break;
+        case Opcode::add_f32:
+            value = std::bit_cast<std::uint32_t>(
+                std::bit_cast<float>(get(instruction.src0)) +
+                std::bit_cast<float>(get(instruction.src1)));
+            break;
+        case Opcode::subtract_f32:
+            value = std::bit_cast<std::uint32_t>(
+                std::bit_cast<float>(get(instruction.src0)) -
+                std::bit_cast<float>(get(instruction.src1)));
+            break;
+        case Opcode::multiply_f32:
+            value = std::bit_cast<std::uint32_t>(
+                std::bit_cast<float>(get(instruction.src0)) *
+                std::bit_cast<float>(get(instruction.src1)));
+            break;
+        case Opcode::negate_f32:
+            value = std::bit_cast<std::uint32_t>(
+                -std::bit_cast<float>(get(instruction.src0)));
             break;
         case Opcode::select_u32:
             value = get(instruction.src0) != 0U
@@ -270,11 +327,67 @@ RIFT_TEST(test_spirv_lowers_void_entry_point_without_fabricating_work) {
     RIFT_CHECK(lowered.function.return_values.empty());
 }
 
-RIFT_TEST(test_spirv_lowering_rejects_float_functions_without_partial_ir) {
+RIFT_TEST(test_spirv_lowers_f32_scalar_ops_without_unsafe_rewrites) {
     const std::vector<std::uint32_t> words = assemble(kFloatHelperModule);
     RIFT_CHECK(!words.empty());
 
     const auto lowered = rift::spirv::lower_scalar_function(words, "float_calc");
+    if (!lowered.success) {
+        for (const auto& diagnostic : lowered.diagnostics) {
+            std::cerr << "f32 lowering diagnostic: "
+                      << diagnostic.message << '\n';
+        }
+    }
+    RIFT_CHECK(lowered.success);
+    RIFT_CHECK(lowered.diagnostics.empty());
+    RIFT_CHECK(lowered.function.parameters.size() == 2U);
+    RIFT_CHECK(lowered.function.parameters[0] == rift::ir::ValueType::f32);
+    RIFT_CHECK(lowered.function.parameters[1] == rift::ir::ValueType::f32);
+    RIFT_CHECK(lowered.function.instructions.size() == 8U);
+    RIFT_CHECK(rift::ir::verify(lowered.function).empty());
+
+    const std::uint32_t a = std::bit_cast<std::uint32_t>(1.5F);
+    const std::uint32_t b = std::bit_cast<std::uint32_t>(2.25F);
+    const auto sample = evaluate(lowered.function, {a, b});
+    RIFT_CHECK(sample.size() == 1U);
+    RIFT_CHECK(sample.front() == std::bit_cast<std::uint32_t>(0.9375F));
+
+    const auto signed_zero = evaluate(
+        lowered.function,
+        {std::bit_cast<std::uint32_t>(-0.0F),
+         std::bit_cast<std::uint32_t>(0.0F)});
+    RIFT_CHECK(signed_zero.front() == 0x80000000U);
+
+    rift::ir::Function optimized = lowered.function;
+    rift::ir::OptimizationStats stats;
+    std::vector<rift::ir::Diagnostic> diagnostics;
+    RIFT_CHECK(rift::ir::optimize(optimized, stats, diagnostics));
+    RIFT_CHECK(diagnostics.empty());
+    RIFT_CHECK(optimized.instructions.size() ==
+               lowered.function.instructions.size());
+
+    std::mt19937_64 random(0xF32A840U);
+    for (std::size_t iteration = 0U; iteration < 10'000U; ++iteration) {
+        const auto sample_a = static_cast<std::int32_t>(random() % 20'001U) -
+                              10'000;
+        const auto sample_b = static_cast<std::int32_t>(random() % 20'001U) -
+                              10'000;
+        const float float_a = static_cast<float>(sample_a) / 64.0F;
+        const float float_b = static_cast<float>(sample_b) / 64.0F;
+        const std::vector<std::uint32_t> arguments{
+            std::bit_cast<std::uint32_t>(float_a),
+            std::bit_cast<std::uint32_t>(float_b)};
+        RIFT_CHECK(evaluate(lowered.function, arguments) ==
+                   evaluate(optimized, arguments));
+    }
+}
+
+RIFT_TEST(test_spirv_lowering_rejects_unsupported_float_width_without_partial_ir) {
+    const std::vector<std::uint32_t> words = assemble(kFloat64HelperModule);
+    RIFT_CHECK(!words.empty());
+
+    const auto lowered =
+        rift::spirv::lower_scalar_function(words, "float64_calc");
     RIFT_CHECK(!lowered.success);
     RIFT_CHECK(!lowered.diagnostics.empty());
     RIFT_CHECK(lowered.function.instructions.empty());

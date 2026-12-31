@@ -24,6 +24,8 @@ bool u32bin(Opcode o) noexcept {
         o==Opcode::xor_u32||o==Opcode::and_u32||o==Opcode::or_u32;
 }
 bool boolbin(Opcode o) noexcept {return o==Opcode::logical_and||o==Opcode::logical_or;}
+bool f32bin(Opcode o) noexcept {return o==Opcode::add_f32||o==Opcode::subtract_f32||o==Opcode::multiply_f32;}
+bool cse_eligible(Opcode o) noexcept {return !f32bin(o)&&o!=Opcode::negate_f32;}
 bool commutative(Opcode o) noexcept {
  return o==Opcode::add_u32||o==Opcode::multiply_u32||o==Opcode::xor_u32||
         o==Opcode::and_u32||o==Opcode::or_u32||o==Opcode::equal_u32||
@@ -31,10 +33,11 @@ bool commutative(Opcode o) noexcept {
 }
 bool use0(Opcode o) noexcept {
  return o!=Opcode::parameter_u32&&o!=Opcode::parameter_bool&&
-        o!=Opcode::constant_u32&&o!=Opcode::constant_bool;
+        o!=Opcode::parameter_f32&&o!=Opcode::constant_u32&&
+        o!=Opcode::constant_bool&&o!=Opcode::constant_f32;
 }
 bool use1(Opcode o) noexcept {
- return u32bin(o)||boolbin(o)||o==Opcode::equal_u32||
+ return u32bin(o)||boolbin(o)||f32bin(o)||o==Opcode::equal_u32||
         o==Opcode::unsigned_less_than_u32||o==Opcode::select_u32;
 }
 bool use2(Opcode o) noexcept{return o==Opcode::select_u32;}
@@ -46,7 +49,9 @@ bool known(Opcode o) noexcept {
  case Opcode::xor_u32:case Opcode::and_u32:case Opcode::or_u32:
  case Opcode::equal_u32:case Opcode::unsigned_less_than_u32:
  case Opcode::logical_not:case Opcode::logical_and:case Opcode::logical_or:
- case Opcode::select_u32:return true;
+ case Opcode::select_u32:case Opcode::parameter_f32:
+ case Opcode::constant_f32:case Opcode::add_f32:case Opcode::subtract_f32:
+ case Opcode::multiply_f32:case Opcode::negate_f32:return true;
  }
  return false;
 }
@@ -65,6 +70,7 @@ Key make_key(const Instruction& i) noexcept {
 bool eval(const Instruction& i,const std::unordered_map<ValueId,Constant>& cs,Constant& out) {
  if(i.opcode==Opcode::constant_u32){out={ValueType::u32,i.immediate};return true;}
  if(i.opcode==Opcode::constant_bool){out={ValueType::boolean,i.immediate};return true;}
+ if(i.opcode==Opcode::constant_f32){out={ValueType::f32,i.immediate};return true;}
  const auto get=[&cs](ValueId id)->const Constant*{auto it=cs.find(id);return it==cs.end()?nullptr:&it->second;};
  const Constant* a=use0(i.opcode)?get(i.src0):nullptr;
  const Constant* b=use1(i.opcode)?get(i.src1):nullptr;
@@ -83,8 +89,9 @@ bool eval(const Instruction& i,const std::unordered_map<ValueId,Constant>& cs,Co
  case Opcode::logical_and:out={ValueType::boolean,(a->bits!=0U&&b->bits!=0U)?1U:0U};return true;
  case Opcode::logical_or:out={ValueType::boolean,(a->bits!=0U||b->bits!=0U)?1U:0U};return true;
  case Opcode::select_u32:out={ValueType::u32,a->bits?b->bits:c->bits};return true;
- case Opcode::parameter_u32:case Opcode::parameter_bool:
- case Opcode::constant_u32:case Opcode::constant_bool:break;
+ case Opcode::add_f32:case Opcode::subtract_f32:case Opcode::multiply_f32:case Opcode::negate_f32:return false;
+ case Opcode::parameter_u32:case Opcode::parameter_bool:case Opcode::parameter_f32:
+ case Opcode::constant_u32:case Opcode::constant_bool:case Opcode::constant_f32:break;
  }
  return false;
 }
@@ -130,13 +137,16 @@ bool simplify(const Instruction& i,const std::unordered_map<ValueId,Constant>& c
   if(i.src1==i.src2)return to_alias(i.src1);
   if(a)return to_alias(a->bits?i.src1:i.src2);
   if(b&&c&&b->bits==c->bits)return to_alias(i.src1);break;
- case Opcode::parameter_u32:case Opcode::parameter_bool:
- case Opcode::constant_u32:case Opcode::constant_bool:case Opcode::logical_not:break;
+ case Opcode::parameter_u32:case Opcode::parameter_bool:case Opcode::parameter_f32:
+ case Opcode::constant_u32:case Opcode::constant_bool:case Opcode::constant_f32:
+ case Opcode::logical_not:case Opcode::add_f32:case Opcode::subtract_f32:
+ case Opcode::multiply_f32:case Opcode::negate_f32:break;
  }
  return false;
 }
 void set_constant(Instruction& i,Constant c) noexcept {
- i.opcode=c.type==ValueType::u32?Opcode::constant_u32:Opcode::constant_bool;
+ i.opcode=c.type==ValueType::u32?Opcode::constant_u32:
+           c.type==ValueType::boolean?Opcode::constant_bool:Opcode::constant_f32;
  i.src0=kInvalidValue;i.src1=kInvalidValue;i.src2=kInvalidValue;i.immediate=c.bits;
 }
 void rewrite(Function& f,OptimizationStats& s) {
@@ -151,7 +161,8 @@ void rewrite(Function& f,OptimizationStats& s) {
   if(use1(i.opcode))i.src1=resolve(i.src1,aliases);
   if(use2(i.opcode))i.src2=resolve(i.src2,aliases);
   Constant value{};
-  if(i.opcode!=Opcode::constant_u32&&i.opcode!=Opcode::constant_bool&&eval(i,constants,value)) {
+  if(i.opcode!=Opcode::constant_u32&&i.opcode!=Opcode::constant_bool&&
+     i.opcode!=Opcode::constant_f32&&eval(i,constants,value)) {
    set_constant(i,value);++s.folded_instructions;
   } else {
    ValueId replacement=kInvalidValue;Constant c{};bool is_constant=false;
@@ -160,11 +171,16 @@ void rewrite(Function& f,OptimizationStats& s) {
     else {aliases.insert_or_assign(i.result,resolve(replacement,aliases));++s.simplified_instructions;continue;}
    }
   }
-  const Key k=make_key(i);auto found=available.find(k);
-  if(found!=available.end()){aliases.insert_or_assign(i.result,resolve(found->second,aliases));++s.common_subexpressions;continue;}
-  out.push_back(i);available.emplace(k,i.result);
+  const Key k=make_key(i);
+  if(cse_eligible(i.opcode)) {
+   auto found=available.find(k);
+   if(found!=available.end()){aliases.insert_or_assign(i.result,resolve(found->second,aliases));++s.common_subexpressions;continue;}
+   available.emplace(k,i.result);
+  }
+  out.push_back(i);
   if(i.opcode==Opcode::constant_u32)constants.insert_or_assign(i.result,Constant{ValueType::u32,i.immediate});
   else if(i.opcode==Opcode::constant_bool)constants.insert_or_assign(i.result,Constant{ValueType::boolean,i.immediate});
+  else if(i.opcode==Opcode::constant_f32)constants.insert_or_assign(i.result,Constant{ValueType::f32,i.immediate});
  }
  for(ValueId& id:f.return_values)id=resolve(id,aliases);
  f.instructions=std::move(out);
@@ -203,15 +219,18 @@ std::vector<Diagnostic> verify(const Function& f) {
   const auto unused=[&](ValueId id,const char* name){if(id!=kInvalidValue)d.push_back({n,std::string(name)+" must be unused"});};
   ValueType result=ValueType::u32;
   switch(i.opcode) {
-  case Opcode::parameter_u32:case Opcode::parameter_bool:{
+  case Opcode::parameter_u32:case Opcode::parameter_bool:case Opcode::parameter_f32:{
    unused(i.src0,"src0");unused(i.src1,"src1");unused(i.src2,"src2");
    const auto p=static_cast<std::size_t>(i.immediate);
-   result=i.opcode==Opcode::parameter_u32?ValueType::u32:ValueType::boolean;
+   result=i.opcode==Opcode::parameter_u32?ValueType::u32:
+          i.opcode==Opcode::parameter_bool?ValueType::boolean:ValueType::f32;
    if(p>=f.parameters.size())d.push_back({n,"parameter index out of range"});
    else if(f.parameters[p]!=result)d.push_back({n,"parameter type mismatch"});
    break;}
-  case Opcode::constant_u32:
-   unused(i.src0,"src0");unused(i.src1,"src1");unused(i.src2,"src2");break;
+  case Opcode::constant_u32:case Opcode::constant_f32:
+   unused(i.src0,"src0");unused(i.src1,"src1");unused(i.src2,"src2");
+   if(i.opcode==Opcode::constant_f32)result=ValueType::f32;
+   break;
   case Opcode::constant_bool:
    unused(i.src0,"src0");unused(i.src1,"src1");unused(i.src2,"src2");
    if(i.immediate>1U)d.push_back({n,"bool constant must be 0 or 1"});
@@ -225,6 +244,12 @@ std::vector<Diagnostic> verify(const Function& f) {
   case Opcode::logical_not:
    operand(i.src0,ValueType::boolean,"src0");unused(i.src1,"src1");unused(i.src2,"src2");
    result=ValueType::boolean;break;
+  case Opcode::add_f32:case Opcode::subtract_f32:case Opcode::multiply_f32:
+   operand(i.src0,ValueType::f32,"src0");operand(i.src1,ValueType::f32,"src1");
+   unused(i.src2,"src2");result=ValueType::f32;break;
+  case Opcode::negate_f32:
+   operand(i.src0,ValueType::f32,"src0");unused(i.src1,"src1");
+   unused(i.src2,"src2");result=ValueType::f32;break;
   case Opcode::logical_and:case Opcode::logical_or:
    operand(i.src0,ValueType::boolean,"src0");operand(i.src1,ValueType::boolean,"src1");
    unused(i.src2,"src2");result=ValueType::boolean;break;
@@ -233,7 +258,8 @@ std::vector<Diagnostic> verify(const Function& f) {
    operand(i.src2,ValueType::u32,"false value");break;
   }
   const bool imm=i.opcode==Opcode::parameter_u32||i.opcode==Opcode::parameter_bool||
-                 i.opcode==Opcode::constant_u32||i.opcode==Opcode::constant_bool;
+                 i.opcode==Opcode::parameter_f32||i.opcode==Opcode::constant_u32||
+                 i.opcode==Opcode::constant_bool||i.opcode==Opcode::constant_f32;
   if(!imm&&i.immediate!=0U)d.push_back({n,"unexpected immediate"});
   defined.emplace(i.result,result);
  }

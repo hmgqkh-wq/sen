@@ -22,7 +22,8 @@ void test_spirv_rejects_excessive_id_bound_before_validator();
 void test_spirv_lowers_unsigned_scalar_function_into_rift_ssa();
 void test_spirv_lowers_all_supported_scalar_ops_and_optimizer_is_equivalent();
 void test_spirv_lowers_void_entry_point_without_fabricating_work();
-void test_spirv_lowering_rejects_float_functions_without_partial_ir();
+void test_spirv_lowers_f32_scalar_ops_without_unsafe_rewrites();
+void test_spirv_lowering_rejects_unsupported_float_width_without_partial_ir();
 void test_spirv_lowering_rejects_unknown_function_name();
 int main() {
  RIFT_RUN(test_ir_accepts_valid_ssa);
@@ -48,7 +49,8 @@ int main() {
  RIFT_RUN(test_spirv_lowers_unsigned_scalar_function_into_rift_ssa);
  RIFT_RUN(test_spirv_lowers_all_supported_scalar_ops_and_optimizer_is_equivalent);
  RIFT_RUN(test_spirv_lowers_void_entry_point_without_fabricating_work);
- RIFT_RUN(test_spirv_lowering_rejects_float_functions_without_partial_ir);
+ RIFT_RUN(test_spirv_lowers_f32_scalar_ops_without_unsafe_rewrites);
+ RIFT_RUN(test_spirv_lowering_rejects_unsupported_float_width_without_partial_ir);
  RIFT_RUN(test_spirv_lowering_rejects_unknown_function_name);
  std::cout<<"RIFT tests: "<<g_passed_tests<<" passed, "<<g_failed_tests<<" failed\n";
  return g_failed_tests==0?EXIT_SUCCESS:EXIT_FAILURE;

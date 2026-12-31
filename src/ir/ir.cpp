@@ -18,11 +18,17 @@ const char* opcode_name(Opcode op) noexcept {
  case Opcode::logical_and:return "logical_and";
  case Opcode::logical_or:return "logical_or";
  case Opcode::select_u32:return "select_u32";
+ case Opcode::parameter_f32:return "parameter_f32";
+ case Opcode::constant_f32:return "constant_f32";
+ case Opcode::add_f32:return "add_f32";
+ case Opcode::subtract_f32:return "subtract_f32";
+ case Opcode::multiply_f32:return "multiply_f32";
+ case Opcode::negate_f32:return "negate_f32";
  }
  return "unknown";
 }
 const char* type_name(ValueType t) noexcept {
- switch(t){case ValueType::u32:return "u32";case ValueType::boolean:return "bool";}
+ switch(t){case ValueType::u32:return "u32";case ValueType::boolean:return "bool";case ValueType::f32:return "f32";}
  return "unknown";
 }
 } // namespace rift::ir
