@@ -43,7 +43,7 @@ class A840ComputeWavePressureTests(unittest.TestCase):
 
     def test_does_not_change_workgroup_limit_or_kernel_shader_type(self):
         result = MODULE.transform_source(SAMPLE)
-        self.assertNotIn("\\n   unsigned max_waves =", result)
+        self.assertFalse(any(line.lstrip().startswith("unsigned max_waves =") for line in result.splitlines()))
         self.assertNotIn("MESA_SHADER_KERNEL", result)
         self.assertEqual(result.count("v->type == MESA_SHADER_COMPUTE"), 1)
 
