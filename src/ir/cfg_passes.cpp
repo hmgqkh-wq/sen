@@ -1,5 +1,7 @@
 #include "rift/ir/cfg_passes.hpp"
 
+#include <algorithm>
+
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
