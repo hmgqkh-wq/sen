@@ -1,9 +1,11 @@
 #include "rift/spirv/module.hpp"
 #include "rift/spirv/lower.hpp"
 #include "rift/spirv/lower_cfg.hpp"
+#include "rift/ir/cfg_passes.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
 #include <vector>
 
 // The committed corpus includes valid integer and binary32 Vulkan compute
@@ -31,8 +33,20 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
         static_cast<void>(rift::spirv::lower_scalar_function(words, "main"));
         static_cast<void>(rift::spirv::lower_scalar_function(words, "calc"));
         static_cast<void>(rift::spirv::lower_scalar_function(words, "float_calc"));
-        static_cast<void>(rift::spirv::lower_scalar_cfg_function(words, "choose"));
-        static_cast<void>(rift::spirv::lower_scalar_cfg_function(words, "loop"));
+        const auto exercise_cfg = [&words](const std::string_view function_name) {
+            auto lowered =
+                rift::spirv::lower_scalar_cfg_function(words, function_name);
+            if (!lowered.success) {
+                return;
+            }
+
+            rift::ir::CfgOptimizationStats stats;
+            std::vector<rift::ir::CfgDiagnostic> diagnostics;
+            static_cast<void>(rift::ir::eliminate_dead_values(
+                lowered.function, stats, diagnostics));
+        };
+        exercise_cfg("choose");
+        exercise_cfg("loop");
     }
     return 0;
 }
