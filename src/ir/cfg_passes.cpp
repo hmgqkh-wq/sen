@@ -205,6 +205,8 @@ bool eliminate_dead_values(
     for (const BasicBlock& block : candidate.blocks) {
         if (block.terminator.kind == TerminatorKind::conditional_branch) {
             mark_live(block.terminator.condition);
+        } else if (block.terminator.kind == TerminatorKind::switch_branch) {
+            mark_live(block.terminator.selector);
         } else if (block.terminator.kind == TerminatorKind::return_value) {
             mark_live(block.terminator.return_value);
         }

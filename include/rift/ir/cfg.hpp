@@ -23,9 +23,15 @@ struct PhiNode final {
     std::vector<PhiIncoming> incoming;
 };
 
+struct SwitchCase final {
+    std::uint32_t literal{0U};
+    BlockId target{kInvalidBlock};
+};
+
 enum class TerminatorKind : std::uint8_t {
     branch,
     conditional_branch,
+    switch_branch,
     return_value,
     return_void,
     unreachable
@@ -38,6 +44,8 @@ struct Terminator final {
     BlockId false_target{kInvalidBlock};
     ValueId condition{kInvalidValue};
     ValueId return_value{kInvalidValue};
+    std::vector<SwitchCase> switch_cases;
+    ValueId selector{kInvalidValue};
 };
 
 struct BasicBlock final {

@@ -559,6 +559,41 @@ CfgLoweringResult lower_scalar_cfg_function(
                     ? SPV_SUCCESS : SPV_ERROR_INVALID_DATA;
             }
 
+            if (instruction.opcode == SpvOpSwitch) {
+                ValueId selector = 0U;
+                ValueId default_target = 0U;
+                if (instruction.num_operands < 2U ||
+                    ((instruction.num_operands - 2U) % 2U) != 0U ||
+                    !read_id_operand(instruction, 0U, selector) ||
+                    !read_id_operand(instruction, 1U, default_target) ||
+                    !materialize(selector) ||
+                    !lowered_type_is(selector, ValueType::u32)) {
+                    fail("malformed OpSwitch or unsupported selector type");
+                    return SPV_ERROR_INVALID_DATA;
+                }
+
+                rift::ir::Terminator terminator;
+                terminator.kind = TerminatorKind::switch_branch;
+                terminator.target = static_cast<BlockId>(default_target);
+                terminator.selector = selector;
+                terminator.switch_cases.reserve(
+                    static_cast<std::size_t>((instruction.num_operands - 2U) / 2U));
+                for (std::size_t operand = 2U;
+                     operand + 1U < static_cast<std::size_t>(instruction.num_operands);
+                     operand += 2U) {
+                    std::uint32_t literal = 0U;
+                    ValueId target = 0U;
+                    if (!read_operand_word(instruction, operand, literal) ||
+                        !read_id_operand(instruction, operand + 1U, target)) {
+                        return SPV_ERROR_INVALID_DATA;
+                    }
+                    terminator.switch_cases.push_back(
+                        rift::ir::SwitchCase{literal, static_cast<BlockId>(target)});
+                }
+                return set_terminator(terminator)
+                    ? SPV_SUCCESS : SPV_ERROR_INVALID_DATA;
+            }
+
             if (instruction.opcode == SpvOpReturn) {
                 if (!target_returns_void) {
                     fail("OpReturn used by a function with a non-void return type");

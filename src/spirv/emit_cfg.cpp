@@ -577,6 +577,32 @@ CfgEmissionResult emit_cfg_module(const GraphFunction& function) {
             }
             break;
         }
+        case rift::ir::TerminatorKind::switch_branch: {
+            std::uint32_t selector = 0U;
+            std::uint32_t default_target = 0U;
+            if (!lookup_value(terminator.selector, selector) ||
+                !lookup_block(terminator.target, default_target)) {
+                result.words.clear();
+                return result;
+            }
+            std::vector<std::uint32_t> operands{selector, default_target};
+            operands.reserve(2U + terminator.switch_cases.size() * 2U);
+            for (const rift::ir::SwitchCase& switch_case :
+                 terminator.switch_cases) {
+                std::uint32_t case_target = 0U;
+                if (!lookup_block(switch_case.target, case_target)) {
+                    result.words.clear();
+                    return result;
+                }
+                operands.push_back(switch_case.literal);
+                operands.push_back(case_target);
+            }
+            if (!emit(SpvOpSwitch, operands)) {
+                result.words.clear();
+                return result;
+            }
+            break;
+        }
         case rift::ir::TerminatorKind::return_value: {
             std::uint32_t value = 0U;
             if (!lookup_value(terminator.return_value, value) ||

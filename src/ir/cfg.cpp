@@ -179,7 +179,9 @@ std::vector<CfgDiagnostic> verify_cfg(const GraphFunction& function) {
             if (terminator.true_target != kInvalidBlock ||
                 terminator.false_target != kInvalidBlock ||
                 terminator.condition != kInvalidValue ||
-                terminator.return_value != kInvalidValue) {
+                terminator.return_value != kInvalidValue ||
+                terminator.selector != kInvalidValue ||
+                !terminator.switch_cases.empty()) {
                 report(block.id, block.instructions.size(),
                        "branch terminator has unexpected operands");
             }
@@ -204,7 +206,47 @@ std::vector<CfgDiagnostic> verify_cfg(const GraphFunction& function) {
                 report(block.id, block.instructions.size(),
                        "conditional branch has no condition value");
             }
+            if (terminator.selector != kInvalidValue ||
+                !terminator.switch_cases.empty()) {
+                report(block.id, block.instructions.size(),
+                       "conditional branch has unexpected switch operands");
+            }
             break;
+        case TerminatorKind::switch_branch: {
+            if (terminator.target == kInvalidBlock) {
+                report(block.id, block.instructions.size(),
+                       "switch terminator has no default target");
+            } else {
+                add_edge(index, terminator.target, block.instructions.size());
+            }
+            if (terminator.selector == kInvalidValue) {
+                report(block.id, block.instructions.size(),
+                       "switch terminator has no selector");
+            }
+            if (terminator.true_target != kInvalidBlock ||
+                terminator.false_target != kInvalidBlock ||
+                terminator.condition != kInvalidValue ||
+                terminator.return_value != kInvalidValue) {
+                report(block.id, block.instructions.size(),
+                       "switch terminator has unexpected operands");
+            }
+            std::unordered_set<std::uint32_t> case_literals;
+            case_literals.reserve(terminator.switch_cases.size());
+            for (const SwitchCase& switch_case : terminator.switch_cases) {
+                if (!case_literals.insert(switch_case.literal).second) {
+                    report(block.id, block.instructions.size(),
+                           "switch terminator contains a duplicate case literal");
+                }
+                if (switch_case.target == kInvalidBlock) {
+                    report(block.id, block.instructions.size(),
+                           "switch case has no target");
+                } else {
+                    add_edge(index, switch_case.target,
+                             block.instructions.size());
+                }
+            }
+            break;
+        }
         case TerminatorKind::return_value:
             if (terminator.return_value == kInvalidValue) {
                 report(block.id, block.instructions.size(),
@@ -213,7 +255,9 @@ std::vector<CfgDiagnostic> verify_cfg(const GraphFunction& function) {
             if (terminator.target != kInvalidBlock ||
                 terminator.true_target != kInvalidBlock ||
                 terminator.false_target != kInvalidBlock ||
-                terminator.condition != kInvalidValue) {
+                terminator.condition != kInvalidValue ||
+                terminator.selector != kInvalidValue ||
+                !terminator.switch_cases.empty()) {
                 report(block.id, block.instructions.size(),
                        "return-value terminator has unexpected operands");
             }
@@ -224,7 +268,9 @@ std::vector<CfgDiagnostic> verify_cfg(const GraphFunction& function) {
                 terminator.true_target != kInvalidBlock ||
                 terminator.false_target != kInvalidBlock ||
                 terminator.condition != kInvalidValue ||
-                terminator.return_value != kInvalidValue) {
+                terminator.return_value != kInvalidValue ||
+                terminator.selector != kInvalidValue ||
+                !terminator.switch_cases.empty()) {
                 report(block.id, block.instructions.size(),
                        "terminator has unexpected operands");
             }
@@ -583,6 +629,10 @@ std::vector<CfgDiagnostic> verify_cfg(const GraphFunction& function) {
         case TerminatorKind::conditional_branch:
             check_use(terminator.condition, ValueType::boolean,
                       block_index, terminator_position, "branch condition");
+            break;
+        case TerminatorKind::switch_branch:
+            check_use(terminator.selector, ValueType::u32,
+                      block_index, terminator_position, "switch selector");
             break;
         case TerminatorKind::return_value:
             if (function.returns_void) {
