@@ -11,10 +11,10 @@ ANCHOR = """   unsigned reg_independent_max_waves =
       ir3_get_reg_independent_max_waves(v, double_threadsize);
    unsigned reg_dependent_max_waves = ir3_get_reg_dependent_max_waves(
 """
-MARKER = "A840 FORGE: target 32 waves for compute register pressure"
+MARKER = "A840 FORGE: double independent compute wave-pressure target"
 REPLACEMENT = """   unsigned reg_independent_max_waves =
       ir3_get_reg_independent_max_waves(v, double_threadsize);
-   /* A840 FORGE: target 32 waves for compute register pressure. */
+   /* A840 FORGE: double independent compute wave-pressure target. */
    if (v->type == MESA_SHADER_COMPUTE &&
        v->compiler->dev_id->chip_id == 0xffff44050A31 &&
        reg_independent_max_waves == v->compiler->info->max_waves)
@@ -63,7 +63,7 @@ def apply_to_mesa(mesa_dir: Path) -> None:
     updated = transform_source(original)
     if updated != original:
         target.write_text(updated, encoding="utf-8")
-        print("[A840-FORGE] A840 compute register-pressure target raised to 32-wave occupancy")
+        print("[A840-FORGE] A840 compute register-pressure target doubled")
     else:
         print("[A840-FORGE] A840 compute wave-pressure candidate already installed")
 

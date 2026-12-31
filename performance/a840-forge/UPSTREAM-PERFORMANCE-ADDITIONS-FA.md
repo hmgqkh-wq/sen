@@ -26,3 +26,14 @@ Device-level A/B is still required for game-specific performance conclusions.
   comes from Joonhoe Kim's A8xx patch 0024. Its reported depthwise-convolution
   and N-body timings are external research results, not measurements of this
   branch or the OnePlus 15.
+
+- Disables the scalar ALU only in the exact three-slice A840 device profile,
+  following Joonhoe Kim's A840 microbenchmarks. The two-slice A840 profile and
+  all other GPUs keep their original capability setting.
+- Makes Turnip's compute workgroup rasterization linear only for chip ID
+  0xffff44050A31 by setting WGE tile dimensions to zero. Other A8xx devices
+  preserve the original 4-wide/tile-height launch order.
+- Doubles the register allocator's independent occupancy target for A840
+  compute shaders. The pinned 3-slice A840 profile has max_waves=32, so the
+  theoretical target becomes 64; this is a pressure target, not an assertion
+  that the GPU can keep 64 waves resident. It needs scrutiny against spills.
