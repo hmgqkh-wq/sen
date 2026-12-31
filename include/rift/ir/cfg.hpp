@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace rift::ir {
@@ -46,6 +47,26 @@ struct Terminator final {
     ValueId return_value{kInvalidValue};
     std::vector<SwitchCase> switch_cases;
     ValueId selector{kInvalidValue};
+
+    Terminator() = default;
+
+    Terminator(
+        const TerminatorKind initial_kind,
+        const BlockId initial_target = kInvalidBlock,
+        const BlockId initial_true_target = kInvalidBlock,
+        const BlockId initial_false_target = kInvalidBlock,
+        const ValueId initial_condition = kInvalidValue,
+        const ValueId initial_return_value = kInvalidValue,
+        std::vector<SwitchCase> initial_switch_cases = {},
+        const ValueId initial_selector = kInvalidValue)
+        : kind(initial_kind),
+          target(initial_target),
+          true_target(initial_true_target),
+          false_target(initial_false_target),
+          condition(initial_condition),
+          return_value(initial_return_value),
+          switch_cases(std::move(initial_switch_cases)),
+          selector(initial_selector) {}
 };
 
 struct BasicBlock final {
