@@ -15,7 +15,7 @@ env:
 
 jobs:
   host-tests:
-    name: Host IR / telemetry / platform tests
+    name: Host IR / SPIR-V / telemetry / platform tests
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -39,8 +39,8 @@ jobs:
       - name: Inspect host report
         run: ./build-host/rift-inspect
 
-  android-probe:
-    name: Build ARM64 Android core and probe APK
+  android-arm64:
+    name: Build Android ARM64 RIFT libraries and probe APK
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -51,20 +51,24 @@ jobs:
       - uses: android-actions/setup-android@v4
       - name: Install Android SDK components
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "cmake;3.22.1" "ndk;27.2.12479018"
-      - name: Build RIFT core for Android ARM64
+      - name: Build RIFT ARM64 libraries
         run: |
           export ANDROID_NDK_HOME="${ANDROID_HOME}/ndk/27.2.12479018"
           test -f "${ANDROID_NDK_HOME}/build/cmake/android.toolchain.cmake"
           bash ./scripts/build-android.sh
-      - name: Verify Android ARM64 core archive
+      - name: Verify Android ARM64 archives
         run: |
-          test -s build-android/librift_core.a
-          "${ANDROID_HOME}/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar" t build-android/librift_core.a
-      - name: Upload Android ARM64 core
+          AR_TOOL="${ANDROID_HOME}/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
+          for archive in build-android/dist/*.a; do
+            test -s "${archive}"
+            "${AR_TOOL}" t "${archive}" >/dev/null
+          done
+          test -s build-android/dist/include/rift/spirv/module.hpp
+      - name: Upload Android ARM64 libraries
         uses: actions/upload-artifact@v4
         with:
-          name: RIFT-A840-Android-core-arm64-v0.1.0
-          path: build-android/librift_core.a
+          name: RIFT-A840-Android-libs-arm64-v0.2.0
+          path: build-android/dist/
           if-no-files-found: error
       - uses: gradle/actions/setup-gradle@v4
         with:
@@ -75,6 +79,6 @@ jobs:
       - name: Upload probe APK
         uses: actions/upload-artifact@v4
         with:
-          name: RIFT-KGSL-Feasibility-Probe-arm64-v0.1.0
+          name: RIFT-KGSL-Feasibility-Probe-arm64-v0.2.0
           path: app/kgsl-probe/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error

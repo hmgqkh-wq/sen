@@ -2,30 +2,41 @@
 
 **Render-Intent Fusion & Temporal Execution — موتور مستقل گرافیکی برای Adreno 840**
 
-RIFT با هدف ساخت یک پیاده‌سازی مستقل Vulkan برای Adreno 840 آغاز شده است؛ نه یک شاخه یا بازبسته‌بندی دیگر از Mesa/Turnip. این شاخه سورس اجرایی Mesa/Turnip را به‌عنوان پایه استفاده نمی‌کند. در این مرحله هنوز درایور Vulkan نیست و نباید به‌عنوان جایگزین Turnip نصب شود.
+RIFT با هدف ساخت یک پیاده‌سازی مستقل Vulkan برای Adreno 840 آغاز شده است؛ نه یک شاخه یا بازبسته‌بندی دیگر از Mesa/Turnip. این شاخه سورس اجرایی Mesa/Turnip را به‌عنوان پایه استفاده نمی‌کند. RIFT هنوز درایور Vulkan کامل نیست و نباید به‌عنوان جایگزین Turnip نصب شود.
 
 ## وضعیت فعلی
 
 - [x] شاخهٔ مستقل با درخت فایل پاک از A8xx ایجاد شد.
 - [x] هستهٔ IR از نوع SSA با نوع‌های u32 و bool و پارامترهای تابع اضافه شد.
-- [x] Verifier نوعی برای بررسی تعریف SSA، ترتیب استفاده، نوع operandها، امضای پارامترها و ثابت‌های Boolean اضافه شد.
-- [x] بهینه‌ساز شامل constant folding، algebraic simplification، common-subexpression elimination و dead-code elimination است.
-- [x] عملیات جمع، تفریق، ضرب، bitwise، مقایسهٔ unsigned، منطق Boolean و select پشتیبانی می‌شوند.
-- [x] آزمون تفاضلی با ورودی‌های تصادفی و seed ثابت برای بررسی هم‌ارزی خروجی پیش و پس از بهینه‌سازی اضافه شد.
-- [x] CI میزبان با Clang، ASan و UBSan در Commit 2a5273e موفق شد؛ آزمون CTest بدون خطا گذشت.
+- [x] Verifier نوعی و بهینه‌ساز scalar شامل constant folding، algebraic simplification، CSE و DCE اضافه شد.
+- [x] آزمون‌های تفاضلی با ۲۰٬۰۰۰ ورودی تصادفی و seed ثابت برای بررسی هم‌ارزی scalar optimizer اضافه شدند.
 - [x] صف رخداد SPSC کم‌هزینه و آزمون هم‌زمانی اضافه شد.
-- [x] امکان‌سنجی اولیهٔ دسترسی فرایند عادی Android به /dev/kgsl-3d0 و اپ ARM64 مربوط اضافه شد.
+- [x] SPIRV-Tools و SPIRV-Headers با commitهای دقیق برای Host و Android اضافه شدند.
+- [x] اولین SPIR-V frontend stage: اعتبارسنجی ماژول با قواعد Vulkan 1.4، استخراج version و ID bound و شمارش دستورها.
+- [ ] تبدیل دستورهای SPIR-V به RIFT SSA؛ هنوز پیاده‌سازی نشده است.
+- [x] CI میزبان با Clang و ASan/UBSan؛ اجرای commit اولیهٔ SPIR-V هنوز در حال تأیید است.
+- [ ] ساخت و بسته‌بندی کتابخانهٔ SPIR-V برای ARM64؛ پس از تکمیل CI تأیید می‌شود.
+- [x] اپ امکان‌سنجی اولیهٔ دسترسی فرایند عادی Android به /dev/kgsl-3d0 ساخته شده است.
 - [ ] دسترسی واقعی اپلیکیشن به KGSL روی OnePlus 15؛ هنوز روی گوشی تأیید نشده است.
-- [ ] ایجاد Context، تخصیص حافظه و ارسال فرمان GPU از طریق KGSL؛ هنوز انجام نشده است.
-- [ ] SPIR-V frontend، کامپایلر Shader، Vulkan Frontend/ICD و Backend اختصاصی A840؛ هنوز پیاده‌سازی نشده‌اند.
+- [ ] ساخت Context، تخصیص حافظه و ارسال فرمان GPU از طریق KGSL؛ هنوز انجام نشده است.
+- [ ] Vulkan Frontend/ICD، command/resource/sync runtime و Backend اختصاصی A840؛ هنوز پیاده‌سازی نشده‌اند.
 
 ## ساختار
 
 - include/rift و src: هستهٔ C++20 مستقل.
+- include/rift/spirv و src/spirv: ورودی SPIR-V و گزارش اعتبارسنجی.
 - app/kgsl-probe: اپ Android/ARM64 برای سنجش دسترسی پایه به node دستگاه KGSL؛ بدون Vulkan Device و بدون GPU submission.
-- tests: تست‌های IR، بهینه‌ساز، SPSC و امکان‌سنجی پلتفرم.
+- tests: تست‌های IR، optimizer، SPIR-V، SPSC و امکان‌سنجی پلتفرم.
 - docs: معماری، محدودیت‌های Android و معیارهای پذیرش.
-- .github/workflows/rift-ci.yml: ساخت و آزمون میزبان و APK در GitHub Actions.
+- .github/workflows/rift-ci.yml: ساخت و آزمون Host و ARM64 در GitHub Actions.
+
+## وابستگی‌های SPIR-V
+
+نسخه‌های upstream در CMake با SHA کامل قفل شده‌اند:
+- KhronosGroup/SPIRV-Headers: ce4f29cd5a7b810166292fcf2bb0f7fb9918c60e
+- KhronosGroup/SPIRV-Tools: 4276f839c27e956aa71fe0e509b149070c3bfcfa
+
+این وابستگی فقط parser/validator و API رسمی SPIR-V را فراهم می‌کند. IR و optimizer اختصاصی RIFT باقی می‌مانند؛ هیچ کد Mesa/Turnip وارد RIFT نشده است.
 
 ## ساخت محلی هسته
 
@@ -34,9 +45,17 @@ RIFT با هدف ساخت یک پیاده‌سازی مستقل Vulkan برای 
     ctest --test-dir build --output-on-failure
     ./build/rift-inspect
 
-برای Cross-Compile کتابخانهٔ ARM64 با Android NDK:
+برای Cross-Compile کتابخانه‌های ARM64 با Android NDK:
 
     ANDROID_NDK_HOME=/path/to/android-ndk ./scripts/build-android.sh
+
+اسکریپت، کتابخانه‌های librift_core.a، librift_spirv.a و libSPIRV-Tools.a را به‌همراه headerهای عمومی RIFT در build-android/dist/ قرار می‌دهد.
+
+## SPIR-V frontend فعلی
+
+تابع rift::spirv::validate_module یک word stream را در محیط Vulkan 1.4 اعتبارسنجی می‌کند. در صورت معتبر بودن، header و تعداد instructionها را گزارش می‌دهد. ورودی خالی، header نامعتبر و ماژول‌هایی که قواعد SPIR-V/Vulkan را نقض کنند رد می‌شوند و diagnostic نگه‌داری می‌شود.
+
+این مرحله هنوز opcodeها را به IR مستقل RIFT پایین نمی‌آورد و بهینه‌سازی Shader انجام نمی‌دهد. مرحلهٔ بعد باید یک subset کوچک و دقیق از SPIR-V را به IR تایپ‌شده تبدیل کند و برای موارد پشتیبانی‌نشده صریحاً خطا بدهد؛ هیچ دستور ناشناخته‌ای نباید بی‌صدا حذف شود.
 
 ## معنای IR فعلی
 
@@ -46,7 +65,7 @@ IR تک‌تعریفی SSA است. هر مقدار نوع u32 یا bool دارد
 
 ## آزمون دسترسی KGSL روی گوشی
 
-از GitHub Actions، APK مربوط به RIFT KGSL Feasibility Probe را دریافت و نصب کن. برنامه فقط تلاش می‌کند /dev/kgsl-3d0 را با حالت read/write باز کند، نتیجه و errno را نمایش می‌دهد و گزارش JSON قابل اشتراک تولید می‌کند. هیچ ioctl گرافیکی، تخصیص حافظهٔ GPU، ساخت Vulkan Device یا اجرای فرمانی انجام نمی‌دهد.
+APK مربوط به RIFT KGSL Feasibility Probe فقط تلاش می‌کند /dev/kgsl-3d0 را با حالت read/write باز کند، نتیجه و errno را نمایش می‌دهد و گزارش JSON قابل اشتراک تولید می‌کند. هیچ ioctl گرافیکی، تخصیص حافظهٔ GPU، ساخت Vulkan Device یا اجرای فرمانی انجام نمی‌دهد.
 
 موفقیت این آزمون فقط دسترسی فایل را ثابت می‌کند؛ نه مجاز بودن ioctlها و نه امکان اجرای مستقل GPU. شکست آن نیز مسیر Vulkan Driver سفارشیِ بارگذاری‌شده از طرف لانچر را به‌تنهایی رد نمی‌کند.
 
