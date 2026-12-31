@@ -86,6 +86,7 @@ if(RIFT_BUILD_TESTS AND NOT ANDROID)
   tests/test_ring_buffer.cpp
   tests/test_kgsl_probe.cpp
   tests/test_spirv.cpp
+  tests/test_vulkan_probe_shader.cpp
   tests/test_spirv_lower.cpp
   tests/test_spirv_cfg.cpp
  )
