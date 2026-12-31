@@ -1,11 +1,12 @@
 #include "rift/spirv/module.hpp"
+#include "rift/spirv/lower.hpp"
 
 #include <cstddef>
 #include <cstdint>
 #include <vector>
 
-// Feed arbitrary byte strings through the exact validation boundary used by
-// the RIFT shader frontend. The cap bounds allocations per fuzz iteration.
+// The committed corpus contains a valid Vulkan compute module and a named
+// unsigned-scalar helper. Mutations reach validation and RIFT lowering.
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
                                       const std::size_t size) {
     constexpr std::size_t kMaxInputBytes = 64U * 1024U;
@@ -23,6 +24,11 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
             static_cast<std::uint32_t>(data[byte_index]) << shift;
     }
 
-    static_cast<void>(rift::spirv::validate_module(words));
+    const rift::spirv::ModuleReport report =
+        rift::spirv::validate_module(words);
+    if (report.valid) {
+        static_cast<void>(rift::spirv::lower_scalar_function(words, "main"));
+        static_cast<void>(rift::spirv::lower_scalar_function(words, "calc"));
+    }
     return 0;
 }

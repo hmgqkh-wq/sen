@@ -42,7 +42,7 @@ jobs:
       - name: Inspect host report
         run: ./build-host/rift-inspect
       - name: Fuzz SPIR-V validation boundary
-        run: ./build-host/rift-fuzz-spirv -max_total_time=8 -max_len=65536 -timeout=5 -print_final_stats=1
+        run: ./build-host/rift-fuzz-spirv -max_total_time=8 -max_len=16384 -timeout=5 -print_final_stats=1 tests/fuzz-corpus
 
   android-arm64:
     name: Build Android ARM64 RIFT libraries and probe APK

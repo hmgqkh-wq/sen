@@ -2,7 +2,7 @@
 
 **Render-Intent Fusion & Temporal Execution — موتور مستقل گرافیکی برای Adreno 840**
 
-RIFT با هدف ساخت یک پیاده‌سازی مستقل Vulkan برای Adreno 840 آغاز شده است؛ نه یک شاخه یا بازبسته‌بندی دیگر از Mesa/Turnip. این شاخه سورس اجرایی Mesa/Turnip را به‌عنوان پایه استفاده نمی‌کند. RIFT هنوز درایور Vulkan کامل نیست و نباید به‌عنوان جایگزین Turnip نصب شود.
+RIFT با هدف ساخت یک پیاده‌سازی مستقل Vulkan برای Adreno 840 توسعه می‌یابد؛ نه یک شاخه یا بازبسته‌بندی دیگر از Mesa/Turnip. این شاخه سورس اجرایی Mesa/Turnip را به‌عنوان پایه استفاده نمی‌کند. RIFT هنوز درایور Vulkan کامل نیست و نباید به‌عنوان جایگزین Turnip نصب شود.
 
 ## وضعیت فعلی
 
@@ -12,21 +12,22 @@ RIFT با هدف ساخت یک پیاده‌سازی مستقل Vulkan برای 
 - [x] آزمون‌های تفاضلی با ۲۰٬۰۰۰ ورودی تصادفی و seed ثابت برای بررسی هم‌ارزی scalar optimizer اضافه شدند.
 - [x] صف رخداد SPSC کم‌هزینه و آزمون هم‌زمانی اضافه شد.
 - [x] SPIRV-Tools و SPIRV-Headers با commitهای دقیق برای Host و Android اضافه شدند.
-- [x] اولین SPIR-V frontend stage: اعتبارسنجی ماژول با قواعد Vulkan 1.4، استخراج version و ID bound و شمارش دستورها.
-- [ ] تبدیل دستورهای SPIR-V به RIFT SSA؛ هنوز پیاده‌سازی نشده است.
-- [x] CI میزبان با Clang و ASan/UBSan؛ اجرای commit اولیهٔ SPIR-V هنوز در حال تأیید است.
-- [ ] ساخت و بسته‌بندی کتابخانهٔ SPIR-V برای ARM64؛ پس از تکمیل CI تأیید می‌شود.
-- [x] اپ امکان‌سنجی اولیهٔ دسترسی فرایند عادی Android به /dev/kgsl-3d0 ساخته شده است.
-- [ ] دسترسی واقعی اپلیکیشن به KGSL روی OnePlus 15؛ هنوز روی گوشی تأیید نشده است.
-- [ ] ساخت Context، تخصیص حافظه و ارسال فرمان GPU از طریق KGSL؛ هنوز انجام نشده است.
+- [x] اعتبارسنجی SPIR-V با قواعد Vulkan 1.4 و reflection برای capability، entry point و workgroup size.
+- [x] نخستین SPIR-V-to-SSA importer محدود: توابع تک-basic-block و pure scalar روی u32/bool، با fail-closed برای دستورهای پشتیبانی‌نشده.
+- [x] CI میزبان با Clang، ASan/UBSan، ۲۳ سناریوی تست و fuzzing.
+- [x] ساخت کتابخانه‌های استاتیک ARM64 برای Android از طریق NDK.
+- [x] اپ امکان‌سنجی اولیهٔ بازکردن /dev/kgsl-3d0 ساخته شده است.
+- [ ] lowering برای float/vector/pointer، memory effects و control flow؛ نیازمند گسترش semantics و IR پیش از بهینه‌سازی.
+- [ ] دسترسی واقعی ioctlهای KGSL و ارسال فرمان روی OnePlus 15؛ هنوز روی گوشی تأیید نشده است.
 - [ ] Vulkan Frontend/ICD، command/resource/sync runtime و Backend اختصاصی A840؛ هنوز پیاده‌سازی نشده‌اند.
 
 ## ساختار
 
 - include/rift و src: هستهٔ C++20 مستقل.
-- include/rift/spirv و src/spirv: ورودی SPIR-V و گزارش اعتبارسنجی.
-- app/kgsl-probe: اپ Android/ARM64 برای سنجش دسترسی پایه به node دستگاه KGSL؛ بدون Vulkan Device و بدون GPU submission.
-- tests: تست‌های IR، optimizer، SPIR-V، SPSC و امکان‌سنجی پلتفرم.
+- include/rift/spirv و src/spirv: اعتبارسنجی، reflection و lowering محدود SPIR-V.
+- app/kgsl-probe: اپ Android/ARM64 برای سنجش بازشدن پایه‌ای node دستگاه KGSL؛ بدون Vulkan Device و بدون GPU submission.
+- tests/fuzz-corpus: ماژول compute معتبر و تابع scalar به‌عنوان seed برای fuzzing ورودی‌های معتبر.
+- tests: تست‌های IR، optimizer، SPIR-V، lowering، SPSC و امکان‌سنجی پلتفرم.
 - docs: معماری، محدودیت‌های Android و معیارهای پذیرش.
 - .github/workflows/rift-ci.yml: ساخت و آزمون Host و ARM64 در GitHub Actions.
 
@@ -36,38 +37,42 @@ RIFT با هدف ساخت یک پیاده‌سازی مستقل Vulkan برای 
 - KhronosGroup/SPIRV-Headers: ce4f29cd5a7b810166292fcf2bb0f7fb9918c60e
 - KhronosGroup/SPIRV-Tools: 4276f839c27e956aa71fe0e509b149070c3bfcfa
 
-این وابستگی فقط parser/validator و API رسمی SPIR-V را فراهم می‌کند. IR و optimizer اختصاصی RIFT باقی می‌مانند؛ هیچ کد Mesa/Turnip وارد RIFT نشده است.
+SPIRV-Tools برای parser/validator و API رسمی استفاده می‌شود. IR و optimizer اختصاصی RIFT باقی می‌مانند؛ هیچ کد Mesa/Turnip وارد RIFT نشده است.
 
-## ساخت محلی هسته
+## ساخت Host
 
     cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
     cmake --build build
     ctest --test-dir build --output-on-failure
     ./build/rift-inspect
 
-برای Cross-Compile کتابخانه‌های ARM64 با Android NDK:
+برای fuzzing با Clang:
+
+    cmake -S . -B build-fuzz -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DRIFT_BUILD_FUZZERS=ON
+    cmake --build build-fuzz --target rift-fuzz-spirv
+    ./build-fuzz/rift-fuzz-spirv tests/fuzz-corpus
+
+## ساخت Android ARM64
 
     ANDROID_NDK_HOME=/path/to/android-ndk ./scripts/build-android.sh
 
-اسکریپت، کتابخانه‌های librift_core.a، librift_spirv.a و libSPIRV-Tools.a را به‌همراه headerهای عمومی RIFT در build-android/dist/ قرار می‌دهد.
+اسکریپت کتابخانه‌های librift_core.a، librift_spirv.a و libSPIRV-Tools.a را به‌همراه headerهای عمومی RIFT در build-android/dist/ قرار می‌دهد. این آرشیوها کتابخانه‌های داخلی‌اند، نه یک Vulkan driver قابل‌نصب.
 
-## SPIR-V frontend فعلی
+## SPIR-V frontend و lowering فعلی
 
-تابع rift::spirv::validate_module یک word stream را در محیط Vulkan 1.4 اعتبارسنجی می‌کند. در صورت معتبر بودن، header و تعداد instructionها را گزارش می‌دهد. ورودی خالی، header نامعتبر و ماژول‌هایی که قواعد SPIR-V/Vulkan را نقض کنند رد می‌شوند و diagnostic نگه‌داری می‌شود.
+تابع rift::spirv::validate_module ماژول را در محیط Vulkan 1.4 اعتبارسنجی می‌کند و header، capabilityها، entry pointها، interface IDها و workgroup size را گزارش می‌دهد.
 
-این مرحله هنوز opcodeها را به IR مستقل RIFT پایین نمی‌آورد و بهینه‌سازی Shader انجام نمی‌دهد. مرحلهٔ بعد باید یک subset کوچک و دقیق از SPIR-V را به IR تایپ‌شده تبدیل کند و برای موارد پشتیبانی‌نشده صریحاً خطا بدهد؛ هیچ دستور ناشناخته‌ای نباید بی‌صدا حذف شود.
+تابع rift::spirv::lower_scalar_function(words, name) پس از اعتبارسنجی کامل ماژول، تابعی را با نام OpName یا OpEntryPoint پیدا می‌کند و زیرمجموعهٔ محدود pure scalar را به rift::ir::Function تبدیل می‌کند. در نسخهٔ فعلی: پارامتر و ثابت u32/bool، OpIAdd، OpISub، OpIMul، bitwise ops، OpIEqual، OpULessThan، boolean logic و OpSelect در یک basic block پشتیبانی می‌شوند. IDهای SPIR-V به‌عنوان SSA ID حفظ می‌شوند و IR خروجی از verifier داخلی عبور می‌کند.
+
+هر opcode خارج از این subset، چند basic block، حافظه، pointer، vector و floating-point رد می‌شود و هیچ IR ناقصی برگردانده نمی‌شود. این importer هنوز shader compiler کامل نیست و بهینه‌سازی تصویر یا GPU code generation انجام نمی‌دهد.
 
 ## معنای IR فعلی
 
-IR تک‌تعریفی SSA است. هر مقدار نوع u32 یا bool دارد. Booleanها در مرز ورودی تابع باید به‌صورت canonical و برابر صفر یا یک باشند. محاسبات u32 با wrap پیمانه‌ای 2^32 تعریف می‌شوند.
-
-تمام Opcodeهای فعلی pure هستند. Load/Store، atomic، barrier، subgroup، کنترل جریان و floating-point هنوز در IR وجود ندارند. این محدودیت عمدی است: تا زمانی که مدل حافظه، alias و ترتیب side effectها تعریف نشده، اضافه‌کردن چنین دستورهایی می‌تواند DCE یا CSE را از نظر معنایی ناامن کند.
+IR تک‌تعریفی SSA است. محاسبات u32 با wrap پیمانه‌ای 2^32 تعریف شده‌اند. Booleanهای پارامتر در مرز تابع باید canonical و برابر صفر یا یک باشند. همهٔ Opcodeهای فعلی pure هستند؛ Load/Store، atomic، barrier و اثرات حافظه هنوز مدل نشده‌اند. تا زمان تعریف alias/effect ordering، اجرای CSE و DCE روی دستورهای دارای side-effect ممنوع است.
 
 ## آزمون دسترسی KGSL روی گوشی
 
-APK مربوط به RIFT KGSL Feasibility Probe فقط تلاش می‌کند /dev/kgsl-3d0 را با حالت read/write باز کند، نتیجه و errno را نمایش می‌دهد و گزارش JSON قابل اشتراک تولید می‌کند. هیچ ioctl گرافیکی، تخصیص حافظهٔ GPU، ساخت Vulkan Device یا اجرای فرمانی انجام نمی‌دهد.
-
-موفقیت این آزمون فقط دسترسی فایل را ثابت می‌کند؛ نه مجاز بودن ioctlها و نه امکان اجرای مستقل GPU. شکست آن نیز مسیر Vulkan Driver سفارشیِ بارگذاری‌شده از طرف لانچر را به‌تنهایی رد نمی‌کند.
+APK مربوط به RIFT KGSL Feasibility Probe فقط تلاش می‌کند /dev/kgsl-3d0 را با حالت read/write باز کند، نتیجه و errno را نمایش می‌دهد و گزارش JSON تولید می‌کند. هیچ ioctl گرافیکی، تخصیص حافظهٔ GPU، ساخت Vulkan Device یا اجرای فرمانی انجام نمی‌دهد. موفقیت آن فقط دسترسی فایل را ثابت می‌کند، نه امکان اجرای مستقل GPU.
 
 ## اصول پروژه
 
@@ -75,9 +80,9 @@ APK مربوط به RIFT KGSL Feasibility Probe فقط تلاش می‌کند /d
 2. Vulkan و KGSL فقط از رابط‌های مستند و قابلیت‌های واقعاً کشف‌شدهٔ دستگاه استفاده می‌کنند.
 3. بهینه‌سازی Shader باید معنا و صحت تعریف‌شده داشته باشد؛ تغییر تصویر یا حذف تقریبی کار ممنوع است.
 4. ادعای عملکرد فقط با A/B روی همان دستگاه، همان صحنه، همان تنظیمات و شرایط حرارتی کنترل‌شده پذیرفته می‌شود.
-5. هیچ تستی نباید به Root، Shizuku یا استخراج دستی لاگ سیستم نیاز داشته باشد.
-6. RIFT تا زمان عبور از آزمون‌های سازگاری، درایور Vulkan کامل معرفی نمی‌شود.
+5. ابزار تشخیص پایه باید داخل خود RIFT باشد و به Root، Shizuku یا استخراج دستی لاگ نیاز نداشته باشد.
+6. RIFT تا زمان پیاده‌سازی ICD و عبور از آزمون‌های سازگاری، درایور Vulkan کامل معرفی نمی‌شود.
 
 ## دستگاه هدف
 
-پروفایل توسعهٔ فعلی: OnePlus 15، Android 17، ABI نوع arm64-v8a و Adreno 840 با شناسهٔ گزارش‌شدهٔ 0xffff44050A31. این مقادیر هدف آزمون‌اند؛ اپ probe شناسهٔ GPU را جعل یا صرفاً از روی نام دستگاه استنتاج نمی‌کند.
+پروفایل توسعه: OnePlus 15، Android 17، ABI نوع arm64-v8a و Adreno 840 با شناسهٔ گزارش‌شدهٔ 0xffff44050A31. این مقادیر هدف توسعه‌اند و به‌تنهایی دسترسی سخت‌افزاری را ثابت نمی‌کنند.

@@ -2,27 +2,34 @@
 
 ## اصل طراحی
 RIFT پیاده‌سازی مستقل و مرحله‌ای مسیر اجرای گرافیکی است:
-1. Vulkan Frontend: اعتبارسنجی Vulkan، Instance/Device و dispatch.
-2. RIFT IR و Compiler: ورود SPIR-V، تبدیل به SSA مستقل و بهینه‌سازی‌های اثبات‌پذیر.
-3. Execution Graph: وابستگی منابع، همگام‌سازی و عمر اشیا.
-4. A840 Hardware Backend: حافظه، صف‌ها، command submission و قابلیت‌های اختیاری Tile/HPM.
-5. Android Host Integration: بسته‌بندی لانچر، بارگذاری و Telemetry.
+1. Vulkan Frontend: Instance/Device، dispatch و رابط Vulkan ICD.
+2. Shader Frontend: اعتبارسنجی SPIR-V، استخراج reflection و lowering به IR مستقل.
+3. RIFT IR و Compiler: semantics نوعی، memory/effect model، بهینه‌سازی‌های اثبات‌پذیر و code generation.
+4. Execution Graph: وابستگی منابع، همگام‌سازی و عمر اشیا.
+5. A840 Hardware Backend: حافظه، صف‌ها، command submission و قابلیت‌های اختیاری Tile/HPM.
+6. Android Host Integration: بسته‌بندی لانچر، بارگذاری و Telemetry.
 
 ## زبان‌ها
 - C++20 و Android NDK/Clang: هستهٔ Driver، Runtime، IR، مدیریت منابع و KGSL.
 - C-compatible ABI: مرز بارگذاری و UAPI.
 - Rust: ابزارهای آفلاین، اعتبارسنج بسته‌ها، تحلیل گزارش و تست‌های کمکی.
 - Slang: فقط برای Shader/Kernelهایی که خود RIFT می‌نویسد و به SPIR-V کامپایل می‌شوند.
-- SPIRV-Tools: Parser/Validator و ابزار پایه؛ بهینه‌سازی اختصاصی در RIFT می‌ماند.
+- SPIRV-Tools: Parser/Validator؛ semantics و optimizer مستقل در RIFT می‌مانند.
 
 ## IR و semantics فعلی
 IR از نوع SSA با نوع‌های u32 و bool است. عملیات فعلی: پارامتر و ثابت، جمع/تفریق/ضرب، AND/OR/XOR، مقایسهٔ برابری و کمتر بودن unsigned، منطق Boolean و select.
 
 مقادیر bool باید در مرز پارامتر صفر یا یک باشند. عملیات u32 با wrap پیمانه‌ای 2^32 تعریف می‌شوند. بهینه‌ساز شامل constant folding، algebraic simplification، CSE و DCE است. CSE عملوندهای جابه‌جاپذیر را canonical می‌کند.
 
-آزمون تفاضلی، خروجی تابع قبل و بعد از بهینه‌سازی را برای ورودی‌های متعدد با seed ثابت مقایسه می‌کند. Verifier استفاده قبل از تعریف، تعریف تکراری، نوع operand نادرست، پارامتر ناسازگار و ثابت bool غیر canonical را رد می‌کند.
+## SPIR-V frontend فعلی
+- validate_module ماژول را با target environment برابر Vulkan 1.4 اعتبارسنجی و capabilities، entry points، interface IDs و workgroup size را reflect می‌کند.
+- lower_scalar_function یک تابع نام‌دار را انتخاب می‌کند و زیرمجموعهٔ pure scalar روی u32/bool را از یک basic block به IR پایین می‌آورد.
+- پشتیبانی: function parameters، constants، OpIAdd، OpISub، OpIMul، bitwise ops، OpIEqual، OpULessThan، boolean ops، OpSelect و terminatorهای ساده.
+- IDهای SPIR-V به‌عنوان IDهای SSA نگه‌داری می‌شوند. Constants فقط در محل اولین استفاده materialize می‌شوند.
+- IR خروجی با rift::ir::verify اعتبارسنجی می‌شود.
+- هر دستور پشتیبانی‌نشده با diagnostic رد می‌شود و خروجی ناقص برگردانده نمی‌شود.
 
-**محدودیت عمدی:** همهٔ Opcodeهای فعلی pure هستند. Load/Store، atomic، barrier، subgroup، کنترل جریان و float هنوز وجود ندارند. قبل از افزودن side effect باید مدل alias، ordering و effect وارد IR شود؛ وگرنه CSE/DCE می‌تواند معنای برنامه را خراب کند.
+**محدودیت عمدی:** signed/64-bit integer، float، vector، pointer، memory, atomic, barrier, subgroup و CFG چندبخشی هنوز پشتیبانی نمی‌شوند. اضافه‌کردن این‌ها به‌ویژه memory/control flow نیازمند effect model و semantics دقیق است؛ CSE/DCE فعلی فقط برای دستورهای pure صحیح است.
 
 ## مسیر سخت‌افزار
 KGSL یک Backend هدف است، نه فرض قطعی. Probe فعلی فقط بازکردن node را بررسی می‌کند. پس از اثبات دسترسی، باید UAPI دقیق کرنل، memory mappings، context creation، synchronization و submission با تست‌های کوچک و قابل بازگشت بررسی شوند. تا آن زمان هیچ ioctl یا command stream ارسال نمی‌شود.

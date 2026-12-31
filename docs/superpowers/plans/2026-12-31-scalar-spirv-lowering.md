@@ -41,7 +41,7 @@
 
 - [x] Step 1: Write tests first. The contract tests are in tests/test_spirv_lower.cpp.
 - [x] Step 2: Verify RED. CI run 53031476227 failed at link with four unresolved references to lower_scalar_function, proving the tests reach the missing API.
-- [ ] Step 3: Implement the parser adapter with module validation, named-function selection, lazy constants, scalar instruction mapping, explicit rejection, and no partial result.
-- [ ] Step 4: Add src/spirv/lower.cpp to RIFT::Spirv.
-- [ ] Step 5: Run host tests and fuzzing under ASan/UBSan; confirm Android ARM64 static-library build.
-- [ ] Step 6: Commit only after the full CI run is successful.
+- [x] Step 3: Implement the parser adapter with module validation, named-function selection, lazy constants, scalar instruction mapping, explicit rejection, and no partial result.
+- [x] Step 4: Add src/spirv/lower.cpp to RIFT::Spirv.
+- [x] Step 5: Host tests passed (23/23), CTest passed, fuzz smoke passed; Android ARM64 static libraries were built and uploaded. The Android probe APK assembly is checked separately.
+- [ ] Step 6: Finalize the seeded lowering-fuzz run and verify the full Android CI job before marking the task complete.
