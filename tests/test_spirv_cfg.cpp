@@ -221,6 +221,31 @@ std::uint32_t execute_scalar_cfg(
     throw std::runtime_error("CFG evaluator exceeded its step budget");
 }
 
+constexpr std::string_view kF32Module = R"(
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %main "main"
+OpExecutionMode %main LocalSize 1 1 1
+OpName %main "main"
+OpName %float_calc "float_calc"
+%void = OpTypeVoid
+%float = OpTypeFloat 32
+%void_fn = OpTypeFunction %void
+%float_fn = OpTypeFunction %float %float
+%one = OpConstant %float 1.0
+%main = OpFunction %void None %void_fn
+%main_entry = OpLabel
+OpReturn
+OpFunctionEnd
+%float_calc = OpFunction %float None %float_fn
+%a = OpFunctionParameter %float
+%float_entry = OpLabel
+%sum = OpFAdd %float %a %one
+%negated = OpFNegate %float %sum
+OpReturnValue %negated
+OpFunctionEnd
+)";
+
 std::vector<std::uint32_t> assemble(const std::string_view source) {
     spvtools::SpirvTools tools(SPV_ENV_VULKAN_1_4);
     std::vector<std::uint32_t> words;
@@ -352,6 +377,48 @@ RIFT_TEST(test_spirv_cfg_emission_rejects_invalid_graph) {
     RIFT_CHECK(!emitted.success);
     RIFT_CHECK(emitted.words.empty());
     RIFT_CHECK(!emitted.diagnostics.empty());
+}
+
+RIFT_TEST(test_spirv_cfg_f32_round_trips_without_rewriting_float_ops) {
+    const std::vector<std::uint32_t> words = assemble(kF32Module);
+    RIFT_CHECK(!words.empty());
+
+    const auto lowered =
+        rift::spirv::lower_scalar_cfg_function(words, "float_calc");
+    RIFT_CHECK(lowered.success);
+    RIFT_CHECK(lowered.function.parameters.size() == 1U);
+    RIFT_CHECK(lowered.function.parameters[0] == rift::ir::ValueType::f32);
+    RIFT_CHECK(rift::ir::verify_cfg(lowered.function).empty());
+
+    rift::ir::GraphFunction optimized = lowered.function;
+    rift::ir::CfgOptimizationStats stats;
+    std::vector<rift::ir::CfgDiagnostic> diagnostics;
+    RIFT_CHECK(rift::ir::optimize_cfg(optimized, stats, diagnostics));
+    RIFT_CHECK(diagnostics.empty());
+    RIFT_CHECK(stats.instructions_folded == 0U);
+
+    const auto emitted = rift::spirv::emit_cfg_module(optimized);
+    RIFT_CHECK(emitted.success);
+    RIFT_CHECK(!emitted.words.empty());
+
+    const auto round_trip =
+        rift::spirv::lower_scalar_cfg_function(emitted.words, "float_calc");
+    RIFT_CHECK(round_trip.success);
+    RIFT_CHECK(rift::ir::verify_cfg(round_trip.function).empty());
+    RIFT_CHECK(round_trip.function.parameters.size() == 1U);
+    RIFT_CHECK(round_trip.function.parameters[0] == rift::ir::ValueType::f32);
+
+    const auto& instructions = round_trip.function.blocks[0].instructions;
+    RIFT_CHECK(instructions.size() == 4U);
+    RIFT_CHECK(instructions[0].opcode == rift::ir::Opcode::parameter_f32);
+    RIFT_CHECK(instructions[1].opcode == rift::ir::Opcode::constant_f32);
+    RIFT_CHECK(instructions[1].immediate == 0x3f800000U);
+    RIFT_CHECK(instructions[2].opcode == rift::ir::Opcode::add_f32);
+    RIFT_CHECK(instructions[3].opcode == rift::ir::Opcode::negate_f32);
+    RIFT_CHECK(round_trip.function.blocks[0].terminator.kind ==
+               rift::ir::TerminatorKind::return_value);
+    RIFT_CHECK(round_trip.function.blocks[0].terminator.return_value ==
+               instructions[3].result);
 }
 
 RIFT_TEST(test_spirv_cfg_rejects_unknown_function_name) {
