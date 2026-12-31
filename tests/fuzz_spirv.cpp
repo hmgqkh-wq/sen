@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <string_view>
 #include <vector>
 
@@ -42,8 +43,11 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
 
             rift::ir::CfgOptimizationStats stats;
             std::vector<rift::ir::CfgDiagnostic> diagnostics;
-            static_cast<void>(rift::ir::eliminate_dead_values(
-                lowered.function, stats, diagnostics));
+            if (!rift::ir::eliminate_dead_values(
+                    lowered.function, stats, diagnostics) ||
+                !diagnostics.empty()) {
+                std::abort();
+            }
         };
         exercise_cfg("choose");
         exercise_cfg("loop");
