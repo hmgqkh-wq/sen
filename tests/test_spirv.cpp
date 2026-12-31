@@ -82,6 +82,38 @@ RIFT_TEST(test_spirv_reflects_id_based_local_size_without_resolving_it) {
  RIFT_CHECK(workgroup.z==0U);
 }
 
+
+RIFT_TEST(test_spirv_rejects_excessive_id_bound_before_validator) {
+ spvtools::SpirvTools assembler(SPV_ENV_VULKAN_1_4);
+ std::vector<std::uint32_t> words;
+ RIFT_CHECK(assembler.Assemble(kMinimalComputeShader.data(),
+                               kMinimalComputeShader.size(), &words));
+ RIFT_CHECK(words.size()>5U);
+
+ constexpr std::uint32_t kLargeId=1'048'577U;
+ words[3]=kLargeId+1U;
+ bool changed=false;
+ for(std::size_t offset=5U;offset<words.size();) {
+  const std::uint32_t first=words[offset];
+  const std::size_t count=static_cast<std::size_t>(first>>16U);
+  const std::uint32_t opcode=first&0xffffU;
+  if(opcode==19U) { // OpTypeVoid: result ID is the first operand.
+   words[offset+1U]=kLargeId;
+   changed=true;
+   break;
+  }
+  if(count==0U||count>words.size()-offset) break;
+  offset+=count;
+ }
+ RIFT_CHECK(changed);
+
+ const auto report=rift::spirv::validate_module(words);
+ RIFT_CHECK(!report.valid);
+ RIFT_CHECK(!report.diagnostics.empty());
+ RIFT_CHECK(report.diagnostics.front().message.find("safety limit")!=
+            std::string::npos);
+}
+
 RIFT_TEST(test_spirv_rejects_empty_and_malformed_modules) {
  const std::vector<std::uint32_t> empty{};
  const auto empty_report=rift::spirv::validate_module(empty);

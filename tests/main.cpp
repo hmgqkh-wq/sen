@@ -18,6 +18,7 @@ void test_bool_parameter_zero_one_semantics();
 void test_spirv_validates_and_summarizes_minimal_compute_module();
 void test_spirv_reflects_id_based_local_size_without_resolving_it();
 void test_spirv_rejects_empty_and_malformed_modules();
+void test_spirv_rejects_excessive_id_bound_before_validator();
 void test_spirv_lowers_unsigned_scalar_function_into_rift_ssa();
 void test_spirv_lowers_void_entry_point_without_fabricating_work();
 void test_spirv_lowering_rejects_float_functions_without_partial_ir();
@@ -42,6 +43,7 @@ int main() {
  RIFT_RUN(test_spirv_validates_and_summarizes_minimal_compute_module);
  RIFT_RUN(test_spirv_reflects_id_based_local_size_without_resolving_it);
  RIFT_RUN(test_spirv_rejects_empty_and_malformed_modules);
+ RIFT_RUN(test_spirv_rejects_excessive_id_bound_before_validator);
  RIFT_RUN(test_spirv_lowers_unsigned_scalar_function_into_rift_ssa);
  RIFT_RUN(test_spirv_lowers_void_entry_point_without_fabricating_work);
  RIFT_RUN(test_spirv_lowering_rejects_float_functions_without_partial_ir);
