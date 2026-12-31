@@ -16,8 +16,13 @@ public final class MainActivity extends Activity {
 
     private TextView reportView;
     private String lastReport = "اجرای آزمون را انتخاب کن.";
+    private Button kgslButton;
+    private Button vulkanButton;
+    private boolean probeRunning = false;
+    private boolean probeBlocked = false;
 
     private native String nativeProbeJson();
+    private native String nativeVulkanComputeProbeJson();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -29,23 +34,28 @@ public final class MainActivity extends Activity {
         content.setPadding(pad, pad, pad, pad);
 
         TextView title = new TextView(this);
-        title.setText("RIFT — آزمون منابع KGSL");
+        title.setText("RIFT — آزمون KGSL و Vulkan");
         title.setTextSize(22.0f);
         content.addView(title, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView explanation = new TextView(this);
-        explanation.setText("این آزمون مشخصات GPU را می‌خواند، یک context خالی با نوع Vulkan "
-                + "می‌سازد و فوراً می‌بندد، سپس فقط ۴ کیلوبایت حافظهٔ GPU تخصیص می‌دهد "
-                + "و آزاد می‌کند. هیچ فرمانی به GPU ارسال نمی‌شود، حافظه map یا نوشته "
-                + "نمی‌شود و Vulkan Instance/Device ساخته نمی‌شود.");
-        explanation.setTextSize(15.0f);
+        explanation.setText(
+                "آزمون KGSL مشخصات GPU، ساخت و حذف context خالی و تخصیص/آزادسازی ۴ کیلوبایت را بررسی می‌کند.\n\n"
+                + "آزمون Vulkan یک compute shader ثابت و مستقل را با یک invocation اجرا می‌کند. shader فقط مقدار 0xA840 را در بافر ۴‌بایتی متعلق به همین برنامه می‌نویسد؛ سپس مقدار از CPU خوانده و بررسی می‌شود. هیچ فایل، داده یا shader بازی خوانده یا اجرا نمی‌شود.\n\n"
+                + "در صورت timeout یا از دست‌رفتن device، منابع فعال عمداً تخریب نمی‌شوند؛ برنامه را ببند و دوباره باز کن و آزمون را تکرار نکن.");
+        explanation.setTextSize(14.0f);
         explanation.setPadding(0, pad / 2, 0, pad);
+
         content.addView(explanation);
 
-        Button runButton = new Button(this);
-        runButton.setText("اجرای آزمون منابع KGSL");
-        content.addView(runButton);
+        kgslButton = new Button(this);
+        kgslButton.setText("اجرای آزمون منابع KGSL");
+        content.addView(kgslButton);
+
+        vulkanButton = new Button(this);
+        vulkanButton.setText("اجرای compute probe در Vulkan");
+        content.addView(vulkanButton);
 
         Button shareButton = new Button(this);
         shareButton.setText("اشتراک گزارش JSON");
@@ -53,7 +63,7 @@ public final class MainActivity extends Activity {
 
         reportView = new TextView(this);
         reportView.setTextIsSelectable(true);
-        reportView.setTextSize(14.0f);
+        reportView.setTextSize(13.0f);
         reportView.setPadding(0, pad, 0, 0);
         reportView.setText(lastReport);
 
@@ -62,19 +72,55 @@ public final class MainActivity extends Activity {
         content.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
 
-        runButton.setOnClickListener(view -> {
-            lastReport = nativeProbeJson();
-            reportView.setText(lastReport);
-        });
+        kgslButton.setOnClickListener(view -> runProbe(false));
+        vulkanButton.setOnClickListener(view -> runProbe(true));
 
         shareButton.setOnClickListener(view -> {
             Intent intent = new Intent(Intent.ACTION_SEND);
             intent.setType("text/plain");
-            intent.putExtra(Intent.EXTRA_SUBJECT, "RIFT KGSL resource probe report");
+            intent.putExtra(Intent.EXTRA_SUBJECT, "RIFT GPU probe report");
             intent.putExtra(Intent.EXTRA_TEXT, lastReport);
             startActivity(Intent.createChooser(intent, "اشتراک گزارش RIFT"));
         });
 
         setContentView(content);
+        updateButtons();
+    }
+
+    private void updateButtons() {
+        final boolean enabled = !probeRunning && !probeBlocked;
+        kgslButton.setEnabled(enabled);
+        vulkanButton.setEnabled(enabled);
+    }
+
+    private void runProbe(final boolean vulkan) {
+        if (probeRunning || probeBlocked) return;
+        probeRunning = true;
+        updateButtons();
+        reportView.setText(vulkan
+                ? "آزمون Vulkan در حال اجراست؛ تا پایان آن برنامه را نبند."
+                : "آزمون KGSL در حال اجراست.");
+
+        Thread worker = new Thread(() -> {
+            String report;
+            try {
+                report = vulkan ? nativeVulkanComputeProbeJson() : nativeProbeJson();
+            } catch (Throwable error) {
+                report = "{\"schema\":\"rift-probe-java-error\","
+                        + "\"message\":\"" + error.getClass().getSimpleName() + "\"}";
+            }
+            final String completedReport = report;
+            runOnUiThread(() -> {
+                lastReport = completedReport;
+                reportView.setText(completedReport);
+                probeRunning = false;
+                if (vulkan && completedReport.contains("\"cleanup_deferred\":true")) {
+                    probeBlocked = true;
+                    reportView.append("\n\nمنابع Vulkan آزادسازی نشده‌اند؛ برنامه را ببند و دوباره باز کن.");
+                }
+                updateButtons();
+            });
+        }, vulkan ? "RIFT-Vulkan-Probe" : "RIFT-KGSL-Probe");
+        worker.start();
     }
 }

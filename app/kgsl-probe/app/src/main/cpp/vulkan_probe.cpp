@@ -1,0 +1,602 @@
+#include <jni.h>
+#include <vulkan/vulkan.h>
+
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "rift/platform/vulkan_probe_shader.hpp"
+
+namespace {
+
+constexpr VkDeviceSize kBufferBytes = sizeof(std::uint32_t);
+constexpr std::uint64_t kFenceTimeoutNs = 5'000'000'000ULL;
+
+const char* b(const bool value) noexcept { return value ? "true" : "false"; }
+
+struct State final {
+    VkInstance instance{VK_NULL_HANDLE};
+    VkPhysicalDevice physical{VK_NULL_HANDLE};
+    VkDevice device{VK_NULL_HANDLE};
+    VkQueue queue{VK_NULL_HANDLE};
+    VkBuffer buffer{VK_NULL_HANDLE};
+    VkDeviceMemory memory{VK_NULL_HANDLE};
+    VkDescriptorSetLayout set_layout{VK_NULL_HANDLE};
+    VkDescriptorPool descriptor_pool{VK_NULL_HANDLE};
+    VkDescriptorSet descriptor_set{VK_NULL_HANDLE};
+    VkShaderModule shader{VK_NULL_HANDLE};
+    VkPipelineLayout pipeline_layout{VK_NULL_HANDLE};
+    VkPipeline pipeline{VK_NULL_HANDLE};
+    VkCommandPool command_pool{VK_NULL_HANDLE};
+    VkCommandBuffer command_buffer{VK_NULL_HANDLE};
+    VkFence fence{VK_NULL_HANDLE};
+    VkPhysicalDeviceProperties properties{};
+
+    const char* stage{"start"};
+    VkResult instance_result{VK_NOT_READY};
+    VkResult enumerate_result{VK_NOT_READY};
+    VkResult device_result{VK_NOT_READY};
+    VkResult buffer_result{VK_NOT_READY};
+    VkResult memory_result{VK_NOT_READY};
+    VkResult bind_result{VK_NOT_READY};
+    VkResult set_layout_result{VK_NOT_READY};
+    VkResult descriptor_pool_result{VK_NOT_READY};
+    VkResult descriptor_set_result{VK_NOT_READY};
+    VkResult shader_result{VK_NOT_READY};
+    VkResult pipeline_layout_result{VK_NOT_READY};
+    VkResult pipeline_result{VK_NOT_READY};
+    VkResult command_pool_result{VK_NOT_READY};
+    VkResult command_buffer_result{VK_NOT_READY};
+    VkResult command_begin_result{VK_NOT_READY};
+    VkResult command_end_result{VK_NOT_READY};
+    VkResult fence_result{VK_NOT_READY};
+    VkResult submit_result{VK_NOT_READY};
+    VkResult wait_result{VK_NOT_READY};
+    VkResult map_result{VK_NOT_READY};
+    VkResult invalidate_result{VK_NOT_READY};
+
+    std::uint32_t physical_count{0U};
+    std::uint32_t queue_family{UINT32_MAX};
+    std::uint32_t memory_type{UINT32_MAX};
+    VkMemoryPropertyFlags memory_flags{0U};
+    bool memory_coherent{false};
+    void* mapped{nullptr};
+    std::uint32_t readback{0U};
+
+    bool instance_created{false};
+    bool physical_selected{false};
+    bool compute_queue_found{false};
+    bool device_created{false};
+    bool queue_retrieved{false};
+    bool buffer_created{false};
+    bool memory_type_found{false};
+    bool memory_allocated{false};
+    bool buffer_bound{false};
+    bool set_layout_created{false};
+    bool descriptor_pool_created{false};
+    bool descriptor_set_allocated{false};
+    bool shader_created{false};
+    bool pipeline_layout_created{false};
+    bool pipeline_created{false};
+    bool command_pool_created{false};
+    bool command_buffer_allocated{false};
+    bool command_recorded{false};
+    bool fence_created{false};
+    bool queue_submitted{false};
+    bool fence_completed{false};
+    bool mapped_ok{false};
+    bool invalidate_attempted{false};
+    bool host_visible{false};
+    bool verified{false};
+    bool cleanup_deferred{false};
+    bool resources_cleaned{false};
+    bool internal_error{false};
+};
+
+std::uint32_t select_host_memory(
+    const VkPhysicalDeviceMemoryProperties& props,
+    const std::uint32_t compatible,
+    VkMemoryPropertyFlags& selected_flags,
+    bool& coherent) noexcept {
+    constexpr VkMemoryPropertyFlags host =
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+    constexpr VkMemoryPropertyFlags coh =
+        VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+
+    for (std::uint32_t i = 0U; i < props.memoryTypeCount; ++i) {
+        if ((compatible & (1U << i)) == 0U) continue;
+        const VkMemoryPropertyFlags flags = props.memoryTypes[i].propertyFlags;
+        if ((flags & (host | coh)) == (host | coh)) {
+            selected_flags = flags;
+            coherent = true;
+            return i;
+        }
+    }
+    for (std::uint32_t i = 0U; i < props.memoryTypeCount; ++i) {
+        if ((compatible & (1U << i)) == 0U) continue;
+        const VkMemoryPropertyFlags flags = props.memoryTypes[i].propertyFlags;
+        if ((flags & host) == host) {
+            selected_flags = flags;
+            coherent = (flags & coh) != 0U;
+            return i;
+        }
+    }
+    selected_flags = 0U;
+    coherent = false;
+    return UINT32_MAX;
+}
+
+bool choose_compute_device(State& s) {
+    s.stage = "enumerate_physical_devices";
+    std::uint32_t count = 0U;
+    s.enumerate_result = vkEnumeratePhysicalDevices(s.instance, &count, nullptr);
+    if (s.enumerate_result != VK_SUCCESS || count == 0U) {
+        if (s.enumerate_result == VK_SUCCESS) {
+            s.enumerate_result = VK_ERROR_INITIALIZATION_FAILED;
+        }
+        return false;
+    }
+
+    std::vector<VkPhysicalDevice> devices(count);
+    s.enumerate_result =
+        vkEnumeratePhysicalDevices(s.instance, &count, devices.data());
+    if (s.enumerate_result != VK_SUCCESS) return false;
+    s.physical_count = count;
+    devices.resize(count);
+
+    for (VkPhysicalDevice candidate : devices) {
+        VkPhysicalDeviceProperties properties{};
+        vkGetPhysicalDeviceProperties(candidate, &properties);
+        const std::uint32_t major = VK_VERSION_MAJOR(properties.apiVersion);
+        const std::uint32_t minor = VK_VERSION_MINOR(properties.apiVersion);
+        if (major < 1U || (major == 1U && minor < 1U)) continue;
+
+        std::uint32_t family_count = 0U;
+        vkGetPhysicalDeviceQueueFamilyProperties(
+            candidate, &family_count, nullptr);
+        if (family_count == 0U) continue;
+        std::vector<VkQueueFamilyProperties> families(family_count);
+        vkGetPhysicalDeviceQueueFamilyProperties(
+            candidate, &family_count, families.data());
+        families.resize(family_count);
+
+        for (std::uint32_t i = 0U; i < family_count; ++i) {
+            if (families[i].queueCount == 0U ||
+                (families[i].queueFlags & VK_QUEUE_COMPUTE_BIT) == 0U) {
+                continue;
+            }
+            s.physical = candidate;
+            s.properties = properties;
+            s.queue_family = i;
+            s.physical_selected = true;
+            s.compute_queue_found = true;
+            return true;
+        }
+    }
+    s.enumerate_result = VK_ERROR_FEATURE_NOT_PRESENT;
+    return false;
+}
+
+bool execute(State& s) {
+    s.stage = "create_instance";
+    VkApplicationInfo app{};
+    app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+    app.pApplicationName = "RIFT A840 bounded compute probe";
+    app.applicationVersion = VK_MAKE_VERSION(0, 4, 0);
+    app.pEngineName = "RIFT";
+    app.engineVersion = VK_MAKE_VERSION(0, 4, 0);
+    app.apiVersion = VK_API_VERSION_1_1;
+
+    VkInstanceCreateInfo instance_info{};
+    instance_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+    instance_info.pApplicationInfo = &app;
+    s.instance_result = vkCreateInstance(&instance_info, nullptr, &s.instance);
+    s.instance_created =
+        s.instance_result == VK_SUCCESS && s.instance != VK_NULL_HANDLE;
+    if (!s.instance_created) return false;
+
+    if (!choose_compute_device(s)) return false;
+
+    s.stage = "create_logical_device";
+    const float priority = 1.0F;
+    VkDeviceQueueCreateInfo queue_info{};
+    queue_info.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
+    queue_info.queueFamilyIndex = s.queue_family;
+    queue_info.queueCount = 1U;
+    queue_info.pQueuePriorities = &priority;
+
+    VkPhysicalDeviceFeatures features{};
+    VkDeviceCreateInfo device_info{};
+    device_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+    device_info.queueCreateInfoCount = 1U;
+    device_info.pQueueCreateInfos = &queue_info;
+    device_info.pEnabledFeatures = &features;
+    s.device_result = vkCreateDevice(s.physical, &device_info, nullptr, &s.device);
+    s.device_created =
+        s.device_result == VK_SUCCESS && s.device != VK_NULL_HANDLE;
+    if (!s.device_created) return false;
+    vkGetDeviceQueue(s.device, s.queue_family, 0U, &s.queue);
+    s.queue_retrieved = s.queue != VK_NULL_HANDLE;
+    if (!s.queue_retrieved) return false;
+
+    s.stage = "create_storage_buffer";
+    VkBufferCreateInfo buffer_info{};
+    buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    buffer_info.size = kBufferBytes;
+    buffer_info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    buffer_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    s.buffer_result = vkCreateBuffer(s.device, &buffer_info, nullptr, &s.buffer);
+    s.buffer_created = s.buffer_result == VK_SUCCESS && s.buffer != VK_NULL_HANDLE;
+    if (!s.buffer_created) return false;
+
+    VkMemoryRequirements requirements{};
+    vkGetBufferMemoryRequirements(s.device, s.buffer, &requirements);
+    VkPhysicalDeviceMemoryProperties memory_props{};
+    vkGetPhysicalDeviceMemoryProperties(s.physical, &memory_props);
+    s.memory_type = select_host_memory(
+        memory_props, requirements.memoryTypeBits, s.memory_flags,
+        s.memory_coherent);
+    s.memory_type_found = s.memory_type != UINT32_MAX;
+    if (!s.memory_type_found) return false;
+
+    s.stage = "allocate_buffer_memory";
+    VkMemoryAllocateInfo allocate_info{};
+    allocate_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    allocate_info.allocationSize = requirements.size;
+    allocate_info.memoryTypeIndex = s.memory_type;
+    s.memory_result =
+        vkAllocateMemory(s.device, &allocate_info, nullptr, &s.memory);
+    s.memory_allocated = s.memory_result == VK_SUCCESS && s.memory != VK_NULL_HANDLE;
+    if (!s.memory_allocated) return false;
+    s.bind_result = vkBindBufferMemory(s.device, s.buffer, s.memory, 0U);
+    s.buffer_bound = s.bind_result == VK_SUCCESS;
+    if (!s.buffer_bound) return false;
+
+    s.stage = "create_descriptor";
+    VkDescriptorSetLayoutBinding binding{};
+    binding.binding = 0U;
+    binding.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    binding.descriptorCount = 1U;
+    binding.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+    VkDescriptorSetLayoutCreateInfo layout_info{};
+    layout_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    layout_info.bindingCount = 1U;
+    layout_info.pBindings = &binding;
+    s.set_layout_result = vkCreateDescriptorSetLayout(
+        s.device, &layout_info, nullptr, &s.set_layout);
+    s.set_layout_created =
+        s.set_layout_result == VK_SUCCESS && s.set_layout != VK_NULL_HANDLE;
+    if (!s.set_layout_created) return false;
+
+    VkDescriptorPoolSize pool_size{};
+    pool_size.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    pool_size.descriptorCount = 1U;
+    VkDescriptorPoolCreateInfo pool_info{};
+    pool_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+    pool_info.maxSets = 1U;
+    pool_info.poolSizeCount = 1U;
+    pool_info.pPoolSizes = &pool_size;
+    s.descriptor_pool_result = vkCreateDescriptorPool(
+        s.device, &pool_info, nullptr, &s.descriptor_pool);
+    s.descriptor_pool_created =
+        s.descriptor_pool_result == VK_SUCCESS &&
+        s.descriptor_pool != VK_NULL_HANDLE;
+    if (!s.descriptor_pool_created) return false;
+
+    VkDescriptorSetAllocateInfo set_info{};
+    set_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+    set_info.descriptorPool = s.descriptor_pool;
+    set_info.descriptorSetCount = 1U;
+    set_info.pSetLayouts = &s.set_layout;
+    s.descriptor_set_result =
+        vkAllocateDescriptorSets(s.device, &set_info, &s.descriptor_set);
+    s.descriptor_set_allocated =
+        s.descriptor_set_result == VK_SUCCESS &&
+        s.descriptor_set != VK_NULL_HANDLE;
+    if (!s.descriptor_set_allocated) return false;
+
+    VkDescriptorBufferInfo descriptor_buffer{};
+    descriptor_buffer.buffer = s.buffer;
+    descriptor_buffer.range = kBufferBytes;
+    VkWriteDescriptorSet write{};
+    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    write.dstSet = s.descriptor_set;
+    write.dstBinding = 0U;
+    write.descriptorCount = 1U;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    write.pBufferInfo = &descriptor_buffer;
+    vkUpdateDescriptorSets(s.device, 1U, &write, 0U, nullptr);
+
+    s.stage = "create_shader_and_pipeline";
+    VkShaderModuleCreateInfo shader_info{};
+    shader_info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+    shader_info.codeSize =
+        rift::platform::kVulkanProbeComputeShader.size() * sizeof(std::uint32_t);
+    shader_info.pCode = rift::platform::kVulkanProbeComputeShader.data();
+    s.shader_result =
+        vkCreateShaderModule(s.device, &shader_info, nullptr, &s.shader);
+    s.shader_created =
+        s.shader_result == VK_SUCCESS && s.shader != VK_NULL_HANDLE;
+    if (!s.shader_created) return false;
+
+    VkPipelineLayoutCreateInfo pipeline_layout_info{};
+    pipeline_layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    pipeline_layout_info.setLayoutCount = 1U;
+    pipeline_layout_info.pSetLayouts = &s.set_layout;
+    s.pipeline_layout_result = vkCreatePipelineLayout(
+        s.device, &pipeline_layout_info, nullptr, &s.pipeline_layout);
+    s.pipeline_layout_created =
+        s.pipeline_layout_result == VK_SUCCESS &&
+        s.pipeline_layout != VK_NULL_HANDLE;
+    if (!s.pipeline_layout_created) return false;
+
+    VkPipelineShaderStageCreateInfo stage{};
+    stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    stage.module = s.shader;
+    stage.pName = "main";
+    VkComputePipelineCreateInfo pipeline_info{};
+    pipeline_info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+    pipeline_info.stage = stage;
+    pipeline_info.layout = s.pipeline_layout;
+    s.pipeline_result = vkCreateComputePipelines(
+        s.device, VK_NULL_HANDLE, 1U, &pipeline_info, nullptr, &s.pipeline);
+    s.pipeline_created =
+        s.pipeline_result == VK_SUCCESS && s.pipeline != VK_NULL_HANDLE;
+    if (!s.pipeline_created) return false;
+
+    s.stage = "record_compute_command";
+    VkCommandPoolCreateInfo command_pool_info{};
+    command_pool_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+    command_pool_info.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+    command_pool_info.queueFamilyIndex = s.queue_family;
+    s.command_pool_result = vkCreateCommandPool(
+        s.device, &command_pool_info, nullptr, &s.command_pool);
+    s.command_pool_created =
+        s.command_pool_result == VK_SUCCESS &&
+        s.command_pool != VK_NULL_HANDLE;
+    if (!s.command_pool_created) return false;
+
+    VkCommandBufferAllocateInfo command_allocate{};
+    command_allocate.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+    command_allocate.commandPool = s.command_pool;
+    command_allocate.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    command_allocate.commandBufferCount = 1U;
+    s.command_buffer_result = vkAllocateCommandBuffers(
+        s.device, &command_allocate, &s.command_buffer);
+    s.command_buffer_allocated =
+        s.command_buffer_result == VK_SUCCESS &&
+        s.command_buffer != VK_NULL_HANDLE;
+    if (!s.command_buffer_allocated) return false;
+
+    VkCommandBufferBeginInfo begin{};
+    begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    s.command_begin_result = vkBeginCommandBuffer(s.command_buffer, &begin);
+    if (s.command_begin_result != VK_SUCCESS) return false;
+
+    vkCmdBindPipeline(
+        s.command_buffer, VK_PIPELINE_BIND_POINT_COMPUTE, s.pipeline);
+    vkCmdBindDescriptorSets(
+        s.command_buffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+        s.pipeline_layout, 0U, 1U, &s.descriptor_set, 0U, nullptr);
+    vkCmdDispatch(s.command_buffer, 1U, 1U, 1U);
+
+    VkBufferMemoryBarrier barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+    barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.buffer = s.buffer;
+    barrier.size = kBufferBytes;
+    vkCmdPipelineBarrier(
+        s.command_buffer,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        VK_PIPELINE_STAGE_HOST_BIT,
+        0U, 0U, nullptr, 1U, &barrier, 0U, nullptr);
+    s.command_end_result = vkEndCommandBuffer(s.command_buffer);
+    s.command_recorded = s.command_end_result == VK_SUCCESS;
+    if (!s.command_recorded) return false;
+
+    s.stage = "submit_and_wait";
+    VkFenceCreateInfo fence_info{};
+    fence_info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+    s.fence_result = vkCreateFence(s.device, &fence_info, nullptr, &s.fence);
+    s.fence_created = s.fence_result == VK_SUCCESS && s.fence != VK_NULL_HANDLE;
+    if (!s.fence_created) return false;
+
+    VkSubmitInfo submit{};
+    submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    submit.commandBufferCount = 1U;
+    submit.pCommandBuffers = &s.command_buffer;
+    s.submit_result = vkQueueSubmit(s.queue, 1U, &submit, s.fence);
+    s.queue_submitted = s.submit_result == VK_SUCCESS;
+    if (!s.queue_submitted) return false;
+
+    s.wait_result =
+        vkWaitForFences(s.device, 1U, &s.fence, VK_TRUE, kFenceTimeoutNs);
+    s.fence_completed = s.wait_result == VK_SUCCESS;
+    if (!s.fence_completed) return false;
+
+    s.stage = "readback";
+    s.map_result =
+        vkMapMemory(s.device, s.memory, 0U, VK_WHOLE_SIZE, 0U, &s.mapped);
+    s.mapped_ok = s.map_result == VK_SUCCESS && s.mapped != nullptr;
+    if (!s.mapped_ok) return false;
+
+    if (!s.memory_coherent) {
+        VkMappedMemoryRange range{};
+        range.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
+        range.memory = s.memory;
+        range.size = VK_WHOLE_SIZE;
+        s.invalidate_attempted = true;
+        s.invalidate_result =
+            vkInvalidateMappedMemoryRanges(s.device, 1U, &range);
+        s.host_visible = s.invalidate_result == VK_SUCCESS;
+    } else {
+        s.host_visible = true;
+    }
+    if (!s.host_visible) return false;
+
+    std::memcpy(&s.readback, s.mapped, sizeof(s.readback));
+    vkUnmapMemory(s.device, s.memory);
+    s.mapped = nullptr;
+    s.verified = s.readback == rift::platform::kVulkanProbeExpectedValue;
+    s.stage = s.verified ? "verified" : "readback_mismatch";
+    return s.verified;
+}
+
+void cleanup(State& s) noexcept {
+    const bool device_lost =
+        s.submit_result == VK_ERROR_DEVICE_LOST ||
+        s.wait_result == VK_ERROR_DEVICE_LOST;
+    if (s.device != VK_NULL_HANDLE &&
+        ((s.queue_submitted && !s.fence_completed) || device_lost)) {
+        s.cleanup_deferred = true;
+        return;
+    }
+
+    if (s.device != VK_NULL_HANDLE) {
+        if (s.mapped != nullptr && s.memory != VK_NULL_HANDLE) {
+            vkUnmapMemory(s.device, s.memory);
+            s.mapped = nullptr;
+        }
+        if (s.fence != VK_NULL_HANDLE)
+            vkDestroyFence(s.device, s.fence, nullptr);
+        if (s.command_pool != VK_NULL_HANDLE)
+            vkDestroyCommandPool(s.device, s.command_pool, nullptr);
+        if (s.pipeline != VK_NULL_HANDLE)
+            vkDestroyPipeline(s.device, s.pipeline, nullptr);
+        if (s.pipeline_layout != VK_NULL_HANDLE)
+            vkDestroyPipelineLayout(s.device, s.pipeline_layout, nullptr);
+        if (s.shader != VK_NULL_HANDLE)
+            vkDestroyShaderModule(s.device, s.shader, nullptr);
+        if (s.descriptor_pool != VK_NULL_HANDLE)
+            vkDestroyDescriptorPool(s.device, s.descriptor_pool, nullptr);
+        if (s.set_layout != VK_NULL_HANDLE)
+            vkDestroyDescriptorSetLayout(s.device, s.set_layout, nullptr);
+        if (s.buffer != VK_NULL_HANDLE)
+            vkDestroyBuffer(s.device, s.buffer, nullptr);
+        if (s.memory != VK_NULL_HANDLE)
+            vkFreeMemory(s.device, s.memory, nullptr);
+        vkDestroyDevice(s.device, nullptr);
+        s.device = VK_NULL_HANDLE;
+    }
+    if (s.instance != VK_NULL_HANDLE) {
+        vkDestroyInstance(s.instance, nullptr);
+        s.instance = VK_NULL_HANDLE;
+    }
+    s.resources_cleaned =
+        s.device == VK_NULL_HANDLE && s.instance == VK_NULL_HANDLE;
+}
+
+std::string make_report(const State& s) {
+    std::ostringstream o;
+    o << "{\"schema\":\"rift-vulkan-compute-probe-v1\""
+      << ",\"stage\":\"" << s.stage << "\""
+      << ",\"instance\":{\"created\":" << b(s.instance_created)
+      << ",\"result\":" << static_cast<int>(s.instance_result) << "}"
+      << ",\"physical_device\":{\"enumeration_result\":"
+      << static_cast<int>(s.enumerate_result)
+      << ",\"count\":" << s.physical_count
+      << ",\"selected\":" << b(s.physical_selected)
+      << ",\"api_major\":" << VK_VERSION_MAJOR(s.properties.apiVersion)
+      << ",\"api_minor\":" << VK_VERSION_MINOR(s.properties.apiVersion)
+      << ",\"api_patch\":" << VK_VERSION_PATCH(s.properties.apiVersion)
+      << ",\"vendor_id\":" << s.properties.vendorID
+      << ",\"device_id\":" << s.properties.deviceID
+      << ",\"driver_version\":" << s.properties.driverVersion
+      << ",\"compute_queue_found\":" << b(s.compute_queue_found)
+      << ",\"queue_family_index\":" << s.queue_family << "}"
+      << ",\"device\":{\"created\":" << b(s.device_created)
+      << ",\"result\":" << static_cast<int>(s.device_result)
+      << ",\"queue_retrieved\":" << b(s.queue_retrieved) << "}"
+      << ",\"buffer\":{\"created\":" << b(s.buffer_created)
+      << ",\"result\":" << static_cast<int>(s.buffer_result)
+      << ",\"bytes\":" << kBufferBytes
+      << ",\"memory_type_found\":" << b(s.memory_type_found)
+      << ",\"memory_type_index\":" << s.memory_type
+      << ",\"memory_flags\":" << s.memory_flags
+      << ",\"host_coherent\":" << b(s.memory_coherent)
+      << ",\"allocated\":" << b(s.memory_allocated)
+      << ",\"allocation_result\":" << static_cast<int>(s.memory_result)
+      << ",\"bound\":" << b(s.buffer_bound)
+      << ",\"bind_result\":" << static_cast<int>(s.bind_result) << "}"
+      << ",\"pipeline\":{\"descriptor_layout_created\":"
+      << b(s.set_layout_created) << ",\"descriptor_layout_result\":"
+      << static_cast<int>(s.set_layout_result)
+      << ",\"descriptor_pool_created\":" << b(s.descriptor_pool_created)
+      << ",\"descriptor_pool_result\":"
+      << static_cast<int>(s.descriptor_pool_result)
+      << ",\"descriptor_set_allocated\":" << b(s.descriptor_set_allocated)
+      << ",\"descriptor_set_result\":"
+      << static_cast<int>(s.descriptor_set_result)
+      << ",\"shader_created\":" << b(s.shader_created)
+      << ",\"shader_result\":" << static_cast<int>(s.shader_result)
+      << ",\"pipeline_layout_created\":" << b(s.pipeline_layout_created)
+      << ",\"pipeline_layout_result\":"
+      << static_cast<int>(s.pipeline_layout_result)
+      << ",\"compute_pipeline_created\":" << b(s.pipeline_created)
+      << ",\"compute_pipeline_result\":"
+      << static_cast<int>(s.pipeline_result) << "}"
+      << ",\"submission\":{\"command_pool_created\":"
+      << b(s.command_pool_created) << ",\"command_pool_result\":"
+      << static_cast<int>(s.command_pool_result)
+      << ",\"command_buffer_allocated\":" << b(s.command_buffer_allocated)
+      << ",\"command_buffer_result\":"
+      << static_cast<int>(s.command_buffer_result)
+      << ",\"begin_result\":" << static_cast<int>(s.command_begin_result)
+      << ",\"recorded\":" << b(s.command_recorded)
+      << ",\"end_result\":" << static_cast<int>(s.command_end_result)
+      << ",\"fence_created\":" << b(s.fence_created)
+      << ",\"fence_result\":" << static_cast<int>(s.fence_result)
+      << ",\"queue_submitted\":" << b(s.queue_submitted)
+      << ",\"submit_result\":" << static_cast<int>(s.submit_result)
+      << ",\"fence_completed\":" << b(s.fence_completed)
+      << ",\"wait_result\":" << static_cast<int>(s.wait_result)
+      << ",\"dispatch\":[1,1,1]}"
+      << ",\"readback\":{\"mapped\":" << b(s.mapped_ok)
+      << ",\"map_result\":" << static_cast<int>(s.map_result)
+      << ",\"invalidate_attempted\":" << b(s.invalidate_attempted)
+      << ",\"invalidate_result\":" << static_cast<int>(s.invalidate_result)
+      << ",\"host_visible\":" << b(s.host_visible)
+      << ",\"value\":\"0x" << std::hex << s.readback
+      << "\",\"expected\":\"0x" << std::hex
+      << rift::platform::kVulkanProbeExpectedValue << std::dec
+      << "\",\"verified\":" << b(s.verified) << "}"
+      << ",\"gpu_commands_submitted\":" << b(s.queue_submitted)
+      << ",\"user_data_touched\":false"
+      << ",\"cleanup_deferred\":" << b(s.cleanup_deferred)
+      << ",\"resources_cleaned\":" << b(s.resources_cleaned)
+      << ",\"internal_error\":" << b(s.internal_error) << "}";
+    return o.str();
+}
+
+}  // namespace
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_a840forge_riftprobe_MainActivity_nativeVulkanComputeProbeJson(
+    JNIEnv* env, jobject /* thiz */) {
+    State state;
+    try {
+        (void)execute(state);
+    } catch (...) {
+        state.internal_error = true;
+        state.stage = "internal_exception";
+    }
+    cleanup(state);
+
+    try {
+        const std::string report = make_report(state);
+        return env->NewStringUTF(report.c_str());
+    } catch (...) {
+        return env->NewStringUTF(
+            "{\"schema\":\"rift-vulkan-compute-probe-v1\","
+            "\"stage\":\"report_allocation_failed\","
+            "\"internal_error\":true}");
+    }
+}
