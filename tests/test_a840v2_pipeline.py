@@ -268,5 +268,21 @@ class A840v2PipelineTests(unittest.TestCase):
         self.assertIn("spirv_profile.py", workflow)
         self.assertIn("test_extracts_entrypoint_workgroup_and_static_cost_features", tests)
 
+
+    def test_android_lab_reports_driver_provenance_and_gpu_timestamps(self):
+        android_root = ROOT / "performance/a840-forge/android-lab"
+        native = (android_root / "app/src/main/cpp/a840_vulkan_lab.cpp").read_text()
+        workflow = (ROOT / ".github/workflows/a840-shader-lab.yml").read_text()
+        assets = (ROOT / "performance/a840-forge/prepare_a840_shader_assets.py").read_text()
+
+        self.assertIn("VK_QUERY_TYPE_TIMESTAMP", native)
+        self.assertIn("timestamp_valid_bits", native)
+        self.assertIn("turnip_detected", native)
+        self.assertIn("CPU reference validation failed", native)
+        self.assertIn("prepare_a840_shader_assets.py", workflow)
+        self.assertIn("package-android-app:", workflow)
+        self.assertIn("gradle --no-daemon --stacktrace", workflow)
+        self.assertIn("REQUIRED_ENTRY_POINTS", assets)
+
 if __name__ == "__main__":
     unittest.main()

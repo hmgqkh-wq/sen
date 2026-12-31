@@ -1,0 +1,28 @@
+# A840 FORGE Android Vulkan Lab
+
+این برنامه یک ابزار محلی Android/Vulkan برای اجرای کنترل‌شدهٔ چهار کرنل SPIR-V است:
+
+- affine integer recurrence برای strength reduction و unroll
+- شاخهٔ واگرا و عملیات صحیح
+- دسترسی strided به SSBO در سه stride
+- reduction با حافظهٔ workgroup و barrier
+
+## ساخت و اجرا
+
+workflow با نام A840 Shader Laboratory ابتدا Rust-GPU را کامپایل و ماژول‌های SPIR-V را اعتبارسنجی می‌کند، سپس entry pointها را با نام پایدار در assets قرار می‌دهد و APK اندروید را می‌سازد. artifact خروجی با نام A840-FORGE-Android-Vulkan-Lab در GitHub Actions در دسترس خواهد بود.
+
+پس از نصب و اجرای برنامه، دکمهٔ Run GPU tests را بزن. برنامه پنج اجرای warm-up و چهل نمونهٔ اندازه‌گیری‌شده برای هر workload اجرا می‌کند، timestampهای GPU را با query pool می‌خواند و median/p95 را گزارش می‌کند. زمان pipeline creation و زمان CPU submit/wait جداگانه ثبت می‌شوند. بخشی از خروجی هر شیدر با محاسبهٔ مرجع CPU کنترل می‌شود.
+
+گزارش JSON در مسیر app-specific external files با نام a840-forge-report.json ذخیره می‌شود و از داخل برنامه قابل کپی یا اشتراک‌گذاری است.
+
+## محدودیت انتساب درایور
+
+این APK از Vulkan Loader و درایور پیش‌فرض قابل‌دسترسی به برنامهٔ Android استفاده می‌کند. درایوری که یک emulator به‌صورت اختصاصی برای process خودش بارگذاری می‌کند، لزوماً همان درایوری نیست که یک APK مستقل مشاهده می‌کند. به همین دلیل برنامه نام درایور گزارش‌شده توسط Vulkan را ثبت می‌کند و فیلد turnip_detected را فقط وقتی true می‌گذارد که نام درایور شامل Turnip باشد. در غیر این صورت نتایج فقط baseline درایور سیستم روی همان GPU هستند و نباید به patchهای Turnip نسبت داده شوند.
+
+استاندارد Vulkan شناسهٔ KGSL چیپ A840 را در ویژگی‌های عمومی physical device ارائه نمی‌کند؛ بنابراین برنامه نام دستگاه، vendor/device ID، API version و driver properties را ثبت می‌کند و ادعای مشاهدهٔ شناسهٔ خصوصی چیپ نمی‌کند.
+
+## زمان‌گیری و تفسیر
+
+GPU timestamp از query pool و timestampPeriod همان دستگاه به میلی‌ثانیه تبدیل می‌شود. queue family بدون timestamp support رد می‌شود. زمان host submit/wait معیار زمان GPU نیست. این benchmarkهای محاسباتی نیز معادل FPS بازی یا تمام workloadهای گرافیکی نیستند.
+
+برای مقایسهٔ نسخه‌های درایور، اجراها را در وضعیت حرارتی مشابه، با تنظیمات یکسان و به ترتیب متناوب انجام بده. فقط وقتی driver_name واقعاً Turnip را نشان می‌دهد می‌توان نتیجه را به‌عنوان دادهٔ اجرای Turnip علامت زد.

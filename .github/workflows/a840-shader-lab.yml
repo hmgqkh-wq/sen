@@ -6,6 +6,11 @@ on:
     paths:
       - "performance/a840-forge/shader-lab/**"
       - ".github/workflows/a840-shader-lab.yml"
+      - "performance/a840-forge/spirv_profile.py"
+      - "performance/a840-forge/prepare_a840_shader_assets.py"
+      - "performance/a840-forge/android-lab/**"
+      - "tests/test_a840_spirv_profile.py"
+      - "tests/test_prepare_a840_shader_assets.py"
   workflow_dispatch:
 
 permissions:
@@ -78,8 +83,8 @@ jobs:
         run: |
           set -euxo pipefail
           mapfile -d '' modules < <(find "$SPIRV_OUT" -type f -name '*.spv' -print0)
-          test "\${#modules[@]}" -ge 4
-          for module in "\${modules[@]}"; do
+          test "${#modules[@]}" -ge 4
+          for module in "${modules[@]}"; do
             spirv-val --target-env vulkan1.3 "$module"
           done
           (cd "$SPIRV_OUT" && find . -type f -name '*.spv' -print0 | sort -z | xargs -0 sha256sum) \
@@ -103,10 +108,82 @@ assert data["measurement_status"] == "static_spirv_analysis_only"
 print("A840 static shader genome validated:", data["module_count"], "modules")
 PY
 
+      - name: Prepare stable Android shader assets
+        run: |
+          set -euxo pipefail
+          python3 performance/a840-forge/prepare_a840_shader_assets.py \
+            --input-dir "$SPIRV_OUT" \
+            --output-dir "$SPIRV_OUT/android-assets/shaders" \
+            --spirv-dis spirv-dis
+          python3 tests/test_prepare_a840_shader_assets.py -v
+
       - name: Upload validated SPIR-V modules
         uses: actions/upload-artifact@v4
         with:
           name: A840-Shader-Lab-RustGPU-v0.11.0-${{ github.run_number }}
           path: a840-shader-lab-out/
+          if-no-files-found: error
+          retention-days: 30
+
+
+  package-android-app:
+    needs: compile-and-validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download validated SPIR-V and normalized assets
+        uses: actions/download-artifact@v4
+        with:
+          name: A840-Shader-Lab-RustGPU-v0.11.0-${{ github.run_number }}
+          path: shader-output
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK, NDK and CMake
+        run: |
+          set -euxo pipefail
+          set +o pipefail
+          yes | sdkmanager --licenses
+          set -o pipefail
+          sdkmanager --install \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "ndk;29.0.14206865" \
+            "cmake;3.31.6"
+
+      - name: Install Gradle 9.6.0
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.6.0"
+
+      - name: Package validated shaders into the Android app
+        run: |
+          set -euxo pipefail
+          ASSET_DIR="performance/a840-forge/android-lab/app/src/main/assets/shaders"
+          mkdir -p "$ASSET_DIR"
+          cp shader-output/android-assets/shaders/*.spv "$ASSET_DIR/"
+          cp shader-output/android-assets/shaders/manifest.json "$ASSET_DIR/"
+          test "$(find "$ASSET_DIR" -maxdepth 1 -name '*.spv' | wc -l)" -eq 4
+          gradle --no-daemon --stacktrace \
+            -p performance/a840-forge/android-lab \
+            :app:assembleDebug
+
+      - name: Upload A840 FORGE Android Vulkan Lab APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: A840-FORGE-Android-Vulkan-Lab-${{ github.run_number }}
+          path: |
+            performance/a840-forge/android-lab/app/build/outputs/apk/debug/app-debug.apk
+            shader-output/android-assets/shaders/manifest.json
           if-no-files-found: error
           retention-days: 30

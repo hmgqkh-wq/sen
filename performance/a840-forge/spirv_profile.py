@@ -177,7 +177,7 @@ def disassemble(path: Path, spirv_dis: str) -> str:
 
 
 def profile_directory(input_dir: Path, spirv_dis: str) -> dict[str, Any]:
-    modules = sorted(input_dir.glob("*.spv"))
+    modules = sorted(input_dir.rglob("*.spv"))
     if not modules:
         raise ProfileError(f"no .spv modules found in {input_dir}")
     reports = [parse_disassembly(disassemble(path, spirv_dis), path.name) for path in modules]
