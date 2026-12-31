@@ -1,6 +1,7 @@
 #include "test_support.hpp"
 
 #include "rift/ir/cfg.hpp"
+#include "rift/ir/cfg_passes.hpp"
 #include "rift/spirv/lower_cfg.hpp"
 
 #include <algorithm>
@@ -40,8 +41,10 @@ OpFunctionEnd
 OpSelectionMerge %merge None
 OpBranchConditional %condition %left %right
 %left = OpLabel
+%dead_left = OpIAdd %u32 %left_value %left_value
 OpBranch %merge
 %right = OpLabel
+%dead_right = OpIMul %u32 %right_value %right_value
 OpBranch %merge
 %merge = OpLabel
 %result = OpPhi %u32 %left_value %left %right_value %right
@@ -77,6 +80,7 @@ OpBranch %header
 OpLoopMerge %merge %continue None
 OpBranchConditional %condition %continue %merge
 %continue = OpLabel
+%dead_loop = OpIMul %u32 %value %one
 %next = OpIAdd %u32 %value %one
 OpBranch %header
 %merge = OpLabel
@@ -251,6 +255,16 @@ RIFT_TEST(test_spirv_cfg_lowers_diamond_and_typed_phi) {
     RIFT_CHECK(execute_scalar_cfg(lowered.function, {1U, 123U, 456U}) == 123U);
     RIFT_CHECK(execute_scalar_cfg(lowered.function, {0U, 123U, 456U}) == 456U);
 
+    rift::ir::GraphFunction optimized = lowered.function;
+    rift::ir::CfgOptimizationStats stats;
+    std::vector<rift::ir::CfgDiagnostic> diagnostics;
+    RIFT_CHECK(rift::ir::eliminate_dead_values(optimized, stats, diagnostics));
+    RIFT_CHECK(diagnostics.empty());
+    RIFT_CHECK(stats.instructions_removed == 2U);
+    RIFT_CHECK(stats.phis_removed == 0U);
+    RIFT_CHECK(execute_scalar_cfg(optimized, {1U, 123U, 456U}) == 123U);
+    RIFT_CHECK(execute_scalar_cfg(optimized, {0U, 123U, 456U}) == 456U);
+
     const auto main = rift::spirv::lower_scalar_cfg_function(words, "main");
     RIFT_CHECK(main.success);
     RIFT_CHECK(main.function.returns_void);
@@ -279,6 +293,17 @@ RIFT_TEST(test_spirv_cfg_lowers_loop_carried_phi_and_merges) {
     RIFT_CHECK(execute_scalar_cfg(lowered.function, {0U, 0U}) == 0U);
     RIFT_CHECK(execute_scalar_cfg(lowered.function, {2U, 7U}) == 7U);
     RIFT_CHECK(execute_scalar_cfg(lowered.function, {13U, 7U}) == 13U);
+
+    rift::ir::GraphFunction optimized = lowered.function;
+    rift::ir::CfgOptimizationStats stats;
+    std::vector<rift::ir::CfgDiagnostic> diagnostics;
+    RIFT_CHECK(rift::ir::eliminate_dead_values(optimized, stats, diagnostics));
+    RIFT_CHECK(diagnostics.empty());
+    RIFT_CHECK(stats.instructions_removed == 1U);
+    RIFT_CHECK(stats.phis_removed == 0U);
+    RIFT_CHECK(execute_scalar_cfg(optimized, {0U, 0U}) == 0U);
+    RIFT_CHECK(execute_scalar_cfg(optimized, {2U, 7U}) == 7U);
+    RIFT_CHECK(execute_scalar_cfg(optimized, {13U, 7U}) == 13U);
 }
 
 RIFT_TEST(test_spirv_cfg_rejects_unsupported_opcode_without_partial_graph) {
