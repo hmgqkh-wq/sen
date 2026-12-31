@@ -4,7 +4,10 @@
 #include "rift/spirv/lower_cfg.hpp"
 
 #include <cstdint>
+#include <stdexcept>
 #include <string_view>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <spirv-tools/libspirv.hpp>
@@ -55,19 +58,20 @@ OpName %loop "loop"
 %u32 = OpTypeInt 32 0
 %bool = OpTypeBool
 %void_fn = OpTypeFunction %void
-%loop_fn = OpTypeFunction %u32 %bool %u32
+%loop_fn = OpTypeFunction %u32 %u32 %u32
 %one = OpConstant %u32 1
 %main = OpFunction %void None %void_fn
 %main_entry = OpLabel
 OpReturn
 OpFunctionEnd
 %loop = OpFunction %u32 None %loop_fn
-%condition = OpFunctionParameter %bool
 %initial = OpFunctionParameter %u32
+%limit = OpFunctionParameter %u32
 %entry = OpLabel
 OpBranch %header
 %header = OpLabel
 %value = OpPhi %u32 %initial %entry %next %continue
+%condition = OpULessThan %bool %value %limit
 OpLoopMerge %merge %continue None
 OpBranchConditional %condition %continue %merge
 %continue = OpLabel
@@ -101,6 +105,115 @@ OpReturnValue %copy
 OpFunctionEnd
 )";
 
+std::uint32_t execute_scalar_cfg(
+    const rift::ir::GraphFunction& function,
+    const std::vector<std::uint32_t>& arguments,
+    const std::size_t max_steps = 4096U) {
+    using rift::ir::Opcode;
+    using rift::ir::TerminatorKind;
+    using rift::ir::ValueId;
+
+    std::unordered_map<ValueId, std::uint32_t> values;
+    const auto get = [&values](const ValueId id) -> std::uint32_t {
+        const auto found = values.find(id);
+        if (found == values.end()) {
+            throw std::runtime_error("CFG evaluator observed an undefined value");
+        }
+        return found->second;
+    };
+    const auto block_index = [&function](const rift::ir::BlockId id) {
+        for (std::size_t index = 0U; index < function.blocks.size(); ++index) {
+            if (function.blocks[index].id == id) {
+                return index;
+            }
+        }
+        throw std::runtime_error("CFG evaluator observed an unknown block");
+    };
+
+    std::size_t current_index = 0U;
+    rift::ir::BlockId predecessor = rift::ir::kInvalidBlock;
+    for (std::size_t step = 0U; step < max_steps; ++step) {
+        const rift::ir::BasicBlock& block = function.blocks.at(current_index);
+
+        std::vector<std::pair<ValueId, std::uint32_t>> phi_results;
+        phi_results.reserve(block.phis.size());
+        for (const rift::ir::PhiNode& phi : block.phis) {
+            const auto incoming = std::find_if(
+                phi.incoming.begin(), phi.incoming.end(),
+                [predecessor](const rift::ir::PhiIncoming& item) {
+                    return item.predecessor == predecessor;
+                });
+            if (incoming == phi.incoming.end()) {
+                throw std::runtime_error("CFG evaluator found no phi input for edge");
+            }
+            phi_results.emplace_back(phi.result, get(incoming->value));
+        }
+        for (const auto& [id, value] : phi_results) {
+            values.insert_or_assign(id, value);
+        }
+
+        for (const rift::ir::Instruction& instruction : block.instructions) {
+            const auto a = [&]() { return get(instruction.src0); };
+            const auto b = [&]() { return get(instruction.src1); };
+            std::uint32_t value = 0U;
+            switch (instruction.opcode) {
+            case Opcode::parameter_u32:
+            case Opcode::parameter_bool:
+                value = arguments.at(instruction.immediate);
+                break;
+            case Opcode::constant_u32:
+            case Opcode::constant_bool:
+                value = instruction.immediate;
+                break;
+            case Opcode::add_u32: value = a() + b(); break;
+            case Opcode::subtract_u32: value = a() - b(); break;
+            case Opcode::multiply_u32: value = a() * b(); break;
+            case Opcode::xor_u32: value = a() ^ b(); break;
+            case Opcode::and_u32: value = a() & b(); break;
+            case Opcode::or_u32: value = a() | b(); break;
+            case Opcode::equal_u32: value = a() == b() ? 1U : 0U; break;
+            case Opcode::unsigned_less_than_u32:
+                value = a() < b() ? 1U : 0U;
+                break;
+            case Opcode::logical_not: value = a() == 0U ? 1U : 0U; break;
+            case Opcode::logical_and: value = (a() != 0U && b() != 0U) ? 1U : 0U; break;
+            case Opcode::logical_or: value = (a() != 0U || b() != 0U) ? 1U : 0U; break;
+            case Opcode::select_u32:
+                value = a() != 0U ? b() : get(instruction.src2);
+                break;
+            case Opcode::parameter_f32:
+            case Opcode::constant_f32:
+            case Opcode::add_f32:
+            case Opcode::subtract_f32:
+            case Opcode::multiply_f32:
+            case Opcode::negate_f32:
+                throw std::runtime_error("f32 is outside this integer CFG evaluator");
+            }
+            values.insert_or_assign(instruction.result, value);
+        }
+
+        const rift::ir::Terminator& terminator = block.terminator;
+        switch (terminator.kind) {
+        case TerminatorKind::branch:
+            predecessor = block.id;
+            current_index = block_index(terminator.target);
+            break;
+        case TerminatorKind::conditional_branch:
+            predecessor = block.id;
+            current_index = block_index(
+                get(terminator.condition) != 0U
+                    ? terminator.true_target : terminator.false_target);
+            break;
+        case TerminatorKind::return_value:
+            return get(terminator.return_value);
+        case TerminatorKind::return_void:
+        case TerminatorKind::unreachable:
+            throw std::runtime_error("CFG did not return a scalar value");
+        }
+    }
+    throw std::runtime_error("CFG evaluator exceeded its step budget");
+}
+
 std::vector<std::uint32_t> assemble(const std::string_view source) {
     spvtools::SpirvTools tools(SPV_ENV_VULKAN_1_4);
     std::vector<std::uint32_t> words;
@@ -133,6 +246,8 @@ RIFT_TEST(test_spirv_cfg_lowers_diamond_and_typed_phi) {
     RIFT_CHECK(lowered.function.blocks[3].phis.size() == 1U);
     RIFT_CHECK(lowered.function.blocks[3].phis[0].incoming.size() == 2U);
     RIFT_CHECK(rift::ir::verify_cfg(lowered.function).empty());
+    RIFT_CHECK(execute_scalar_cfg(lowered.function, {1U, 123U, 456U}) == 123U);
+    RIFT_CHECK(execute_scalar_cfg(lowered.function, {0U, 123U, 456U}) == 456U);
 
     const auto main = rift::spirv::lower_scalar_cfg_function(words, "main");
     RIFT_CHECK(main.success);
@@ -159,6 +274,9 @@ RIFT_TEST(test_spirv_cfg_lowers_loop_carried_phi_and_merges) {
     RIFT_CHECK(lowered.function.blocks[1].merge_block != rift::ir::kInvalidBlock);
     RIFT_CHECK(lowered.function.blocks[1].continue_block != rift::ir::kInvalidBlock);
     RIFT_CHECK(rift::ir::verify_cfg(lowered.function).empty());
+    RIFT_CHECK(execute_scalar_cfg(lowered.function, {0U, 0U}) == 0U);
+    RIFT_CHECK(execute_scalar_cfg(lowered.function, {2U, 7U}) == 7U);
+    RIFT_CHECK(execute_scalar_cfg(lowered.function, {13U, 7U}) == 13U);
 }
 
 RIFT_TEST(test_spirv_cfg_rejects_unsupported_opcode_without_partial_graph) {
