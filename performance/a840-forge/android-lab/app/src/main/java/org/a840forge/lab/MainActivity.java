@@ -142,7 +142,7 @@ public final class MainActivity extends Activity {
             JSONObject capture = payload.optJSONObject("capture");
             if (capture == null) return report;
             capture.put("thermal_status_end", thermalEnd);
-            String updated = payload.toString(2) + "\\n";
+            String updated = payload.toString(2) + "\n";
             try (FileOutputStream stream = new FileOutputStream(reportFile, false)) {
                 stream.write(updated.getBytes(StandardCharsets.UTF_8));
             }

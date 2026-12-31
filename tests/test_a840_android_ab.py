@@ -57,7 +57,8 @@ def make_report(*, driver_name="Turnip", turnip=True, thermal=0, thermal_end=Non
             "timestamp_valid_bits": 64,
             "timestamp_compute_graphics_supported": True,
             "timestamp_period_ns": 1.0,
-            "thermal_status_start": thermal,\n            "thermal_status_end": thermal if thermal_end is None else thermal_end,
+            "thermal_status_start": thermal,
+            "thermal_status_end": thermal if thermal_end is None else thermal_end,
         },
         "results": results,
         "interpretation": {"status": "device_measured"},
@@ -136,8 +137,11 @@ class A840AndroidABTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             base = self._write_group(root, "base", [make_report() for _ in range(3)])
+            base = self._write_group(root, "base", [
+                make_report(thermal_end=2) for _ in range(3)
+            ])
             candidate = self._write_group(root, "candidate", [
-                make_report(thermal_end=3) for _ in range(3)
+                make_report(thermal_end=2) for _ in range(3)
             ])
             with self.assertRaisesRegex(MODULE.AndroidABError, "thermal state changed too much during capture"):
                 MODULE.evaluate(base, candidate, candidate_id="thermal-drift", workload_id="shader-lab")

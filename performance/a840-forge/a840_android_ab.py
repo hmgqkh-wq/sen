@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-SCHEMA = "a840-ondevice-vulkan-lab-v1"
+SCHEMA = "a840-ondevice-vulkan-lab-v2"
 OUTPUT_SCHEMA = "a840-android-lab-ab-v2"
 MIN_RUNS = 3
 BOOTSTRAP_SAMPLES = 10000
