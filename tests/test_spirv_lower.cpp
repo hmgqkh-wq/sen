@@ -229,15 +229,15 @@ RIFT_TEST(test_spirv_lowers_all_supported_scalar_ops_and_optimizer_is_equivalent
     RIFT_CHECK(lowered.function.parameters[0] == rift::ir::ValueType::u32);
     RIFT_CHECK(lowered.function.parameters[1] == rift::ir::ValueType::u32);
     RIFT_CHECK(lowered.function.parameters[2] == rift::ir::ValueType::boolean);
-    RIFT_CHECK(lowered.function.instructions.size() == 15U);
+    RIFT_CHECK(lowered.function.instructions.size() == 17U);
     RIFT_CHECK(rift::ir::verify(lowered.function).empty());
 
     const auto less_than = evaluate(lowered.function, {6U, 7U, 0U});
     RIFT_CHECK(less_than.size() == 1U);
     RIFT_CHECK(less_than.front() == 13U);
     const auto greater_than = evaluate(lowered.function, {9U, 3U, 0U});
-    RIFT_CHECK(greater_than.front() == ((9U & 3U) ^ (9U | 3U)) |
-                                       (9U ^ 3U));
+    RIFT_CHECK(greater_than.front() ==
+               (((9U & 3U) ^ (9U | 3U)) | (9U ^ 3U)));
 
     rift::ir::Function optimized = lowered.function;
     rift::ir::OptimizationStats stats;
