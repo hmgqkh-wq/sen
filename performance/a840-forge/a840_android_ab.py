@@ -45,9 +45,11 @@ def _load(path: Path) -> dict[str, Any]:
     for key in ("device_name", "vendor_id", "vulkan_device_id", "vulkan_api", "driver_name", "driver_info", "driver_id", "turnip_detected"):
         if key not in target:
             raise AndroidABError(f"{path}: target.{key} is missing")
-    for key in ("warmup_runs", "measured_runs", "global_invocations", "workgroup_size", "timestamp_valid_bits", "timestamp_period_ns", "thermal_status_start"):
+    for key in ("warmup_runs", "measured_runs", "global_invocations", "workgroup_size", "timestamp_valid_bits", "timestamp_period_ns", "timestamp_compute_graphics_supported", "thermal_status_start"):
         if key not in capture:
             raise AndroidABError(f"{path}: capture.{key} is missing")
+    if capture["timestamp_compute_graphics_supported"] is not True:
+        raise AndroidABError(f"{path}: Vulkan does not advertise compute timestamp support")
     if not isinstance(capture["measured_runs"], int) or capture["measured_runs"] < 10:
         raise AndroidABError(f"{path}: fewer than 10 measured GPU dispatches")
 

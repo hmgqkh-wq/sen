@@ -55,6 +55,7 @@ def make_report(*, driver_name="Turnip", turnip=True, thermal=0, scale=1.0):
             "global_invocations": 65536,
             "workgroup_size": 64,
             "timestamp_valid_bits": 64,
+            "timestamp_compute_graphics_supported": True,
             "timestamp_period_ns": 1.0,
             "thermal_status_start": thermal,
         },

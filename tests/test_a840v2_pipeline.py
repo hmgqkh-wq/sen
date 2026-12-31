@@ -276,6 +276,7 @@ class A840v2PipelineTests(unittest.TestCase):
         assets = (ROOT / "performance/a840-forge/prepare_a840_shader_assets.py").read_text()
 
         self.assertIn("VK_QUERY_TYPE_TIMESTAMP", native)
+        self.assertIn("timestamp_compute_graphics_supported", native)
         self.assertIn("timestamp_valid_bits", native)
         self.assertIn("turnip_detected", native)
         self.assertIn("CPU reference validation failed", native)

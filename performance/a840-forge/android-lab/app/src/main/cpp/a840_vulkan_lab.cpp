@@ -171,6 +171,12 @@ void initialize(Context& ctx) {
         );
     }
 
+    if (!ctx.properties.limits.timestampComputeAndGraphics ||
+        !std::isfinite(ctx.properties.limits.timestampPeriod) ||
+        ctx.properties.limits.timestampPeriod <= 0.0f) {
+        throw std::runtime_error("The selected Vulkan device does not provide valid compute timestamp support");
+    }
+
     vkGetPhysicalDeviceMemoryProperties(ctx.physical, &ctx.memory_properties);
 
     const float priority = 1.0f;
@@ -685,6 +691,8 @@ std::string make_report(const Context& ctx, int thermal_status,
         << "    \"global_invocations\": " << kElementCount << ",\n"
         << "    \"workgroup_size\": " << kLocalSize << ",\n"
         << "    \"timestamp_valid_bits\": " << ctx.timestamp_valid_bits << ",\n"
+        << "    \"timestamp_compute_graphics_supported\": "
+        << (p.limits.timestampComputeAndGraphics ? "true" : "false") << ",\n"
         << "    \"timestamp_period_ns\": " << p.limits.timestampPeriod << ",\n"
         << "    \"thermal_status_start\": " << thermal_status << "\n"
         << "  },\n"

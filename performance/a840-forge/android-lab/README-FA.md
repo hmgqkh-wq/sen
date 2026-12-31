@@ -23,7 +23,7 @@ workflow با نام A840 Shader Laboratory ابتدا Rust-GPU را کامپا�
 
 ## زمان‌گیری و تفسیر
 
-GPU timestamp از query pool و timestampPeriod همان دستگاه به میلی‌ثانیه تبدیل می‌شود. queue family بدون timestamp support رد می‌شود. زمان host submit/wait معیار زمان GPU نیست. این benchmarkهای محاسباتی نیز معادل FPS بازی یا تمام workloadهای گرافیکی نیستند.
+GPU timestamp از query pool و timestampPeriod همان دستگاه به میلی‌ثانیه تبدیل می‌شود. برنامه علاوه بر timestampValidBits، ویژگی timestampComputeAndGraphics را هم بررسی می‌کند؛ queue یا دستگاه بدون پشتیبانی معتبر زمان‌گیری Compute رد می‌شود. زمان host submit/wait معیار زمان GPU نیست. این benchmarkهای محاسباتی نیز معادل FPS بازی یا تمام workloadهای گرافیکی نیستند.
 
 برای مقایسهٔ نسخه‌های درایور، اجراها را در وضعیت حرارتی مشابه، با تنظیمات یکسان و به ترتیب متناوب انجام بده. فقط وقتی driver_name واقعاً Turnip را نشان می‌دهد می‌توان نتیجه را به‌عنوان دادهٔ اجرای Turnip علامت زد.
 
