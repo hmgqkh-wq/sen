@@ -17,20 +17,23 @@ RIFT پیاده‌سازی مستقل و مرحله‌ای مسیر اجرای �
 - SPIRV-Tools: Parser/Validator؛ semantics و optimizer مستقل در RIFT می‌مانند.
 
 ## IR و semantics فعلی
-IR از نوع SSA با نوع‌های u32 و bool است. عملیات فعلی: پارامتر و ثابت، جمع/تفریق/ضرب، AND/OR/XOR، مقایسهٔ برابری و کمتر بودن unsigned، منطق Boolean و select.
+IR از نوع SSA با نوع‌های u32، bool و f32 است. عملیات صحیح و Boolean شامل پارامتر و ثابت، جمع/تفریق/ضرب، AND/OR/XOR، مقایسه‌های unsigned، منطق Boolean و select هستند. subset شناور فعلی شامل FAdd/FSub/FMul/FNegate روی f32 است.
 
-مقادیر bool باید در مرز پارامتر صفر یا یک باشند. عملیات u32 با wrap پیمانه‌ای 2^32 تعریف می‌شوند. بهینه‌ساز شامل constant folding، algebraic simplification، CSE و DCE است. CSE عملوندهای جابه‌جاپذیر را canonical می‌کند.
+مقادیر bool باید در مرز پارامتر صفر یا یک باشند. عملیات u32 با wrap پیمانه‌ای 2^32 تعریف می‌شوند. بهینه‌ساز روی integer/Boolean شامل constant folding، algebraic simplification، CSE و DCE است. عملیات f32 به‌صورت raw IEEE-754 binary32 ذخیره و اجرا می‌شوند؛ فعلاً float folding، algebraic rewrite، reassociation، contraction و CSE روی عملیات float ممنوع است و فقط DCE انجام می‌شود.
 
 ## SPIR-V frontend فعلی
 - validate_module ماژول را با target environment برابر Vulkan 1.4 اعتبارسنجی و capabilities، entry points، interface IDs و workgroup size را reflect می‌کند.
-- lower_scalar_function یک تابع نام‌دار را انتخاب می‌کند و زیرمجموعهٔ pure scalar روی u32/bool را از یک basic block به IR پایین می‌آورد.
-- پشتیبانی: function parameters، constants، OpIAdd، OpISub، OpIMul، bitwise ops، OpIEqual، OpULessThan، boolean ops، OpSelect و terminatorهای ساده.
+- lower_scalar_function یک تابع نام‌دار را انتخاب می‌کند و زیرمجموعهٔ pure scalar روی u32/bool/f32 را از یک basic block به IR پایین می‌آورد.
+- پشتیبانی: function parameters، constants، OpIAdd، OpISub، OpIMul، bitwise ops، OpIEqual، OpULessThan، boolean ops، OpSelect، OpFAdd، OpFSub، OpFMul، OpFNegate و terminatorهای ساده.
 - IDهای SPIR-V به‌عنوان IDهای SSA نگه‌داری می‌شوند. Constants فقط در محل اولین استفاده materialize می‌شوند.
 - IR خروجی با rift::ir::verify اعتبارسنجی می‌شود.
 - هر دستور پشتیبانی‌نشده با diagnostic رد می‌شود و خروجی ناقص برگردانده نمی‌شود.
 - ID bound هدر پیش از validator به سقف ایمنی سیاستی ۱٬۰۴۸٬۵۷۶ محدود است تا ماژول با IDهای پراکنده و بسیار بزرگ باعث تخصیص حافظهٔ نامتناسب نشود.
 
-**محدودیت عمدی:** signed/64-bit integer، float، vector، pointer، memory, atomic, barrier, subgroup و CFG چندبخشی هنوز پشتیبانی نمی‌شوند. اضافه‌کردن این‌ها به‌ویژه memory/control flow نیازمند effect model و semantics دقیق است؛ CSE/DCE فعلی فقط برای دستورهای pure صحیح است.
+**محدودیت عمدی:** signed/64-bit integer، float غیر از f32 scalar محدود، vector، pointer، memory, atomic, barrier, subgroup و CFG چندبخشی هنوز پشتیبانی نمی‌شوند. اضافه‌کردن این‌ها به‌ویژه memory/control flow نیازمند effect model و semantics دقیق است؛ CSE/DCE فعلی فقط برای دستورهای pure صحیح است.
+
+## قرارداد شناور f32
+فقط binary32 scalar وارد IR می‌شود و بیت‌های مقدار بدون reinterpretation عددی در Immediate ذخیره می‌شوند. `OpFAdd`، `OpFSub`، `OpFMul` و `OpFNegate` به opcodeهای مستقل نگاشت می‌شوند. تا زمان مدل‌کردن Float Controls، denormal، NaN، rounding و precision decorations، هیچ تبدیل جبری روی این دستورها مجاز نیست.
 
 ## مسیر سخت‌افزار
 KGSL یک Backend هدف است، نه فرض قطعی. Probe فعلی فقط بازکردن node را بررسی می‌کند. پس از اثبات دسترسی، باید UAPI دقیق کرنل، memory mappings، context creation، synchronization و submission با تست‌های کوچک و قابل بازگشت بررسی شوند. تا آن زمان هیچ ioctl یا command stream ارسال نمی‌شود.

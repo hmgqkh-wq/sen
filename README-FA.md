@@ -9,12 +9,12 @@ RIFT با هدف ساخت یک پیاده‌سازی مستقل Vulkan برای 
 - [x] شاخهٔ مستقل با درخت فایل پاک از A8xx ایجاد شد.
 - [x] هستهٔ IR از نوع SSA با نوع‌های u32 و bool و پارامترهای تابع اضافه شد.
 - [x] Verifier نوعی و بهینه‌ساز scalar شامل constant folding، algebraic simplification، CSE و DCE اضافه شد.
-- [x] آزمون‌های تفاضلی با ۲۰٬۰۰۰ ورودی تصادفی و seed ثابت برای بررسی هم‌ارزی scalar optimizer اضافه شدند.
+- [x] آزمون‌های تفاضلی با seed ثابت برای هم‌ارزی optimizer اضافه شدند: ۲۰٬۰۰۰ ورودی u32 و ۱۰٬۰۰۰ ورودی f32.
 - [x] صف رخداد SPSC کم‌هزینه و آزمون هم‌زمانی اضافه شد.
 - [x] SPIRV-Tools و SPIRV-Headers با commitهای دقیق برای Host و Android اضافه شدند.
 - [x] اعتبارسنجی SPIR-V با قواعد Vulkan 1.4 و reflection برای capability، entry point و workgroup size.
-- [x] نخستین SPIR-V-to-SSA importer محدود: توابع تک-basic-block و pure scalar روی u32/bool، با fail-closed برای دستورهای پشتیبانی‌نشده.
-- [x] CI میزبان با Clang، ASan/UBSan، ۲۳ سناریوی تست و fuzzing.
+- [x] SPIR-V-to-SSA importer محدود: توابع تک-basic-block و pure scalar روی u32/bool و subset محدود f32؛ دستورهای پشتیبانی‌نشده fail-closed می‌شوند.
+- [x] CI میزبان با Clang، ASan/UBSan، ۲۶ سناریوی تست و fuzzing seeded برای validator و lowering.
 - [x] ساخت کتابخانه‌های استاتیک ARM64 برای Android از طریق NDK.
 - [x] اپ امکان‌سنجی اولیهٔ بازکردن /dev/kgsl-3d0 ساخته شده است.
 - [ ] lowering برای float/vector/pointer، memory effects و control flow؛ نیازمند گسترش semantics و IR پیش از بهینه‌سازی.
@@ -26,7 +26,7 @@ RIFT با هدف ساخت یک پیاده‌سازی مستقل Vulkan برای 
 - include/rift و src: هستهٔ C++20 مستقل.
 - include/rift/spirv و src/spirv: اعتبارسنجی، reflection و lowering محدود SPIR-V.
 - app/kgsl-probe: اپ Android/ARM64 برای سنجش بازشدن پایه‌ای node دستگاه KGSL؛ بدون Vulkan Device و بدون GPU submission.
-- tests/fuzz-corpus: ماژول compute معتبر و تابع scalar به‌عنوان seed برای fuzzing ورودی‌های معتبر.
+- tests/fuzz-corpus: ماژول‌های compute معتبر u32 و f32 به‌عنوان seed برای fuzzing ورودی‌های معتبر.
 - tests: تست‌های IR، optimizer، SPIR-V، lowering، SPSC و امکان‌سنجی پلتفرم.
 - docs: معماری، محدودیت‌های Android و معیارهای پذیرش.
 - .github/workflows/rift-ci.yml: ساخت و آزمون Host و ARM64 در GitHub Actions.
@@ -62,13 +62,13 @@ SPIRV-Tools برای parser/validator و API رسمی استفاده می‌شو
 
 تابع rift::spirv::validate_module ماژول را در محیط Vulkan 1.4 اعتبارسنجی می‌کند و header، capabilityها، entry pointها، interface IDها و workgroup size را گزارش می‌دهد.
 
-تابع rift::spirv::lower_scalar_function(words, name) پس از اعتبارسنجی کامل ماژول، تابعی را با نام OpName یا OpEntryPoint پیدا می‌کند و زیرمجموعهٔ محدود pure scalar را به rift::ir::Function تبدیل می‌کند. در نسخهٔ فعلی: پارامتر و ثابت u32/bool، OpIAdd، OpISub، OpIMul، bitwise ops، OpIEqual، OpULessThan، boolean logic و OpSelect در یک basic block پشتیبانی می‌شوند. IDهای SPIR-V به‌عنوان SSA ID حفظ می‌شوند و IR خروجی از verifier داخلی عبور می‌کند.
+تابع rift::spirv::lower_scalar_function(words, name) پس از اعتبارسنجی کامل ماژول، تابعی را با نام OpName یا OpEntryPoint پیدا می‌کند و زیرمجموعهٔ محدود pure scalar را به rift::ir::Function تبدیل می‌کند. در نسخهٔ فعلی: پارامتر و ثابت u32/bool/f32، OpIAdd، OpISub، OpIMul، bitwise ops، OpIEqual، OpULessThan، boolean logic، OpSelect و عملیات scalar محدود OpFAdd/OpFSub/OpFMul/OpFNegate روی binary32 در یک basic block پشتیبانی می‌شوند. IDهای SPIR-V به‌عنوان SSA ID حفظ می‌شوند و IR خروجی از verifier داخلی عبور می‌کند.
 
-هر opcode خارج از این subset، چند basic block، حافظه، pointer، vector و floating-point رد می‌شود و هیچ IR ناقصی برگردانده نمی‌شود. برای جلوگیری از مصرف غیرعادی حافظه، ID bound هدر SPIR-V پیش از ورود به validator به سقف سیاستی ۱٬۰۴۸٬۵۷۶ محدود شده است. این importer هنوز shader compiler کامل نیست و بهینه‌سازی تصویر یا GPU code generation انجام نمی‌دهد.
+هر opcode خارج از این subset، چند basic block، حافظه، pointer، vector و float غیر از binary32 scalar رد می‌شود و هیچ IR ناقصی برگردانده نمی‌شود. مقادیر f32 به‌صورت raw IEEE-754 binary32 نگه‌داری می‌شوند؛ بهینه‌ساز فعلاً آن‌ها را fold، reassociate، contract یا CSE نمی‌کند و فقط DCE مجاز است. برای جلوگیری از مصرف غیرعادی حافظه، ID bound هدر SPIR-V پیش از ورود به validator به سقف سیاستی ۱٬۰۴۸٬۵۷۶ محدود شده است. این importer هنوز shader compiler کامل نیست و بهینه‌سازی تصویر یا GPU code generation انجام نمی‌دهد.
 
 ## معنای IR فعلی
 
-IR تک‌تعریفی SSA است. محاسبات u32 با wrap پیمانه‌ای 2^32 تعریف شده‌اند. Booleanهای پارامتر در مرز تابع باید canonical و برابر صفر یا یک باشند. همهٔ Opcodeهای فعلی pure هستند؛ Load/Store، atomic، barrier و اثرات حافظه هنوز مدل نشده‌اند. تا زمان تعریف alias/effect ordering، اجرای CSE و DCE روی دستورهای دارای side-effect ممنوع است.
+IR تک‌تعریفی SSA است. محاسبات u32 با wrap پیمانه‌ای 2^32 تعریف شده‌اند. Booleanهای پارامتر در مرز تابع باید canonical و برابر صفر یا یک باشند. همهٔ Opcodeهای فعلی pure هستند؛ Load/Store، atomic، barrier و اثرات حافظه هنوز مدل نشده‌اند. برای f32 scalar، ترتیب عملیات حفظ می‌شود و بهینه‌ساز فقط دستورهای بلااستفاده را حذف می‌کند. تا زمان تعریف alias/effect ordering، اجرای CSE و DCE روی دستورهای دارای side-effect ممنوع است.
 
 ## آزمون دسترسی KGSL روی گوشی
 

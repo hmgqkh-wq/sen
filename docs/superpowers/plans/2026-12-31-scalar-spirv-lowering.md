@@ -45,3 +45,8 @@
 - [x] Step 4: Add src/spirv/lower.cpp to RIFT::Spirv.
 - [x] Step 5: Host tests passed (23/23), CTest passed, fuzz smoke passed; Android ARM64 static libraries were built and uploaded. The Android probe APK assembly is checked separately.
 - [ ] Step 6: Finalize the seeded lowering-fuzz run and verify the full Android CI job before marking the task complete.
+
+
+## Follow-up f32 stage
+
+The scalar binary32 extension is tracked separately in `docs/superpowers/specs/2027-01-01-f32-scalar-semantics-design.md` and `docs/superpowers/plans/2027-01-01-f32-scalar-lowering.md`. It preserves FAdd/FSub/FMul/FNegate opcodes and deliberately excludes algebraic rewrites and CSE until Vulkan float-control semantics are modeled.
