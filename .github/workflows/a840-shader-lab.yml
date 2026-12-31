@@ -99,14 +99,14 @@ jobs:
             --output "$SPIRV_OUT/a840-shader-genome.json"
           python3 tests/test_a840_spirv_profile.py -v
           python3 - "$SPIRV_OUT/a840-shader-genome.json" <<'PY'
-import json, sys
-with open(sys.argv[1], encoding="utf-8") as stream:
-    data = json.load(stream)
-assert data["schema"] == "a840-spirv-genome-v1"
-assert data["module_count"] >= 4
-assert data["measurement_status"] == "static_spirv_analysis_only"
-print("A840 static shader genome validated:", data["module_count"], "modules")
-PY
+          import json, sys
+          with open(sys.argv[1], encoding="utf-8") as stream:
+              data = json.load(stream)
+          assert data["schema"] == "a840-spirv-genome-v1"
+          assert data["module_count"] >= 4
+          assert data["measurement_status"] == "static_spirv_analysis_only"
+          print("A840 static shader genome validated:", data["module_count"], "modules")
+          PY
 
       - name: Prepare stable Android shader assets
         run: |
