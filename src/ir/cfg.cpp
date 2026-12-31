@@ -64,31 +64,6 @@ bool is_constant(const Opcode opcode) noexcept {
            opcode == Opcode::constant_f32;
 }
 
-bool has_source0(const Opcode opcode) noexcept {
-    return !is_parameter(opcode) && !is_constant(opcode);
-}
-
-bool has_source1(const Opcode opcode) noexcept {
-    return opcode == Opcode::add_u32 ||
-           opcode == Opcode::subtract_u32 ||
-           opcode == Opcode::multiply_u32 ||
-           opcode == Opcode::xor_u32 ||
-           opcode == Opcode::and_u32 ||
-           opcode == Opcode::or_u32 ||
-           opcode == Opcode::equal_u32 ||
-           opcode == Opcode::unsigned_less_than_u32 ||
-           opcode == Opcode::logical_and ||
-           opcode == Opcode::logical_or ||
-           opcode == Opcode::select_u32 ||
-           opcode == Opcode::add_f32 ||
-           opcode == Opcode::subtract_f32 ||
-           opcode == Opcode::multiply_f32;
-}
-
-bool has_source2(const Opcode opcode) noexcept {
-    return opcode == Opcode::select_u32;
-}
-
 } // namespace
 
 std::vector<CfgDiagnostic> verify_cfg(const GraphFunction& function) {
@@ -446,8 +421,6 @@ std::vector<CfgDiagnostic> verify_cfg(const GraphFunction& function) {
          block_index < block_count; ++block_index) {
         const BasicBlock& block = function.blocks[block_index];
 
-        std::unordered_set<std::size_t> phi_predecessors;
-        phi_predecessors.reserve(predecessors[block_index].size());
         for (std::size_t phi_index = 0U;
              phi_index < block.phis.size(); ++phi_index) {
             const PhiNode& phi = block.phis[phi_index];
