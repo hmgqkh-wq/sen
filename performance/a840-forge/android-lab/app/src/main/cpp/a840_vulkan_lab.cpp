@@ -177,6 +177,8 @@ std::string g_progress_report_path;
 std::string g_last_stage = "native_entry";
 uint32_t g_completed_probes = 0;
 
+std::string json_quote(const std::string& input);
+
 void write_progress(const std::string& stage, const std::string& detail) {
     g_last_stage = stage;
     LOGI("Progress: stage=%s completed_probes=%u detail=%s",
@@ -1079,6 +1081,8 @@ Java_org_a840forge_lab_MainActivity_nativeRun(
         AAssetManager* manager = AAssetManager_fromJava(env, java_asset_manager);
         if (!manager) throw std::runtime_error("Android AssetManager is unavailable");
         write_progress("asset_manager_ready", "Android shader assets are accessible");
+        std::string report;
+        {
         Context context;
         initialize(context,use_turnip==JNI_TRUE,native_library_dir,custom_driver_dir,driver_sha256);
         LOGI("Using Vulkan device: %s; driver: %s; loader: %s",
@@ -1100,7 +1104,8 @@ Java_org_a840forge_lab_MainActivity_nativeRun(
         run_and_checkpoint("shared_reduce_probe", ProbeKind::Shared, 1);
 
         write_progress("context_teardown", "All six probes completed; releasing Vulkan resources");
-        std::string report = make_report(context, thermal_status, results);
+        report = make_report(context, thermal_status, results);
+        }
         if (!report_path.empty()) {
             std::ofstream file(report_path);
             if (!file) throw std::runtime_error("Could not write report to " + report_path);
