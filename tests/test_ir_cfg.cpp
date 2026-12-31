@@ -197,3 +197,20 @@ RIFT_TEST(test_cfg_rejects_unreachable_block) {
         kInvalidBlock, kInvalidBlock});
     RIFT_CHECK(!rift::ir::verify_cfg(function).empty());
 }
+
+
+RIFT_TEST(test_cfg_dce_statistics_are_per_invocation) {
+    GraphFunction function = make_diamond();
+    function.blocks[1].instructions.push_back(
+        {17U, Opcode::add_u32, 10U, 13U, 0U});
+
+    rift::ir::CfgOptimizationStats stats{99U, 99U};
+    std::vector<rift::ir::CfgDiagnostic> diagnostics;
+    RIFT_CHECK(rift::ir::eliminate_dead_values(function, stats, diagnostics));
+    RIFT_CHECK(stats.instructions_removed == 1U);
+    RIFT_CHECK(stats.phis_removed == 0U);
+
+    RIFT_CHECK(rift::ir::eliminate_dead_values(function, stats, diagnostics));
+    RIFT_CHECK(stats.instructions_removed == 0U);
+    RIFT_CHECK(stats.phis_removed == 0U);
+}
