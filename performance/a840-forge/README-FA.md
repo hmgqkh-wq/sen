@@ -49,7 +49,7 @@ python3 performance/a840-forge/forge.py genome \
 
 ## گام بعدی پروژه
 
-این مرحله هنوز Collector درون Turnip/KGSL ندارد و تصمیم‌های کامپایلر یا رندر را تغییر نمی‌دهد. گام بعدی، جمع‌آوری دادهٔ واقعی GPU با provenance روشن (شناسهٔ دستگاه، commit، variant، زمان GPU، شمارنده‌های در دسترس و رویدادهای Pipeline) است؛ پس از آن می‌توان سراغ Counterfactual Optimization، تحلیل Slice interference و بهینه‌سازی مسیرهای Shader/GMEM رفت. هیچ ادعای FPS یا سود عملکردی بدون اندازه‌گیری واقعی ثبت نمی‌شود.
+Collector کم‌هزینهٔ درون Turnip اکنون به‌صورت opt-in در apply_a840_telemetry.py وجود دارد: fingerprint هر Render Pass و Timestampهای GPU را با فعال‌سازی TU_A840_TELEMETRY=1 ثبت می‌کند. این ابزار هنوز shader-level counter یا runner مستقل Vulkan روی گوشی نیست و گزارش Render Pass را نباید با FPS کل بازی اشتباه گرفت. شکاف بعدی، اجرای SPIR-Vهای کنترل‌شده روی خود Adreno 840 و اتصال زمان GPU آنها به جست‌وجوی candidateهاست. هیچ ادعای FPS یا سود عملکردی بدون اندازه‌گیری واقعی ثبت نمی‌شود.
 
 
 ## بسته‌بندی دقیق بازه‌های GMEM برای A840
@@ -92,3 +92,21 @@ SAGE یک سیاست آزمایشی برای جایگزینی انتخاب اح�
 در کامپایلر IR3، predication روی شاخه‌های برگ (leaf) می‌تواند حتی وقتی تمام invocationهای یک Wave شرط را رد می‌کنند، هزینهٔ دستورهای داخل شاخه را تحمیل کند. candidate جدید فقط روی شناسهٔ دقیق Adreno 840، اگر یکی از دو بلوک شاخه شامل یکی از دستورهای SFU شامل `rsq`، `sqrt`، `rcp`، `exp2`، `log2`، `sin` یا `cos` باشد، predication را رد می‌کند تا مسیر branch معمولی انتخاب شود. این قاعده فقط برای ifهایی بررسی می‌شود که هر شاخه دقیقاً یک بلوک دارد؛ دیگر GPUها و دیگر ifها مسیر اصلی Mesa را حفظ می‌کنند.
 
 این candidate semantics شیدر را تغییر نمی‌دهد، فقط انتخاب کنترل‌جریان را عوض می‌کند. انگیزهٔ آن پژوهش منتشرشده روی شاخه‌های دارای SFU در بارکاری n-body است؛ عدد عملکردی قابل‌انتقال به بازی‌های OnePlus 15 منتشر نشده و نتیجهٔ واقعی هنوز باید اندازه‌گیری شود. 
+
+
+## آزمایشگاه شیدر، انتخاب پروفایل و ارزیابی A/B
+
+- [A840 Shader Laboratory](shader-lab/README-FA.md): چهار کرنل Rust-GPU برای recurrence، واگرایی، SSBO striding و shared-memory reduction؛ workflow مستقل، SPIR-V را برای Vulkan 1.3 اعتبارسنجی می‌کند.
+- [راهبرد پروفایل‌های آزمایشی](EXPERIMENT-STRATEGY-FA.md): پروفایل‌های baseline، compute، graphics و full و گردش‌کار A/B سه‌تکراری را توضیح می‌دهد.
+- [راهبرد زبان‌ها و ایده‌های نسل بعد](LANGUAGE-STRATEGY-FA.md): تصمیم Rust-GPU/Mojo/Blood/MLIR و فرصت‌های بزرگ‌تر پروژه را ثبت می‌کند.
+- a840_autotune.py: از لاگ‌های Peanuts نسبت سرعت p95 فریم و GPU را با فاصلهٔ اطمینان و انتخاب‌گر UCB محاسبه می‌کند.
+
+اجرای ارزیاب:
+
+```bash
+python3 performance/a840-forge/a840_autotune.py evaluate \
+  --baseline base-1.log --baseline base-2.log --baseline base-3.log \
+  --candidate compute-1.log --candidate compute-2.log --candidate compute-3.log \
+  --candidate-id compute --workload-id ctr-nitro-track-01 \
+  --output compute-result.json
+```

@@ -20,6 +20,16 @@ on:
           - gen8-no-shuffle
           - gen8-full
           - gen8-universal-plus
+      a840_experiment_profile:
+        description: "Isolate Forge experiments for controlled A/B testing"
+        required: true
+        type: choice
+        default: full
+        options:
+          - baseline
+          - compute
+          - graphics
+          - full
       a840_ubo_coalesce_64:
         description: "Experimental A840-only 64-byte UBO range coalescing (default off)"
         required: true
@@ -40,7 +50,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: a840v2-build-${{ github.ref }}-${{ github.event_name == 'push' && 'gen8-universal-plus' || inputs.variant }}-${{ github.event_name == 'push' && 'false' || inputs.a840_ubo_coalesce_64 }}-${{ github.event_name == 'push' && 'true' || inputs.a840_gmem_maximize }}-${{ github.event_name == 'push' && 'true' || inputs.a840_gmem_lifetime_alias }}
+  group: a840v2-build-${{ github.ref }}-${{ github.event_name == 'push' && 'gen8-universal-plus' || inputs.variant }}-${{ github.event_name == 'push' && 'false' || inputs.a840_ubo_coalesce_64 }}-${{ github.event_name == 'push' && 'true' || inputs.a840_gmem_maximize }}-${{ github.event_name == 'push' && 'true' || inputs.a840_gmem_lifetime_alias }}-${{ github.event_name == 'push' && 'full' || inputs.a840_experiment_profile }}
   cancel-in-progress: false
 
 jobs:
@@ -50,6 +60,7 @@ jobs:
 
     env:
       A840_VARIANT: ${{ github.event_name == 'push' && 'gen8-universal-plus' || inputs.variant }}
+      A840_EXPERIMENT_PROFILE: ${{ github.event_name == 'push' && 'full' || inputs.a840_experiment_profile }}
       A840_UBO_COALESCE_64: ${{ github.event_name == 'push' && 'false' || inputs.a840_ubo_coalesce_64 }}
       A840_GMEM_MAXIMIZE: ${{ github.event_name == 'push' && 'true' || inputs.a840_gmem_maximize }}
       A840_GMEM_LIFETIME_ALIAS: ${{ github.event_name == 'push' && 'true' || inputs.a840_gmem_lifetime_alias }}
@@ -62,7 +73,7 @@ jobs:
       WORK_ROOT: ${{ github.workspace }}/turnip_workdir
       MESA_SOURCE_DIR: ${{ github.workspace }}/turnip_workdir/mesa
       ANDROID_NDK_ROOT: ${{ github.workspace }}/turnip_workdir/android-ndk-r29
-      A840_BUILD_DIR: ${{ github.workspace }}/turnip_workdir/build-a840v2-${{ github.event_name == 'push' && 'gen8-universal-plus' || inputs.variant }}-${{ github.event_name == 'push' && 'false' || inputs.a840_ubo_coalesce_64 }}-${{ github.event_name == 'push' && 'true' || inputs.a840_gmem_maximize }}-${{ github.event_name == 'push' && 'true' || inputs.a840_gmem_lifetime_alias }}
+A840_BUILD_DIR: ${{ github.workspace }}/turnip_workdir/build-a840v2-${{ github.event_name == 'push' && 'gen8-universal-plus' || inputs.variant }}-${{ github.event_name == 'push' && 'full' || inputs.a840_experiment_profile }}-${{ github.event_name == 'push' && 'false' || inputs.a840_ubo_coalesce_64 }}-${{ github.event_name == 'push' && 'true' || inputs.a840_gmem_maximize }}-${{ github.event_name == 'push' && 'true' || inputs.a840_gmem_lifetime_alias }}
       A840_OUTPUT_DIR: ${{ github.workspace }}/turnip_workdir/out
 
     steps:
@@ -195,7 +206,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Turnip-A840v2-${{ github.event_name == 'push' && 'gen8-universal-plus' || inputs.variant }}-UBO64-${{ github.event_name == 'push' && 'false' || inputs.a840_ubo_coalesce_64 }}-GMEMMAX-${{ github.event_name == 'push' && 'true' || inputs.a840_gmem_maximize }}-GMEMLIFE-${{ github.event_name == 'push' && 'true' || inputs.a840_gmem_lifetime_alias }}-Mesa6bdce2d-Build${{ github.run_number }}
+          name: Turnip-A840v2-${{ github.event_name == 'push' && 'gen8-universal-plus' || inputs.variant }}-UBO64-${{ github.event_name == 'push' && 'false' || inputs.a840_ubo_coalesce_64 }}-GMEMMAX-${{ github.event_name == 'push' && 'true' || inputs.a840_gmem_maximize }}-GMEMLIFE-${{ github.event_name == 'push' && 'true' || inputs.a840_gmem_lifetime_alias }}-Profile-${{ github.event_name == 'push' && 'full' || inputs.a840_experiment_profile }}-Mesa6bdce2d-Build${{ github.run_number }}
           path: |
             turnip_workdir/out/
           if-no-files-found: warn

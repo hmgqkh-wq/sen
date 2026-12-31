@@ -11,8 +11,14 @@ WORK_ROOT="${WORK_ROOT:-$ROOT/turnip_workdir}"
 MESA_SOURCE_DIR="${MESA_SOURCE_DIR:-$WORK_ROOT/mesa}"
 ANDROID_NDK_ROOT="${ANDROID_NDK_ROOT:-$WORK_ROOT/android-ndk-r29}"
 OUT_DIR="${A840_OUTPUT_DIR:-$WORK_ROOT/out}"
-BUILD_DIR="${A840_BUILD_DIR:-$WORK_ROOT/build-a840v2-${A840_VARIANT:-unset}}"
-STAGE_DIR="$WORK_ROOT/stage-a840v2-${A840_VARIANT:-unset}"
+A840_EXPERIMENT_PROFILE="${A840_EXPERIMENT_PROFILE:-full}"
+case "$A840_EXPERIMENT_PROFILE" in
+    baseline|compute|graphics|full) ;;
+    *) echo "[A840v2][FATAL] unknown experiment profile: $A840_EXPERIMENT_PROFILE" >&2; exit 2 ;;
+esac
+export A840_EXPERIMENT_PROFILE
+BUILD_DIR="${A840_BUILD_DIR:-$WORK_ROOT/build-a840v2-${A840_VARIANT:-unset}-${A840_EXPERIMENT_PROFILE}}"
+STAGE_DIR="$WORK_ROOT/stage-a840v2-${A840_VARIANT:-unset}-${A840_EXPERIMENT_PROFILE}"
 
 : "${A840_VARIANT:?A840_VARIANT must name a variant from patches/a840/rebased/manifest.json}"
 : "${BUILD_VERSION:?BUILD_VERSION is required}"
@@ -151,7 +157,7 @@ if [[ "$A840_VARIANT" == "gen8-universal-plus" ]]; then
     meson test -C "$HOST_NIR_TEST_BUILD_DIR" nir_tests --print-errorlogs
 fi
 
-PATCH_SHA="$(python3 - "$ROOT" "$A840_VARIANT" <<'PY'
+PATCH_SHA="$(python3 - "$ROOT" "$A840_VARIANT" "$A840_EXPERIMENT_PROFILE" <<'PY'
 import hashlib
 import json
 import pathlib
@@ -159,6 +165,7 @@ import sys
 
 root = pathlib.Path(sys.argv[1])
 variant = sys.argv[2]
+experiment_profile = sys.argv[3]
 manifest = json.loads((root / "patches/a840/rebased/manifest.json").read_text())
 entry = manifest["variants"][variant]
 base_patch = root / entry["patch"]
@@ -208,6 +215,9 @@ if variant == "gen8-universal-plus":
     parts.extend(root / path for path in relative)
 
 digest = hashlib.sha256()
+digest.update(b"experiment-profile\\0")
+digest.update(experiment_profile.encode("utf-8"))
+digest.update(b"\\0")
 for path in sorted(parts, key=lambda item: item.relative_to(root).as_posix()):
     if not path.is_file():
         raise SystemExit(f"missing A840 patch-bundle input: {path}")
@@ -222,8 +232,8 @@ PY
 # Make Mesa build/cache identity specific to the source, patch set, and runtime build profile.
 
 CACHE_FINGERPRINT="$(
-    printf '%s:%s:%s:zstd=%s:shader-cache=enabled:static-zstd=1:lto=disabled:programs=disabled:lz4=disabled' \
-        "$MESA_COMMIT" "$PATCH_SHA" "$BUILD_PROFILE" "$ZSTD_VERSION" |
+    printf '%s:%s:%s:experiment=%s:zstd=%s:shader-cache=enabled:static-zstd=1:lto=disabled:programs=disabled:lz4=disabled' \
+        "$MESA_COMMIT" "$PATCH_SHA" "$BUILD_PROFILE" "$A840_EXPERIMENT_PROFILE" "$ZSTD_VERSION" |
     sha256sum |
     cut -c1-10
 )"
@@ -284,6 +294,7 @@ needs_exe_wrapper = true
 EOF_CROSS
 
 echo "[A840v2] Variant: $A840_VARIANT"
+echo "[A840v2] Experiment profile: $A840_EXPERIMENT_PROFILE"
 echo "[A840v2] Mesa source commit: $MESA_COMMIT"
 echo "[A840v2] Patch SHA-256: $PATCH_SHA"
 echo "[A840v2] Cache fingerprint: $CACHE_FINGERPRINT"
@@ -444,7 +455,7 @@ python3 "$ROOT/scripts/package_a840_driver.py" \
     --ndk-strip "$NDK_BIN/llvm-strip" \
     --output-dir "$OUT_DIR" \
     --variant "$A840_VARIANT" \
-    --build-number "$BUILD_VERSION" \
+    --build-number "$BUILD_VERSION-$A840_EXPERIMENT_PROFILE" \
     --mesa-commit "$MESA_COMMIT" \
     --source-sha256 "$(sha256sum "$ROOT/mesa-source.tar.gz" | awk '{print $1}')" \
     --patch-sha256 "$PATCH_SHA" \

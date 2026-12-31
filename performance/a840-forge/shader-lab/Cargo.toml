@@ -1,0 +1,27 @@
+[package]
+name = "a840-shader-lab"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lints.rust]
+unexpected_cfgs = { level = "allow", check-cfg = ['cfg(target_arch, values("spirv"))'] }
+
+[lib]
+crate-type = ["lib", "cdylib"]
+
+[dependencies]
+spirv-std = { git = "https://github.com/Rust-GPU/rust-gpu", rev = "62401280ab4b512c734ad1aceee7553385e17418" }
+
+[package.metadata.rust-gpu.build]
+target = "spirv-unknown-vulkan1.3"
+output-dir = "./target/a840-spv"
+release = true
+deny-warnings = true
+multimodule = true
+spirv-metadata = "NameVariables"
+
+[package.metadata.rust-gpu.install]
+spirv_builder_source = "https://github.com/Rust-GPU/rust-gpu"
+spirv_builder_version = "v0.11.0"
+auto-install-rust-toolchain = true

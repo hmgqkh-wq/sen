@@ -204,5 +204,48 @@ class A840v2PipelineTests(unittest.TestCase):
         self.assertIn("Zstandard must be statically linked", packager)
 
 
+
+    def test_experiment_profiles_are_isolated_and_part_of_cache_identity(self):
+        common = (ROOT / "patches/common/apply_common.sh").read_text()
+        build = (ROOT / "build_turnip_a840.sh").read_text()
+        workflow = (ROOT / ".github/workflows/build-a840v2.yml").read_text()
+
+        for profile in ("baseline", "compute", "graphics", "full"):
+            self.assertIn(profile, common)
+            self.assertIn(profile, build)
+            self.assertIn(profile, workflow)
+
+        self.assertIn("A840_EXPERIMENT_PROFILE", common)
+        self.assertIn('if [[ "$A840_EXPERIMENT_PROFILE" == "compute" || "$A840_EXPERIMENT_PROFILE" == "full" ]]; then', common)
+        self.assertIn('if [[ "$A840_EXPERIMENT_PROFILE" == "graphics" || "$A840_EXPERIMENT_PROFILE" == "full" ]]; then', common)
+        self.assertIn("experiment_profile = sys.argv[3]", build)
+        self.assertIn("experiment=%s:zstd=%s", build)
+        self.assertIn("A840_EXPERIMENT_PROFILE:", workflow)
+        self.assertIn("inputs.a840_experiment_profile", workflow)
+        self.assertIn("A840_GMEM_MAXIMIZE requires graphics or full", common)
+
+    def test_rust_gpu_shader_lab_is_pinned_and_validator_gated(self):
+        shader_dir = ROOT / "performance/a840-forge/shader-lab"
+        cargo = (shader_dir / "Cargo.toml").read_text()
+        source = (shader_dir / "src/lib.rs").read_text()
+        workflow = (ROOT / ".github/workflows/a840-shader-lab.yml").read_text()
+
+        self.assertIn("62401280ab4b512c734ad1aceee7553385e17418", cargo)
+        self.assertIn('channel = "nightly-2026-08-15"', (shader_dir / "rust-toolchain.toml").read_text())
+        for entry in ("affine_lsr_probe", "divergent_loop_probe", "memory_stride_probe", "shared_reduce_probe"):
+            self.assertIn(entry, source)
+        self.assertIn("spirv-val --target-env vulkan1.3", workflow)
+        self.assertIn("actions/upload-artifact@v4", workflow)
+
+    def test_paired_autotune_evaluator_requires_repeated_controlled_runs(self):
+        evaluator = (ROOT / "performance/a840-forge/a840_autotune.py").read_text()
+        tests = (ROOT / "tests/test_a840_autotune.py").read_text()
+        self.assertIn("MIN_RUNS = 3", evaluator)
+        self.assertIn("MIN_FRAMES = 60", evaluator)
+        self.assertIn("upper_confidence_bound", evaluator)
+        self.assertIn("launch environments differ outside --allow-env-diff", evaluator)
+        self.assertIn("test_paired_evaluation_detects_repeatable_gpu_and_frame_gain", tests)
+
+
 if __name__ == "__main__":
     unittest.main()
