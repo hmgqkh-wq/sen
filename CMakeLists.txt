@@ -54,6 +54,7 @@ add_library(rift_spirv STATIC src/spirv/module.cpp)
 add_library(RIFT::Spirv ALIAS rift_spirv)
 target_include_directories(rift_spirv PUBLIC
  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+target_include_directories(rift_spirv PRIVATE "${spirv_headers_SOURCE_DIR}/include")
 target_compile_features(rift_spirv PUBLIC cxx_std_20)
 target_link_libraries(rift_spirv PUBLIC RIFT::Core SPIRV-Tools-static)
 set_target_properties(rift_spirv PROPERTIES
