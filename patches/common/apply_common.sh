@@ -28,6 +28,8 @@ if [[ "${A840V2_SAFE_PIPELINE:-0}" == "1" ]]; then
         python3 "$FORGE_DIR/apply_a840_compute_wave_pressure.py" --mesa-dir "$MESA_DIR"
         # A840-only affine integer-multiply strength reduction before compute loop unrolling.
         python3 "$FORGE_DIR/apply_a840_loop_strength_reduce.py" --project-root "$HERE/../.." --mesa-dir "$MESA_DIR"
+        # A840 compute: aggressively unroll known loops to expose memory-level parallelism.
+        python3 "$FORGE_DIR/apply_a840_aggressive_unroll.py" --mesa-dir "$MESA_DIR"
         # Exact-A840 scheduling candidates: scalar-ALU policy and linear compute workgroup launch.
         python3 "$FORGE_DIR/apply_a840_compute_candidates.py" --mesa-dir "$MESA_DIR"
         # A840-only branch selection for leaf blocks containing expensive SFU operations.

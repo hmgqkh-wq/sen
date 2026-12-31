@@ -43,3 +43,8 @@ Device-level A/B is still required for game-specific performance conclusions.
   converts supported loop-invariant multiply patterns into loop-carried
   additions. The upstream A840 convolution timing is a research result, not a
   measurement of this Turnip build or the OnePlus 15.
+
+- Sets NIR's aggressive loop-unroll budget to 128 only for chip ID
+  0xffff44050A31. The upstream A840 tiled-GEMM result (101 to 285 GFLOPS) is
+  not a measurement of this driver; shader size, register pressure and compile
+  latency must be checked on actual games.
