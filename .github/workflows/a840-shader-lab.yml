@@ -18,7 +18,7 @@ jobs:
     env:
       RUST_TOOLCHAIN: nightly-2026-08-15
       SHADER_DIR: performance/a840-forge/shader-lab
-      SPIRV_OUT: \${{ github.workspace }}/a840-shader-lab-out
+      SPIRV_OUT: ${{ github.workspace }}/a840-shader-lab-out
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -48,9 +48,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git/db
             ~/.cargo/bin
-          key: a840-rustgpu-v0.11.0-\${{ runner.os }}-\${{ hashFiles('performance/a840-forge/shader-lab/Cargo.toml') }}
+          key: a840-rustgpu-v0.11.0-${{ runner.os }}-${{ hashFiles('performance/a840-forge/shader-lab/Cargo.toml') }}
           restore-keys: |
-            a840-rustgpu-v0.11.0-\${{ runner.os }}-
+            a840-rustgpu-v0.11.0-${{ runner.os }}-
 
       - name: Install cargo-gpu v0.11.0
         run: |
@@ -92,7 +92,7 @@ jobs:
           python3 performance/a840-forge/spirv_profile.py \
             --input-dir "$SPIRV_OUT" \
             --output "$SPIRV_OUT/a840-shader-genome.json"
-          python3 -m unittest tests/test_a840_spirv_profile.py -v
+          python3 tests/test_a840_spirv_profile.py -v
           python3 - "$SPIRV_OUT/a840-shader-genome.json" <<'PY'
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as stream:
@@ -106,7 +106,7 @@ PY
       - name: Upload validated SPIR-V modules
         uses: actions/upload-artifact@v4
         with:
-          name: A840-Shader-Lab-RustGPU-v0.11.0-\${{ github.run_number }}
+          name: A840-Shader-Lab-RustGPU-v0.11.0-${{ github.run_number }}
           path: a840-shader-lab-out/
           if-no-files-found: error
           retention-days: 30
