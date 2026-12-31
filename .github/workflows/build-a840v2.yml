@@ -200,6 +200,30 @@ jobs:
           if [[ -f "$MESA_SOURCE_DIR/src/freedreno/common/freedreno_devices.py" ]]; then
             cp "$MESA_SOURCE_DIR/src/freedreno/common/freedreno_devices.py" "$SNAP_DIR/freedreno_devices.py"
           fi
+
+          # Exact pinned sources for CPU-path and NIR optimization research.
+          for rel in \
+            src/freedreno/vulkan/tu_queue.cc \
+            src/freedreno/vulkan/tu_knl_kgsl.cc \
+            src/freedreno/vulkan/tu_descriptor_set.cc \
+            src/freedreno/vulkan/tu_pipeline.cc \
+            src/freedreno/vulkan/tu_shader.cc \
+            src/freedreno/vulkan/tu_cmd_buffer.h \
+            src/freedreno/vulkan/tu_cs.h \
+            src/freedreno/ir3/ir3_nir.c \
+            src/freedreno/ir3/ir3_compiler.c \
+            src/compiler/nir/nir_opt_loop_unroll.c \
+            src/compiler/nir/nir.h \
+            src/compiler/nir/meson.build \
+            src/compiler/nir/tests/meson.build; do
+            src="$MESA_SOURCE_DIR/$rel"
+            if [[ -f "$src" ]]; then
+              dest="${rel//\//__}"
+              cp "$src" "$SNAP_DIR/$dest"
+            else
+              echo "Snapshot source unavailable: $rel" >&2
+            fi
+          done
           exit 0
 
       - name: Upload driver, manifest, symbols and diagnostics
