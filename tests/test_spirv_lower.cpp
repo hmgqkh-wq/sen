@@ -148,7 +148,7 @@ RIFT_TEST(test_spirv_lowers_unsigned_scalar_function_into_rift_ssa) {
     if (!lowered.success) {
         for (const auto& diagnostic : lowered.diagnostics) {
             std::cerr << "scalar lowering diagnostic: "
-                      << diagnostic.message << '\\n';
+                      << diagnostic.message << '\n';
         }
     }
     RIFT_CHECK(lowered.success);
