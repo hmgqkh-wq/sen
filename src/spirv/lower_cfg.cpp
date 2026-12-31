@@ -1,10 +1,769 @@
 #include "rift/spirv/lower_cfg.hpp"
 
+#include "rift/ir/passes.hpp"
+#include "limits.hpp"
+
+#include <spirv-tools/libspirv.hpp>
+#include <spirv/unified1/spirv.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
 namespace rift::spirv {
+namespace {
+
+using rift::ir::BasicBlock;
+using rift::ir::BlockId;
+using rift::ir::GraphFunction;
+using rift::ir::Instruction;
+using rift::ir::Opcode;
+using rift::ir::PhiIncoming;
+using rift::ir::PhiNode;
+using rift::ir::TerminatorKind;
+using rift::ir::ValueId;
+using rift::ir::ValueType;
+
+struct ConstantValue final {
+    ValueType type{ValueType::u32};
+    std::uint32_t bits{0U};
+};
+
+bool read_operand_word(const spv_parsed_instruction_t& instruction,
+                       const std::size_t operand_index,
+                       std::uint32_t& value) {
+    if (operand_index >= instruction.num_operands) {
+        return false;
+    }
+    const spv_parsed_operand_t& operand = instruction.operands[operand_index];
+    const std::size_t offset = static_cast<std::size_t>(operand.offset);
+    const std::size_t count = static_cast<std::size_t>(operand.num_words);
+    if (count != 1U ||
+        offset >= static_cast<std::size_t>(instruction.num_words)) {
+        return false;
+    }
+    value = instruction.words[offset];
+    return true;
+}
+
+bool decode_literal_string(const spv_parsed_instruction_t& instruction,
+                           const std::size_t operand_index,
+                           std::string& value) {
+    if (operand_index >= instruction.num_operands) {
+        return false;
+    }
+    const spv_parsed_operand_t& operand = instruction.operands[operand_index];
+    const std::size_t offset = static_cast<std::size_t>(operand.offset);
+    const std::size_t count = static_cast<std::size_t>(operand.num_words);
+    if (count == 0U ||
+        offset + count > static_cast<std::size_t>(instruction.num_words)) {
+        return false;
+    }
+
+    value.clear();
+    for (std::size_t word_index = 0U; word_index < count; ++word_index) {
+        const std::uint32_t word = instruction.words[offset + word_index];
+        for (unsigned int byte_index = 0U; byte_index < 4U; ++byte_index) {
+            const unsigned int shift = byte_index * 8U;
+            const auto byte = static_cast<unsigned char>((word >> shift) & 0xffU);
+            if (byte == 0U) {
+                return true;
+            }
+            value.push_back(static_cast<char>(byte));
+        }
+    }
+    return false;
+}
+
+void add_diagnostic(CfgLoweringResult& result,
+                    const std::size_t instruction_index,
+                    std::string message) {
+    result.diagnostics.push_back({instruction_index, std::move(message)});
+}
+
+} // namespace
 
 CfgLoweringResult lower_scalar_cfg_function(
-    std::span<const std::uint32_t>, std::string_view) {
-    return {};
+    const std::span<const std::uint32_t> words,
+    const std::string_view function_name) {
+    CfgLoweringResult result;
+    if (function_name.empty()) {
+        add_diagnostic(result, 0U, "function name is empty");
+        return result;
+    }
+    if (words.empty()) {
+        add_diagnostic(result, 0U, "SPIR-V module is empty");
+        return result;
+    }
+
+    const detail::HeaderInfo header = detail::inspect_header(words);
+    if (header.recognized &&
+        header.id_bound > detail::kMaxSpirvIdBound) {
+        add_diagnostic(result, 0U, detail::kSpirvIdBoundSafetyMessage);
+        return result;
+    }
+
+    const std::vector<std::uint32_t> binary(words.begin(), words.end());
+    spvtools::SpirvTools tools(SPV_ENV_VULKAN_1_4);
+    std::size_t instruction_index = 0U;
+    tools.SetMessageConsumer(
+        [&result](const spv_message_level_t,
+                  const char*,
+                  const spv_position_t& position,
+                  const char* message) {
+            add_diagnostic(
+                result, static_cast<std::size_t>(position.index),
+                message == nullptr ? "SPIR-V validation diagnostic"
+                                   : std::string{message});
+        });
+
+    if (!tools.Validate(binary)) {
+        if (result.diagnostics.empty()) {
+            add_diagnostic(result, 0U, "SPIR-V validation failed");
+        }
+        return result;
+    }
+
+    std::unordered_map<ValueId, ValueType> scalar_types;
+    std::unordered_set<ValueId> void_types;
+    std::unordered_map<ValueId, ConstantValue> constants;
+    std::unordered_map<ValueId, std::string> debug_names;
+    std::unordered_map<ValueId, std::string> entry_point_names;
+    std::unordered_map<ValueId, ValueType> lowered_types;
+    std::unordered_set<ValueId> materialized_constants;
+    std::vector<Instruction> parameter_instructions;
+    std::vector<Instruction> pending_constants;
+
+    bool target_started = false;
+    bool target_completed = false;
+    bool in_target_function = false;
+    bool target_failed = false;
+    bool target_returns_void = false;
+    bool saw_label = false;
+    bool current_terminated = false;
+    bool current_saw_non_phi = false;
+    ValueType target_return_type = ValueType::u32;
+    std::size_t current_block_index = 0U;
+    std::size_t entry_parameter_count = 0U;
+
+    const auto fail = [&](const std::string& message) {
+        target_failed = true;
+        add_diagnostic(result, instruction_index, message);
+    };
+
+    const auto supported_type = [&scalar_types](const ValueId type_id,
+                                                ValueType& type) {
+        const auto found = scalar_types.find(type_id);
+        if (found == scalar_types.end()) {
+            return false;
+        }
+        type = found->second;
+        return true;
+    };
+
+    const auto result_type_is = [&](const spv_parsed_instruction_t& instruction,
+                                    const ValueType expected) {
+        ValueType actual{};
+        if (!supported_type(instruction.type_id, actual) || actual != expected) {
+            fail("instruction result type is outside the supported scalar subset");
+            return false;
+        }
+        return true;
+    };
+
+    const auto read_id_operand = [&](const spv_parsed_instruction_t& instruction,
+                                     const std::size_t operand_index,
+                                     ValueId& id) {
+        if (!read_operand_word(instruction, operand_index, id) || id == 0U) {
+            fail("malformed or zero SPIR-V ID operand");
+            return false;
+        }
+        return true;
+    };
+
+    const auto current_block = [&]() -> BasicBlock& {
+        return result.function.blocks[current_block_index];
+    };
+
+    const auto materialize = [&](const ValueId id) {
+        if (lowered_types.contains(id)) {
+            return true;
+        }
+        const auto found = constants.find(id);
+        if (found == constants.end()) {
+            fail("operand is not a function value or supported scalar constant");
+            return false;
+        }
+        if (materialized_constants.insert(id).second) {
+            const ConstantValue value = found->second;
+            const Opcode opcode = value.type == ValueType::u32
+                ? Opcode::constant_u32
+                : value.type == ValueType::boolean
+                    ? Opcode::constant_bool : Opcode::constant_f32;
+            pending_constants.emplace_back(
+                id, opcode, rift::ir::kInvalidValue, rift::ir::kInvalidValue,
+                value.bits);
+            lowered_types.emplace(id, value.type);
+        }
+        return true;
+    };
+
+    const auto lowered_type_is = [&](const ValueId id,
+                                     const ValueType expected) {
+        const auto found = lowered_types.find(id);
+        if (found == lowered_types.end() || found->second != expected) {
+            fail("operand type is outside the supported scalar instruction contract");
+            return false;
+        }
+        return true;
+    };
+
+    const auto emit_binary = [&](const spv_parsed_instruction_t& instruction,
+                                 const Opcode opcode,
+                                 const ValueType result_type,
+                                 const ValueType operand_type) {
+        ValueId lhs = 0U;
+        ValueId rhs = 0U;
+        if (!result_type_is(instruction, result_type) ||
+            !read_id_operand(instruction, 2U, lhs) ||
+            !read_id_operand(instruction, 3U, rhs) ||
+            !materialize(lhs) || !materialize(rhs) ||
+            !lowered_type_is(lhs, operand_type) ||
+            !lowered_type_is(rhs, operand_type)) {
+            return false;
+        }
+        current_block().instructions.emplace_back(
+            instruction.result_id, opcode, lhs, rhs, 0U);
+        lowered_types.insert_or_assign(instruction.result_id, result_type);
+        current_saw_non_phi = true;
+        return true;
+    };
+
+    const auto set_terminator = [&](const rift::ir::Terminator& terminator) {
+        if (!saw_label || current_terminated) {
+            fail("multiple or misplaced terminators in target function");
+            return false;
+        }
+        current_block().terminator = terminator;
+        current_terminated = true;
+        current_saw_non_phi = true;
+        return true;
+    };
+
+    const auto instruction_parser =
+        [&](const spv_parsed_instruction_t& instruction) -> spv_result_t {
+            ++instruction_index;
+
+            if (instruction.opcode == SpvOpName) {
+                ValueId target = 0U;
+                std::string name;
+                if (!read_operand_word(instruction, 0U, target) ||
+                    !decode_literal_string(instruction, 1U, name)) {
+                    fail("malformed OpName");
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                debug_names.insert_or_assign(target, std::move(name));
+                return SPV_SUCCESS;
+            }
+
+            if (instruction.opcode == SpvOpEntryPoint) {
+                ValueId target = 0U;
+                std::string name;
+                if (!read_operand_word(instruction, 1U, target) ||
+                    !decode_literal_string(instruction, 2U, name)) {
+                    fail("malformed OpEntryPoint");
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                entry_point_names.insert_or_assign(target, std::move(name));
+                return SPV_SUCCESS;
+            }
+
+            if (instruction.opcode == SpvOpTypeVoid) {
+                void_types.insert(instruction.result_id);
+                return SPV_SUCCESS;
+            }
+            if (instruction.opcode == SpvOpTypeBool) {
+                scalar_types.insert_or_assign(instruction.result_id,
+                                               ValueType::boolean);
+                return SPV_SUCCESS;
+            }
+            if (instruction.opcode == SpvOpTypeInt) {
+                std::uint32_t width = 0U;
+                std::uint32_t signedness = 0U;
+                if (!read_operand_word(instruction, 1U, width) ||
+                    !read_operand_word(instruction, 2U, signedness)) {
+                    fail("malformed OpTypeInt");
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                if (width == 32U && signedness == 0U) {
+                    scalar_types.insert_or_assign(instruction.result_id,
+                                                   ValueType::u32);
+                }
+                return SPV_SUCCESS;
+            }
+            if (instruction.opcode == SpvOpTypeFloat) {
+                std::uint32_t width = 0U;
+                if (!read_operand_word(instruction, 1U, width)) {
+                    fail("malformed OpTypeFloat");
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                if (width == 32U) {
+                    scalar_types.insert_or_assign(instruction.result_id,
+                                                   ValueType::f32);
+                }
+                return SPV_SUCCESS;
+            }
+            if (instruction.opcode == SpvOpConstant) {
+                ValueType type{};
+                std::uint32_t bits = 0U;
+                if (supported_type(instruction.type_id, type) &&
+                    read_operand_word(instruction, 2U, bits)) {
+                    constants.insert_or_assign(instruction.result_id,
+                                                ConstantValue{type, bits});
+                }
+                return SPV_SUCCESS;
+            }
+            if (instruction.opcode == SpvOpConstantTrue ||
+                instruction.opcode == SpvOpConstantFalse) {
+                ValueType type{};
+                if (supported_type(instruction.type_id, type) &&
+                    type == ValueType::boolean) {
+                    const std::uint32_t bits =
+                        instruction.opcode == SpvOpConstantTrue ? 1U : 0U;
+                    constants.insert_or_assign(instruction.result_id,
+                                                ConstantValue{type, bits});
+                }
+                return SPV_SUCCESS;
+            }
+
+            if (instruction.opcode == SpvOpFunction) {
+                if (in_target_function) {
+                    fail("nested OpFunction inside target function");
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                const auto debug_name = debug_names.find(instruction.result_id);
+                const auto entry_name = entry_point_names.find(instruction.result_id);
+                const bool matches_debug =
+                    debug_name != debug_names.end() &&
+                    debug_name->second == function_name;
+                const bool matches_entry =
+                    entry_name != entry_point_names.end() &&
+                    entry_name->second == function_name;
+                if (!matches_debug && !matches_entry) {
+                    return SPV_SUCCESS;
+                }
+                if (target_started) {
+                    fail("function name resolves to more than one function");
+                    return SPV_ERROR_INVALID_DATA;
+                }
+
+                target_started = true;
+                in_target_function = true;
+                target_returns_void = void_types.contains(instruction.type_id);
+                if (!target_returns_void &&
+                    !supported_type(instruction.type_id, target_return_type)) {
+                    fail("target function return type is outside the supported scalar subset");
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                result.function.name = std::string{function_name};
+                result.function.returns_void = target_returns_void;
+                result.function.return_type = target_return_type;
+                return SPV_SUCCESS;
+            }
+
+            if (!in_target_function) {
+                return SPV_SUCCESS;
+            }
+
+            if (instruction.opcode == SpvOpFunctionEnd) {
+                if (!saw_label || !current_terminated) {
+                    fail("target function ends without a complete final basic block");
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                if (result.function.blocks.empty()) {
+                    fail("target function has no basic blocks");
+                    return SPV_ERROR_INVALID_DATA;
+                }
+
+                BasicBlock& entry = result.function.blocks.front();
+                if (entry_parameter_count > entry.instructions.size()) {
+                    fail("entry parameter placement is inconsistent");
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                entry.instructions.insert(
+                    entry.instructions.begin() +
+                        static_cast<std::ptrdiff_t>(entry_parameter_count),
+                    pending_constants.begin(), pending_constants.end());
+
+                in_target_function = false;
+                target_completed = !target_failed;
+                return target_failed ? SPV_ERROR_INVALID_DATA : SPV_SUCCESS;
+            }
+
+            if (instruction.opcode == SpvOpLine ||
+                instruction.opcode == SpvOpNoLine ||
+                instruction.opcode == SpvOpNop) {
+                return SPV_SUCCESS;
+            }
+
+            if (saw_label && current_terminated) {
+                fail("instruction appears after the basic block terminator");
+                return SPV_ERROR_INVALID_DATA;
+            }
+
+            if (instruction.opcode == SpvOpFunctionParameter) {
+                if (saw_label) {
+                    fail("function parameter appears after the first label");
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                ValueType type{};
+                if (!supported_type(instruction.type_id, type)) {
+                    fail("function parameter type is outside the supported scalar subset");
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                if (result.function.parameters.size() >=
+                    static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max())) {
+                    fail("target function has too many parameters");
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                const auto parameter_index =
+                    static_cast<std::uint32_t>(result.function.parameters.size());
+                result.function.parameters.push_back(type);
+                const Opcode opcode = type == ValueType::u32
+                    ? Opcode::parameter_u32
+                    : type == ValueType::boolean
+                        ? Opcode::parameter_bool : Opcode::parameter_f32;
+                parameter_instructions.emplace_back(
+                    instruction.result_id, opcode,
+                    rift::ir::kInvalidValue, rift::ir::kInvalidValue,
+                    parameter_index);
+                lowered_types.emplace(instruction.result_id, type);
+                return SPV_SUCCESS;
+            }
+
+            if (instruction.opcode == SpvOpLabel) {
+                if (saw_label && !current_terminated) {
+                    fail("basic block is missing a terminator before the next label");
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                BasicBlock block;
+                block.id = instruction.result_id;
+                result.function.blocks.push_back(std::move(block));
+                current_block_index = result.function.blocks.size() - 1U;
+                if (!saw_label) {
+                    result.function.blocks.back().instructions =
+                        parameter_instructions;
+                    entry_parameter_count = parameter_instructions.size();
+                }
+                saw_label = true;
+                current_terminated = false;
+                current_saw_non_phi = false;
+                return SPV_SUCCESS;
+            }
+
+            if (!saw_label) {
+                fail("target function instruction appears before its first label");
+                return SPV_ERROR_INVALID_DATA;
+            }
+
+            if (instruction.opcode == SpvOpPhi) {
+                if (current_saw_non_phi) {
+                    fail("OpPhi appears after a non-phi instruction in its block");
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                ValueType type{};
+                if (!supported_type(instruction.type_id, type) ||
+                    instruction.num_operands < 4U ||
+                    ((instruction.num_operands - 2U) % 2U) != 0U) {
+                    fail("malformed or unsupported OpPhi instruction");
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                PhiNode phi;
+                phi.result = instruction.result_id;
+                phi.type = type;
+                phi.incoming.reserve(
+                    static_cast<std::size_t>((instruction.num_operands - 2U) / 2U));
+                for (std::size_t operand = 2U;
+                     operand + 1U < static_cast<std::size_t>(instruction.num_operands);
+                     operand += 2U) {
+                    ValueId value = 0U;
+                    ValueId predecessor = 0U;
+                    if (!read_id_operand(instruction, operand, value) ||
+                        !read_id_operand(instruction, operand + 1U, predecessor) ||
+                        !materialize(value) || !lowered_type_is(value, type)) {
+                        return SPV_ERROR_INVALID_DATA;
+                    }
+                    phi.incoming.push_back(
+                        PhiIncoming{static_cast<BlockId>(predecessor), value});
+                }
+                current_block().phis.push_back(std::move(phi));
+                lowered_types.emplace(instruction.result_id, type);
+                return SPV_SUCCESS;
+            }
+
+            if (instruction.opcode == SpvOpSelectionMerge) {
+                ValueId merge = 0U;
+                if (!read_id_operand(instruction, 0U, merge) ||
+                    current_block().merge_block != rift::ir::kInvalidBlock) {
+                    fail("malformed or duplicate OpSelectionMerge");
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                current_block().merge_block = static_cast<BlockId>(merge);
+                current_saw_non_phi = true;
+                return SPV_SUCCESS;
+            }
+
+            if (instruction.opcode == SpvOpLoopMerge) {
+                ValueId merge = 0U;
+                ValueId continue_target = 0U;
+                if (!read_id_operand(instruction, 0U, merge) ||
+                    !read_id_operand(instruction, 1U, continue_target) ||
+                    current_block().merge_block != rift::ir::kInvalidBlock ||
+                    current_block().continue_block != rift::ir::kInvalidBlock) {
+                    fail("malformed or duplicate OpLoopMerge");
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                current_block().merge_block = static_cast<BlockId>(merge);
+                current_block().continue_block =
+                    static_cast<BlockId>(continue_target);
+                current_saw_non_phi = true;
+                return SPV_SUCCESS;
+            }
+
+            if (instruction.opcode == SpvOpBranch) {
+                ValueId target = 0U;
+                if (!read_id_operand(instruction, 0U, target)) {
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                return set_terminator(rift::ir::Terminator{
+                    TerminatorKind::branch, static_cast<BlockId>(target)})
+                    ? SPV_SUCCESS : SPV_ERROR_INVALID_DATA;
+            }
+
+            if (instruction.opcode == SpvOpBranchConditional) {
+                ValueId condition = 0U;
+                ValueId true_target = 0U;
+                ValueId false_target = 0U;
+                if (instruction.num_operands < 3U ||
+                    !read_id_operand(instruction, 0U, condition) ||
+                    !read_id_operand(instruction, 1U, true_target) ||
+                    !read_id_operand(instruction, 2U, false_target) ||
+                    !materialize(condition) ||
+                    !lowered_type_is(condition, ValueType::boolean)) {
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                return set_terminator(rift::ir::Terminator{
+                    TerminatorKind::conditional_branch,
+                    rift::ir::kInvalidBlock,
+                    static_cast<BlockId>(true_target),
+                    static_cast<BlockId>(false_target),
+                    condition})
+                    ? SPV_SUCCESS : SPV_ERROR_INVALID_DATA;
+            }
+
+            if (instruction.opcode == SpvOpReturn) {
+                if (!target_returns_void) {
+                    fail("OpReturn used by a function with a non-void return type");
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                return set_terminator(rift::ir::Terminator{
+                    TerminatorKind::return_void})
+                    ? SPV_SUCCESS : SPV_ERROR_INVALID_DATA;
+            }
+
+            if (instruction.opcode == SpvOpReturnValue) {
+                ValueId value = 0U;
+                if (target_returns_void) {
+                    fail("OpReturnValue used by a void function");
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                if (!read_id_operand(instruction, 0U, value) ||
+                    !materialize(value) ||
+                    !lowered_type_is(value, target_return_type)) {
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                return set_terminator(rift::ir::Terminator{
+                    TerminatorKind::return_value,
+                    rift::ir::kInvalidBlock,
+                    rift::ir::kInvalidBlock,
+                    rift::ir::kInvalidBlock,
+                    rift::ir::kInvalidValue,
+                    value})
+                    ? SPV_SUCCESS : SPV_ERROR_INVALID_DATA;
+            }
+
+            if (instruction.opcode == SpvOpUnreachable) {
+                return set_terminator(rift::ir::Terminator{
+                    TerminatorKind::unreachable})
+                    ? SPV_SUCCESS : SPV_ERROR_INVALID_DATA;
+            }
+
+            if (instruction.opcode == SpvOpIAdd) {
+                return emit_binary(instruction, Opcode::add_u32,
+                                   ValueType::u32, ValueType::u32)
+                    ? SPV_SUCCESS : SPV_ERROR_INVALID_DATA;
+            }
+            if (instruction.opcode == SpvOpISub) {
+                return emit_binary(instruction, Opcode::subtract_u32,
+                                   ValueType::u32, ValueType::u32)
+                    ? SPV_SUCCESS : SPV_ERROR_INVALID_DATA;
+            }
+            if (instruction.opcode == SpvOpIMul) {
+                return emit_binary(instruction, Opcode::multiply_u32,
+                                   ValueType::u32, ValueType::u32)
+                    ? SPV_SUCCESS : SPV_ERROR_INVALID_DATA;
+            }
+            if (instruction.opcode == SpvOpBitwiseXor) {
+                return emit_binary(instruction, Opcode::xor_u32,
+                                   ValueType::u32, ValueType::u32)
+                    ? SPV_SUCCESS : SPV_ERROR_INVALID_DATA;
+            }
+            if (instruction.opcode == SpvOpBitwiseAnd) {
+                return emit_binary(instruction, Opcode::and_u32,
+                                   ValueType::u32, ValueType::u32)
+                    ? SPV_SUCCESS : SPV_ERROR_INVALID_DATA;
+            }
+            if (instruction.opcode == SpvOpBitwiseOr) {
+                return emit_binary(instruction, Opcode::or_u32,
+                                   ValueType::u32, ValueType::u32)
+                    ? SPV_SUCCESS : SPV_ERROR_INVALID_DATA;
+            }
+            if (instruction.opcode == SpvOpIEqual) {
+                return emit_binary(instruction, Opcode::equal_u32,
+                                   ValueType::boolean, ValueType::u32)
+                    ? SPV_SUCCESS : SPV_ERROR_INVALID_DATA;
+            }
+            if (instruction.opcode == SpvOpULessThan) {
+                return emit_binary(instruction, Opcode::unsigned_less_than_u32,
+                                   ValueType::boolean, ValueType::u32)
+                    ? SPV_SUCCESS : SPV_ERROR_INVALID_DATA;
+            }
+            if (instruction.opcode == SpvOpFAdd) {
+                return emit_binary(instruction, Opcode::add_f32,
+                                   ValueType::f32, ValueType::f32)
+                    ? SPV_SUCCESS : SPV_ERROR_INVALID_DATA;
+            }
+            if (instruction.opcode == SpvOpFSub) {
+                return emit_binary(instruction, Opcode::subtract_f32,
+                                   ValueType::f32, ValueType::f32)
+                    ? SPV_SUCCESS : SPV_ERROR_INVALID_DATA;
+            }
+            if (instruction.opcode == SpvOpFMul) {
+                return emit_binary(instruction, Opcode::multiply_f32,
+                                   ValueType::f32, ValueType::f32)
+                    ? SPV_SUCCESS : SPV_ERROR_INVALID_DATA;
+            }
+
+            if (instruction.opcode == SpvOpLogicalNot) {
+                ValueId source = 0U;
+                if (!result_type_is(instruction, ValueType::boolean) ||
+                    !read_id_operand(instruction, 2U, source) ||
+                    !materialize(source) ||
+                    !lowered_type_is(source, ValueType::boolean)) {
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                current_block().instructions.emplace_back(
+                    instruction.result_id, Opcode::logical_not, source,
+                    rift::ir::kInvalidValue, 0U);
+                lowered_types.emplace(instruction.result_id, ValueType::boolean);
+                current_saw_non_phi = true;
+                return SPV_SUCCESS;
+            }
+            if (instruction.opcode == SpvOpLogicalAnd ||
+                instruction.opcode == SpvOpLogicalOr) {
+                const Opcode opcode = instruction.opcode == SpvOpLogicalAnd
+                    ? Opcode::logical_and : Opcode::logical_or;
+                return emit_binary(instruction, opcode, ValueType::boolean,
+                                   ValueType::boolean)
+                    ? SPV_SUCCESS : SPV_ERROR_INVALID_DATA;
+            }
+            if (instruction.opcode == SpvOpSelect) {
+                ValueId condition = 0U;
+                ValueId true_value = 0U;
+                ValueId false_value = 0U;
+                if (!result_type_is(instruction, ValueType::u32) ||
+                    !read_id_operand(instruction, 2U, condition) ||
+                    !read_id_operand(instruction, 3U, true_value) ||
+                    !read_id_operand(instruction, 4U, false_value) ||
+                    !materialize(condition) ||
+                    !materialize(true_value) ||
+                    !materialize(false_value) ||
+                    !lowered_type_is(condition, ValueType::boolean) ||
+                    !lowered_type_is(true_value, ValueType::u32) ||
+                    !lowered_type_is(false_value, ValueType::u32)) {
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                current_block().instructions.emplace_back(
+                    instruction.result_id, Opcode::select_u32, condition,
+                    true_value, 0U, false_value);
+                lowered_types.emplace(instruction.result_id, ValueType::u32);
+                current_saw_non_phi = true;
+                return SPV_SUCCESS;
+            }
+            if (instruction.opcode == SpvOpFNegate) {
+                ValueId source = 0U;
+                if (!result_type_is(instruction, ValueType::f32) ||
+                    !read_id_operand(instruction, 2U, source) ||
+                    !materialize(source) ||
+                    !lowered_type_is(source, ValueType::f32)) {
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                current_block().instructions.emplace_back(
+                    instruction.result_id, Opcode::negate_f32, source,
+                    rift::ir::kInvalidValue, 0U);
+                lowered_types.emplace(instruction.result_id, ValueType::f32);
+                current_saw_non_phi = true;
+                return SPV_SUCCESS;
+            }
+
+            fail("unsupported SPIR-V opcode in target CFG function: " +
+                 std::to_string(instruction.opcode));
+            return SPV_ERROR_INVALID_DATA;
+        };
+
+    const spvtools::HeaderParser header_parser =
+        [](const spv_endianness_t, const spv_parsed_header_t&) {
+            return SPV_SUCCESS;
+        };
+    const bool parsed = tools.Parse(binary, header_parser, instruction_parser);
+    if (!parsed || target_failed) {
+        if (result.diagnostics.empty()) {
+            add_diagnostic(result, instruction_index,
+                           "SPIR-V CFG lowering failed");
+        }
+        result.function = GraphFunction{};
+        return result;
+    }
+
+    if (!target_started || !target_completed || result.function.blocks.empty()) {
+        add_diagnostic(result, instruction_index,
+                       "named CFG function was not found or was not completely lowered");
+        result.function = GraphFunction{};
+        return result;
+    }
+
+    const std::vector<rift::ir::CfgDiagnostic> verification =
+        rift::ir::verify_cfg(result.function);
+    if (!verification.empty()) {
+        for (const rift::ir::CfgDiagnostic& diagnostic : verification) {
+            add_diagnostic(
+                result, diagnostic.instruction_index,
+                "lowered CFG verification failed in block " +
+                    std::to_string(diagnostic.block_id) + ": " +
+                    diagnostic.message);
+        }
+        result.function = GraphFunction{};
+        return result;
+    }
+
+    result.success = true;
+    return result;
 }
 
 } // namespace rift::spirv
