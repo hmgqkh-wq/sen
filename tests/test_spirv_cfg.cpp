@@ -3,6 +3,7 @@
 #include "rift/ir/cfg.hpp"
 #include "rift/ir/cfg_passes.hpp"
 #include "rift/spirv/lower_cfg.hpp"
+#include "rift/spirv/emit_cfg.hpp"
 
 #include <algorithm>
 
@@ -265,6 +266,16 @@ RIFT_TEST(test_spirv_cfg_lowers_diamond_and_typed_phi) {
     RIFT_CHECK(execute_scalar_cfg(optimized, {1U, 123U, 456U}) == 123U);
     RIFT_CHECK(execute_scalar_cfg(optimized, {0U, 123U, 456U}) == 456U);
 
+    const auto emitted = rift::spirv::emit_cfg_module(optimized);
+    RIFT_CHECK(emitted.success);
+    RIFT_CHECK(!emitted.words.empty());
+    const auto round_trip =
+        rift::spirv::lower_scalar_cfg_function(emitted.words, "choose");
+    RIFT_CHECK(round_trip.success);
+    RIFT_CHECK(rift::ir::verify_cfg(round_trip.function).empty());
+    RIFT_CHECK(execute_scalar_cfg(round_trip.function, {1U, 123U, 456U}) == 123U);
+    RIFT_CHECK(execute_scalar_cfg(round_trip.function, {0U, 123U, 456U}) == 456U);
+
     const auto main = rift::spirv::lower_scalar_cfg_function(words, "main");
     RIFT_CHECK(main.success);
     RIFT_CHECK(main.function.returns_void);
@@ -304,6 +315,17 @@ RIFT_TEST(test_spirv_cfg_lowers_loop_carried_phi_and_merges) {
     RIFT_CHECK(execute_scalar_cfg(optimized, {0U, 0U}) == 0U);
     RIFT_CHECK(execute_scalar_cfg(optimized, {2U, 7U}) == 7U);
     RIFT_CHECK(execute_scalar_cfg(optimized, {13U, 7U}) == 13U);
+
+    const auto emitted = rift::spirv::emit_cfg_module(optimized);
+    RIFT_CHECK(emitted.success);
+    RIFT_CHECK(!emitted.words.empty());
+    const auto round_trip =
+        rift::spirv::lower_scalar_cfg_function(emitted.words, "loop");
+    RIFT_CHECK(round_trip.success);
+    RIFT_CHECK(rift::ir::verify_cfg(round_trip.function).empty());
+    RIFT_CHECK(execute_scalar_cfg(round_trip.function, {0U, 0U}) == 0U);
+    RIFT_CHECK(execute_scalar_cfg(round_trip.function, {2U, 7U}) == 7U);
+    RIFT_CHECK(execute_scalar_cfg(round_trip.function, {13U, 7U}) == 13U);
 }
 
 RIFT_TEST(test_spirv_cfg_rejects_unsupported_opcode_without_partial_graph) {
@@ -315,6 +337,19 @@ RIFT_TEST(test_spirv_cfg_rejects_unsupported_opcode_without_partial_graph) {
     RIFT_CHECK(!lowered.success);
     RIFT_CHECK(!lowered.diagnostics.empty());
     RIFT_CHECK(lowered.function.blocks.empty());
+}
+
+RIFT_TEST(test_spirv_cfg_emission_rejects_invalid_graph) {
+    const std::vector<std::uint32_t> words = assemble(kDiamondModule);
+    RIFT_CHECK(!words.empty());
+    auto lowered = rift::spirv::lower_scalar_cfg_function(words, "choose");
+    RIFT_CHECK(lowered.success);
+
+    lowered.function.blocks[0].terminator.true_target = 0xfffffff0U;
+    const auto emitted = rift::spirv::emit_cfg_module(lowered.function);
+    RIFT_CHECK(!emitted.success);
+    RIFT_CHECK(emitted.words.empty());
+    RIFT_CHECK(!emitted.diagnostics.empty());
 }
 
 RIFT_TEST(test_spirv_cfg_rejects_unknown_function_name) {

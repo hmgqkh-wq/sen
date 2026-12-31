@@ -44,12 +44,14 @@ void test_spirv_cfg_lowers_diamond_and_typed_phi();
 void test_spirv_cfg_lowers_loop_carried_phi_and_merges();
 void test_spirv_cfg_rejects_unsupported_opcode_without_partial_graph();
 void test_spirv_cfg_rejects_unknown_function_name();
+void test_spirv_cfg_emission_rejects_invalid_graph();
 
 int main() {
  RIFT_RUN(test_spirv_cfg_lowers_diamond_and_typed_phi);
  RIFT_RUN(test_spirv_cfg_lowers_loop_carried_phi_and_merges);
  RIFT_RUN(test_spirv_cfg_rejects_unsupported_opcode_without_partial_graph);
  RIFT_RUN(test_spirv_cfg_rejects_unknown_function_name);
+ RIFT_RUN(test_spirv_cfg_emission_rejects_invalid_graph);
  RIFT_RUN(test_cfg_accepts_diamond_with_typed_phi);
  RIFT_RUN(test_cfg_rejects_phi_missing_predecessor_input);
  RIFT_RUN(test_cfg_rejects_value_that_does_not_dominate_join);
