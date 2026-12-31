@@ -43,3 +43,14 @@ GPU timestamp از query pool و timestampPeriod همان دستگاه به می
       --output android-ab-result.json
 
 این ابزار فقط گزارش‌هایی را می‌پذیرد که صحت محاسباتشان pass شده باشد، دستگاه و تنظیمات workload یکسان باشند و وضعیت حرارتی جفت‌ها نزدیک بماند. زمان ساخت Pipeline و زمان host submit/wait نیز جداگانه گزارش می‌شود، اما معیار پذیرش سود GPU فقط GPU timestamp است. اگر هر دو گروه از درایور غیر-Turnip استفاده کنند، نتیجه system-driver-only است؛ اگر فقط یک طرف Turnip باشد، mixed-driver-provenance و اگر نام/شناسهٔ خانوادهٔ درایور متفاوت باشد، driver-family-mismatch گزارش می‌شود. این نتایج به FORGE نسبت داده نمی‌شوند.
+
+
+## بارگذاری واقعی Mesa Turnip داخل APK
+
+نسخهٔ ۰٫۲٫۰ از AdrenoTools برای بارگذاری درایور سفارشی در فضای خصوصی برنامه استفاده می‌کند. ZIP خروجی بیلد A840 شامل `libvulkan_freedreno.so` و `meta.json` است. برنامه کتابخانه را از ZIP استخراج، SHA-256 آن را ثبت و ELF نوع AArch64 را اعتبارسنجی می‌کند. روت یا Shizuku لازم نیست.
+
+در برنامه، `Import Mesa Turnip ZIP` را بزنید و ZIP خروجی Turnip را انتخاب کنید؛ سپس `Use imported Turnip` و `Run GPU tests` را اجرا کنید. برای درایور Qualcomm، `Use Qualcomm system driver` را انتخاب کنید. اگر بارگذاری یا تشخیص Turnip شکست بخورد، آزمون متوقف می‌شود و به درایور سیستم fallback نمی‌کند.
+
+گزارش v5 فیلدهای `loader_source`، `requested_driver` و SHA-256 کتابخانه را ثبت می‌کند. `turnip_detected=true` فقط وقتی ثبت می‌شود که درایور سفارشی انتخاب شده و هویت Mesa Turnip از Vulkan Driver Properties تأیید شود. آزمون‌های فعلی Compute هستند و جایگزین A/B گرافیکی بازی نیستند.
+
+AdrenoTools از upstream با commit ثابت `8fae8ce254dfc1344527e05301e43f37dea2df80` دریافت و submoduleها بازگشتی دریافت می‌شوند؛ مجوزها در assets برنامه قرار می‌گیرند.

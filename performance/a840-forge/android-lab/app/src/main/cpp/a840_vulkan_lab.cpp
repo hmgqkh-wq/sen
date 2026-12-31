@@ -2,7 +2,10 @@
 #include <android/asset_manager.h>
 #include <android/asset_manager_jni.h>
 #include <android/log.h>
+#define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
+#include <dlfcn.h>
+#include "adrenotools/driver.h"
 
 #include <algorithm>
 #include <array>
@@ -17,6 +20,138 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+struct VulkanDispatch {
+    PFN_vkAllocateCommandBuffers AllocateCommandBuffers = nullptr;
+    PFN_vkAllocateDescriptorSets AllocateDescriptorSets = nullptr;
+    PFN_vkAllocateMemory AllocateMemory = nullptr;
+    PFN_vkBeginCommandBuffer BeginCommandBuffer = nullptr;
+    PFN_vkBindBufferMemory BindBufferMemory = nullptr;
+    PFN_vkCmdBindDescriptorSets CmdBindDescriptorSets = nullptr;
+    PFN_vkCmdBindPipeline CmdBindPipeline = nullptr;
+    PFN_vkCmdDispatch CmdDispatch = nullptr;
+    PFN_vkCmdPipelineBarrier CmdPipelineBarrier = nullptr;
+    PFN_vkCmdResetQueryPool CmdResetQueryPool = nullptr;
+    PFN_vkCmdWriteTimestamp CmdWriteTimestamp = nullptr;
+    PFN_vkCreateBuffer CreateBuffer = nullptr;
+    PFN_vkCreateCommandPool CreateCommandPool = nullptr;
+    PFN_vkCreateComputePipelines CreateComputePipelines = nullptr;
+    PFN_vkCreateDescriptorPool CreateDescriptorPool = nullptr;
+    PFN_vkCreateDescriptorSetLayout CreateDescriptorSetLayout = nullptr;
+    PFN_vkCreateDevice CreateDevice = nullptr;
+    PFN_vkCreateFence CreateFence = nullptr;
+    PFN_vkCreateInstance CreateInstance = nullptr;
+    PFN_vkCreatePipelineLayout CreatePipelineLayout = nullptr;
+    PFN_vkCreateQueryPool CreateQueryPool = nullptr;
+    PFN_vkCreateShaderModule CreateShaderModule = nullptr;
+    PFN_vkDestroyBuffer DestroyBuffer = nullptr;
+    PFN_vkDestroyCommandPool DestroyCommandPool = nullptr;
+    PFN_vkDestroyDescriptorPool DestroyDescriptorPool = nullptr;
+    PFN_vkDestroyDescriptorSetLayout DestroyDescriptorSetLayout = nullptr;
+    PFN_vkDestroyDevice DestroyDevice = nullptr;
+    PFN_vkDestroyFence DestroyFence = nullptr;
+    PFN_vkDestroyInstance DestroyInstance = nullptr;
+    PFN_vkDestroyPipeline DestroyPipeline = nullptr;
+    PFN_vkDestroyPipelineLayout DestroyPipelineLayout = nullptr;
+    PFN_vkDestroyQueryPool DestroyQueryPool = nullptr;
+    PFN_vkDestroyShaderModule DestroyShaderModule = nullptr;
+    PFN_vkDeviceWaitIdle DeviceWaitIdle = nullptr;
+    PFN_vkEndCommandBuffer EndCommandBuffer = nullptr;
+    PFN_vkEnumeratePhysicalDevices EnumeratePhysicalDevices = nullptr;
+    PFN_vkFlushMappedMemoryRanges FlushMappedMemoryRanges = nullptr;
+    PFN_vkFreeCommandBuffers FreeCommandBuffers = nullptr;
+    PFN_vkFreeDescriptorSets FreeDescriptorSets = nullptr;
+    PFN_vkFreeMemory FreeMemory = nullptr;
+    PFN_vkGetBufferMemoryRequirements GetBufferMemoryRequirements = nullptr;
+    PFN_vkGetDeviceProcAddr GetDeviceProcAddr = nullptr;
+    PFN_vkGetDeviceQueue GetDeviceQueue = nullptr;
+    PFN_vkGetInstanceProcAddr GetInstanceProcAddr = nullptr;
+    PFN_vkGetPhysicalDeviceMemoryProperties GetPhysicalDeviceMemoryProperties = nullptr;
+    PFN_vkGetPhysicalDeviceProperties2 GetPhysicalDeviceProperties2 = nullptr;
+    PFN_vkGetPhysicalDeviceQueueFamilyProperties GetPhysicalDeviceQueueFamilyProperties = nullptr;
+    PFN_vkGetQueryPoolResults GetQueryPoolResults = nullptr;
+    PFN_vkInvalidateMappedMemoryRanges InvalidateMappedMemoryRanges = nullptr;
+    PFN_vkMapMemory MapMemory = nullptr;
+    PFN_vkQueueSubmit QueueSubmit = nullptr;
+    PFN_vkResetCommandBuffer ResetCommandBuffer = nullptr;
+    PFN_vkResetFences ResetFences = nullptr;
+    PFN_vkUnmapMemory UnmapMemory = nullptr;
+    PFN_vkUpdateDescriptorSets UpdateDescriptorSets = nullptr;
+    PFN_vkWaitForFences WaitForFences = nullptr;
+};
+static VulkanDispatch g_vk{};
+#define vkAllocateCommandBuffers (g_vk.AllocateCommandBuffers)
+#define vkAllocateDescriptorSets (g_vk.AllocateDescriptorSets)
+#define vkAllocateMemory (g_vk.AllocateMemory)
+#define vkBeginCommandBuffer (g_vk.BeginCommandBuffer)
+#define vkBindBufferMemory (g_vk.BindBufferMemory)
+#define vkCmdBindDescriptorSets (g_vk.CmdBindDescriptorSets)
+#define vkCmdBindPipeline (g_vk.CmdBindPipeline)
+#define vkCmdDispatch (g_vk.CmdDispatch)
+#define vkCmdPipelineBarrier (g_vk.CmdPipelineBarrier)
+#define vkCmdResetQueryPool (g_vk.CmdResetQueryPool)
+#define vkCmdWriteTimestamp (g_vk.CmdWriteTimestamp)
+#define vkCreateBuffer (g_vk.CreateBuffer)
+#define vkCreateCommandPool (g_vk.CreateCommandPool)
+#define vkCreateComputePipelines (g_vk.CreateComputePipelines)
+#define vkCreateDescriptorPool (g_vk.CreateDescriptorPool)
+#define vkCreateDescriptorSetLayout (g_vk.CreateDescriptorSetLayout)
+#define vkCreateDevice (g_vk.CreateDevice)
+#define vkCreateFence (g_vk.CreateFence)
+#define vkCreateInstance (g_vk.CreateInstance)
+#define vkCreatePipelineLayout (g_vk.CreatePipelineLayout)
+#define vkCreateQueryPool (g_vk.CreateQueryPool)
+#define vkCreateShaderModule (g_vk.CreateShaderModule)
+#define vkDestroyBuffer (g_vk.DestroyBuffer)
+#define vkDestroyCommandPool (g_vk.DestroyCommandPool)
+#define vkDestroyDescriptorPool (g_vk.DestroyDescriptorPool)
+#define vkDestroyDescriptorSetLayout (g_vk.DestroyDescriptorSetLayout)
+#define vkDestroyDevice (g_vk.DestroyDevice)
+#define vkDestroyFence (g_vk.DestroyFence)
+#define vkDestroyInstance (g_vk.DestroyInstance)
+#define vkDestroyPipeline (g_vk.DestroyPipeline)
+#define vkDestroyPipelineLayout (g_vk.DestroyPipelineLayout)
+#define vkDestroyQueryPool (g_vk.DestroyQueryPool)
+#define vkDestroyShaderModule (g_vk.DestroyShaderModule)
+#define vkDeviceWaitIdle (g_vk.DeviceWaitIdle)
+#define vkEndCommandBuffer (g_vk.EndCommandBuffer)
+#define vkEnumeratePhysicalDevices (g_vk.EnumeratePhysicalDevices)
+#define vkFlushMappedMemoryRanges (g_vk.FlushMappedMemoryRanges)
+#define vkFreeCommandBuffers (g_vk.FreeCommandBuffers)
+#define vkFreeDescriptorSets (g_vk.FreeDescriptorSets)
+#define vkFreeMemory (g_vk.FreeMemory)
+#define vkGetBufferMemoryRequirements (g_vk.GetBufferMemoryRequirements)
+#define vkGetDeviceProcAddr (g_vk.GetDeviceProcAddr)
+#define vkGetDeviceQueue (g_vk.GetDeviceQueue)
+#define vkGetInstanceProcAddr (g_vk.GetInstanceProcAddr)
+#define vkGetPhysicalDeviceMemoryProperties (g_vk.GetPhysicalDeviceMemoryProperties)
+#define vkGetPhysicalDeviceProperties2 (g_vk.GetPhysicalDeviceProperties2)
+#define vkGetPhysicalDeviceQueueFamilyProperties (g_vk.GetPhysicalDeviceQueueFamilyProperties)
+#define vkGetQueryPoolResults (g_vk.GetQueryPoolResults)
+#define vkInvalidateMappedMemoryRanges (g_vk.InvalidateMappedMemoryRanges)
+#define vkMapMemory (g_vk.MapMemory)
+#define vkQueueSubmit (g_vk.QueueSubmit)
+#define vkResetCommandBuffer (g_vk.ResetCommandBuffer)
+#define vkResetFences (g_vk.ResetFences)
+#define vkUnmapMemory (g_vk.UnmapMemory)
+#define vkUpdateDescriptorSets (g_vk.UpdateDescriptorSets)
+#define vkWaitForFences (g_vk.WaitForFences)
+
+template <typename T> T require_symbol(void* library,const char* name){
+    void* symbol=dlsym(library,name);
+    if(!symbol){const char* e=dlerror();throw std::runtime_error(std::string("Vulkan loader missing ")+name+(e?std::string(": ")+e:std::string()));}
+    return reinterpret_cast<T>(symbol);
+}
+template <typename T> T require_instance_proc(VkInstance instance,const char* name){
+    auto symbol=vkGetInstanceProcAddr(instance,name);
+    if(!symbol) throw std::runtime_error(std::string("Vulkan instance dispatch missing ")+name);
+    return reinterpret_cast<T>(symbol);
+}
+template <typename T> T require_device_proc(VkDevice device,const char* name){
+    auto symbol=vkGetDeviceProcAddr(device,name);
+    if(!symbol) throw std::runtime_error(std::string("Vulkan device dispatch missing ")+name);
+    return reinterpret_cast<T>(symbol);
+}
 
 #define LOG_TAG "A840ForgeLab"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -95,21 +230,113 @@ struct Context {
     VkDescriptorPool descriptor_pool = VK_NULL_HANDLE;
     VkCommandPool command_pool = VK_NULL_HANDLE;
     bool turnip_detected = false;
+    bool use_turnip = false;
+    void* vulkan_library = nullptr;
+    bool close_vulkan_library = false;
+    std::string loader_source;
+    std::string driver_library_sha256;
 
     ~Context() {
         if (device != VK_NULL_HANDLE) {
-            vkDeviceWaitIdle(device);
-            if (command_pool != VK_NULL_HANDLE) vkDestroyCommandPool(device, command_pool, nullptr);
-            if (descriptor_pool != VK_NULL_HANDLE) vkDestroyDescriptorPool(device, descriptor_pool, nullptr);
-            if (pipeline_layout != VK_NULL_HANDLE) vkDestroyPipelineLayout(device, pipeline_layout, nullptr);
-            if (descriptor_layout != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(device, descriptor_layout, nullptr);
-            vkDestroyDevice(device, nullptr);
+            if (vkDeviceWaitIdle) vkDeviceWaitIdle(device);
+            if (command_pool != VK_NULL_HANDLE && vkDestroyCommandPool) vkDestroyCommandPool(device, command_pool, nullptr);
+            if (descriptor_pool != VK_NULL_HANDLE && vkDestroyDescriptorPool) vkDestroyDescriptorPool(device, descriptor_pool, nullptr);
+            if (pipeline_layout != VK_NULL_HANDLE && vkDestroyPipelineLayout) vkDestroyPipelineLayout(device, pipeline_layout, nullptr);
+            if (descriptor_layout != VK_NULL_HANDLE && vkDestroyDescriptorSetLayout) vkDestroyDescriptorSetLayout(device, descriptor_layout, nullptr);
+            if (vkDestroyDevice) vkDestroyDevice(device, nullptr);
         }
-        if (instance != VK_NULL_HANDLE) vkDestroyInstance(instance, nullptr);
+        if (instance != VK_NULL_HANDLE && vkDestroyInstance) vkDestroyInstance(instance, nullptr);
+        // Keep the AdrenoTools namespace loader resident until process exit.
+        if (vulkan_library && close_vulkan_library) dlclose(vulkan_library);
     }
 };
 
-void initialize(Context& ctx) {
+void load_instance_dispatch(Context& ctx) {
+#define A840_LOAD_INSTANCE(name) g_vk.name = require_instance_proc<PFN_vk##name>(ctx.instance, "vk" #name)
+    A840_LOAD_INSTANCE(DestroyInstance);
+    A840_LOAD_INSTANCE(EnumeratePhysicalDevices);
+    A840_LOAD_INSTANCE(GetPhysicalDeviceProperties2);
+    A840_LOAD_INSTANCE(GetPhysicalDeviceQueueFamilyProperties);
+    A840_LOAD_INSTANCE(GetPhysicalDeviceMemoryProperties);
+    A840_LOAD_INSTANCE(CreateDevice);
+    A840_LOAD_INSTANCE(GetDeviceProcAddr);
+#undef A840_LOAD_INSTANCE
+}
+void load_device_dispatch(Context& ctx) {
+#define A840_LOAD_DEVICE(name) g_vk.name = require_device_proc<PFN_vk##name>(ctx.device, "vk" #name)
+    A840_LOAD_DEVICE(DestroyDevice);
+    A840_LOAD_DEVICE(DeviceWaitIdle);
+    A840_LOAD_DEVICE(DestroyCommandPool);
+    A840_LOAD_DEVICE(DestroyDescriptorPool);
+    A840_LOAD_DEVICE(DestroyPipelineLayout);
+    A840_LOAD_DEVICE(DestroyDescriptorSetLayout);
+    A840_LOAD_DEVICE(CreateDescriptorSetLayout);
+    A840_LOAD_DEVICE(CreatePipelineLayout);
+    A840_LOAD_DEVICE(CreateDescriptorPool);
+    A840_LOAD_DEVICE(CreateCommandPool);
+    A840_LOAD_DEVICE(CreateBuffer);
+    A840_LOAD_DEVICE(GetBufferMemoryRequirements);
+    A840_LOAD_DEVICE(AllocateMemory);
+    A840_LOAD_DEVICE(BindBufferMemory);
+    A840_LOAD_DEVICE(MapMemory);
+    A840_LOAD_DEVICE(FlushMappedMemoryRanges);
+    A840_LOAD_DEVICE(UnmapMemory);
+    A840_LOAD_DEVICE(DestroyBuffer);
+    A840_LOAD_DEVICE(FreeMemory);
+    A840_LOAD_DEVICE(InvalidateMappedMemoryRanges);
+    A840_LOAD_DEVICE(CreateShaderModule);
+    A840_LOAD_DEVICE(CreateComputePipelines);
+    A840_LOAD_DEVICE(DestroyShaderModule);
+    A840_LOAD_DEVICE(AllocateDescriptorSets);
+    A840_LOAD_DEVICE(UpdateDescriptorSets);
+    A840_LOAD_DEVICE(CreateQueryPool);
+    A840_LOAD_DEVICE(AllocateCommandBuffers);
+    A840_LOAD_DEVICE(CreateFence);
+    A840_LOAD_DEVICE(WaitForFences);
+    A840_LOAD_DEVICE(ResetFences);
+    A840_LOAD_DEVICE(ResetCommandBuffer);
+    A840_LOAD_DEVICE(BeginCommandBuffer);
+    A840_LOAD_DEVICE(CmdResetQueryPool);
+    A840_LOAD_DEVICE(CmdPipelineBarrier);
+    A840_LOAD_DEVICE(CmdWriteTimestamp);
+    A840_LOAD_DEVICE(CmdBindPipeline);
+    A840_LOAD_DEVICE(CmdBindDescriptorSets);
+    A840_LOAD_DEVICE(CmdDispatch);
+    A840_LOAD_DEVICE(EndCommandBuffer);
+    A840_LOAD_DEVICE(QueueSubmit);
+    A840_LOAD_DEVICE(GetQueryPoolResults);
+    A840_LOAD_DEVICE(DestroyFence);
+    A840_LOAD_DEVICE(FreeCommandBuffers);
+    A840_LOAD_DEVICE(DestroyQueryPool);
+    A840_LOAD_DEVICE(DestroyPipeline);
+    A840_LOAD_DEVICE(FreeDescriptorSets);
+#undef A840_LOAD_DEVICE
+}
+void initialize(Context& ctx,bool use_turnip,const std::string& native_library_dir,
+                const std::string& custom_driver_dir,const std::string& driver_sha256) {
+    g_vk=VulkanDispatch{};
+    ctx.use_turnip=use_turnip;
+    ctx.driver_library_sha256=driver_sha256;
+    if(use_turnip){
+        if(native_library_dir.empty()||custom_driver_dir.empty())
+            throw std::runtime_error("Turnip selected but private driver or native hook directory is missing");
+        std::string driver_dir=custom_driver_dir;
+        if(driver_dir.back()!='/')driver_dir.push_back('/');
+        ctx.vulkan_library=adrenotools_open_libvulkan(RTLD_NOW|RTLD_LOCAL,
+            ADRENOTOOLS_DRIVER_CUSTOM,nullptr,native_library_dir.c_str(),
+            driver_dir.c_str(),"libvulkan_freedreno.so",nullptr,nullptr);
+        ctx.loader_source="adrenotools_custom_driver";
+        if(!ctx.vulkan_library)
+            throw std::runtime_error("AdrenoTools could not load the selected Turnip library. Check APK hook libraries and imported ZIP.");
+    }else{
+        ctx.vulkan_library=dlopen("libvulkan.so",RTLD_NOW|RTLD_LOCAL);
+        ctx.close_vulkan_library=true;
+        ctx.loader_source="android_system_loader";
+        if(!ctx.vulkan_library){const char* e=dlerror();throw std::runtime_error(std::string("Could not open Android system libvulkan.so")+(e?std::string(": ")+e:std::string()));}
+    }
+    g_vk.CreateInstance=require_symbol<PFN_vkCreateInstance>(ctx.vulkan_library,"vkCreateInstance");
+    g_vk.GetInstanceProcAddr=require_symbol<PFN_vkGetInstanceProcAddr>(ctx.vulkan_library,"vkGetInstanceProcAddr");
+}
     VkApplicationInfo app{};
     app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
     app.pApplicationName = "A840 FORGE Vulkan Lab";
@@ -122,6 +349,7 @@ void initialize(Context& ctx) {
     instance_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
     instance_info.pApplicationInfo = &app;
     VK_CHECK(vkCreateInstance(&instance_info, nullptr, &ctx.instance));
+    load_instance_dispatch(ctx);
 
     uint32_t physical_count = 0;
     VK_CHECK(vkEnumeratePhysicalDevices(ctx.instance, &physical_count, nullptr));
@@ -171,6 +399,16 @@ void initialize(Context& ctx) {
         );
     }
 
+    std::string dname(ctx.driver_properties.driverName), dinfo(ctx.driver_properties.driverInfo);
+    auto lower=[](std::string value){std::transform(value.begin(),value.end(),value.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});return value;};
+    const std::string name_lower=lower(dname), info_lower=lower(dinfo);
+    ctx.turnip_detected=ctx.use_turnip &&
+        (name_lower.find("turnip")!=std::string::npos ||
+         info_lower.find("turnip")!=std::string::npos ||
+         ctx.driver_properties.driverID==VK_DRIVER_ID_MESA_TURNIP);
+    if(ctx.use_turnip&&!ctx.turnip_detected)
+        throw std::runtime_error("Custom driver was selected but Vulkan Driver Properties did not confirm Mesa Turnip. Benchmark aborted to prevent a false Turnip result.");
+
     if (!ctx.properties.limits.timestampComputeAndGraphics ||
         !std::isfinite(ctx.properties.limits.timestampPeriod) ||
         ctx.properties.limits.timestampPeriod <= 0.0f) {
@@ -191,12 +429,8 @@ void initialize(Context& ctx) {
     device_info.queueCreateInfoCount = 1;
     device_info.pQueueCreateInfos = &queue_info;
     VK_CHECK(vkCreateDevice(ctx.physical, &device_info, nullptr, &ctx.device));
+    load_device_dispatch(ctx);
     vkGetDeviceQueue(ctx.device, ctx.queue_family, 0, &ctx.queue);
-
-    std::string driver_name(ctx.driver_properties.driverName);
-    std::transform(driver_name.begin(), driver_name.end(), driver_name.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    ctx.turnip_detected = driver_name.find("turnip") != std::string::npos;
 
     std::array<VkDescriptorSetLayoutBinding, 3> bindings{};
     for (uint32_t i = 0; i < bindings.size(); ++i) {
@@ -693,6 +927,9 @@ std::string make_report(const Context& ctx, int thermal_status,
         << "    \"driver_name\": " << json_quote(d.driverName) << ",\n"
         << "    \"driver_info\": " << json_quote(d.driverInfo) << ",\n"
         << "    \"driver_id\": " << static_cast<uint32_t>(d.driverID) << ",\n"
+        << "    \"loader_source\": " << json_quote(ctx.loader_source) << ",\n"
+        << "    \"requested_driver\": " << json_quote(ctx.use_turnip ? "Mesa Turnip (custom)" : "Android system driver") << ",\n"
+        << "    \"custom_driver_sha256\": " << json_quote(ctx.driver_library_sha256) << ",\n"
         << "    \"turnip_detected\": " << (ctx.turnip_detected ? "true" : "false") << ",\n"
         << "    \"chip_id_status\": \"not exposed by standard Vulkan physical-device properties\"\n"
         << "  },\n"
@@ -735,8 +972,8 @@ std::string make_report(const Context& ctx, int thermal_status,
         << "    \"status\": \"device_measured\",\n"
         << "    \"turnip_result\": " << json_quote(
                ctx.turnip_detected
-                   ? "Turnip driver name detected by Vulkan"
-                   : "Non-Turnip system driver detected; these timings are not evidence of FORGE Turnip performance"
+                   ? "Mesa Turnip was loaded through AdrenoTools and confirmed by Vulkan Driver Properties"
+                   : "Android system Vulkan driver selected; these timings are not evidence of FORGE Turnip performance"
            ) << ",\n"
         << "    \"timing_note\": \"GPU timestamps measure the single compute dispatch; host submit/wait time is reported separately.\",\n"
         << "    \"correctness_note\": \"Every output element is checked against CPU reference calculations.\",\n"
@@ -763,20 +1000,32 @@ Java_org_a840forge_lab_MainActivity_nativeRun(
     JNIEnv* env, jobject,
     jobject java_asset_manager,
     jstring java_report_path,
-    jint thermal_status) {
+    jint thermal_status,
+    jstring java_native_library_dir,
+    jstring java_custom_driver_dir,
+    jboolean use_turnip,
+    jstring java_driver_sha256) {
 
     const char* report_chars = env->GetStringUTFChars(java_report_path, nullptr);
     std::string report_path = report_chars ? report_chars : "";
     if (report_chars) env->ReleaseStringUTFChars(java_report_path, report_chars);
 
+    auto read_java_string=[&](jstring value)->std::string{
+        if(!value)return {};
+        const char* chars=env->GetStringUTFChars(value,nullptr);
+        if(!chars)return {};
+        std::string result(chars);env->ReleaseStringUTFChars(value,chars);return result;
+    };
+    const std::string native_library_dir=read_java_string(java_native_library_dir);
+    const std::string custom_driver_dir=read_java_string(java_custom_driver_dir);
+    const std::string driver_sha256=read_java_string(java_driver_sha256);
     try {
         AAssetManager* manager = AAssetManager_fromJava(env, java_asset_manager);
         if (!manager) throw std::runtime_error("Android AssetManager is unavailable");
-
         Context context;
-        initialize(context);
-        LOGI("Using Vulkan device: %s; driver: %s",
-             context.properties.deviceName, context.driver_properties.driverName);
+        initialize(context,use_turnip==JNI_TRUE,native_library_dir,custom_driver_dir,driver_sha256);
+        LOGI("Using Vulkan device: %s; driver: %s; loader: %s",
+             context.properties.deviceName,context.driver_properties.driverName,context.loader_source.c_str());
 
         std::vector<ProbeResult> results;
         results.reserve(6);

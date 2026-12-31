@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+APP = ROOT / "performance/a840-forge/android-lab/app"
+
+
+class A840AndroidLabLoaderTests(unittest.TestCase):
+    def test_native_loader_is_not_linked_to_system_vulkan(self):
+        cmake=(APP/"src/main/cpp/CMakeLists.txt").read_text()
+        cpp=(APP/"src/main/cpp/a840_vulkan_lab.cpp").read_text()
+        self.assertNotIn("find_library(VULKAN_LIB",cmake)
+        self.assertNotIn("${VULKAN_LIB}",cmake)
+        self.assertIn("VK_NO_PROTOTYPES",cpp)
+        self.assertIn("adrenotools_open_libvulkan",cpp)
+        self.assertIn("ADRENOTOOLS_DRIVER_CUSTOM",cpp)
+        self.assertIn("vkGetInstanceProcAddr",cpp)
+        self.assertIn("vkGetDeviceProcAddr",cpp)
+
+    def test_turnip_is_fail_closed_and_identified(self):
+        cpp=(APP/"src/main/cpp/a840_vulkan_lab.cpp").read_text()
+        java=(APP/"src/main/java/org/a840forge/lab/MainActivity.java").read_text()
+        self.assertIn("Benchmark aborted to prevent a false Turnip result",cpp)
+        self.assertIn("ctx.turnip_detected=ctx.use_turnip",cpp)
+        self.assertIn("custom_driver_sha256",cpp)
+        self.assertIn("adrenotools_custom_driver",cpp)
+        self.assertIn("Use imported Turnip",java)
+        self.assertIn("Use Qualcomm system driver",java)
+
+    def test_import_uses_saf_and_private_storage(self):
+        java=(APP/"src/main/java/org/a840forge/lab/MainActivity.java").read_text()
+        manifest=(APP/"src/main/AndroidManifest.xml").read_text()
+        self.assertIn("Intent.ACTION_OPEN_DOCUMENT",java)
+        self.assertIn("ZipInputStream",java)
+        self.assertIn('new File(getFilesDir(),"gpu-drivers")',java)
+        self.assertIn("validateAarch64Elf",java)
+        self.assertIn('android:extractNativeLibs="true"',manifest)
+        self.assertNotIn("READ_EXTERNAL_STORAGE",manifest)
+
+    def test_adrenotools_hook_dsos_are_packaged(self):
+        cmake=(APP/"src/main/cpp/CMakeLists.txt").read_text()
+        gradle=(APP/"build.gradle").read_text()
+        workflow=(ROOT/".github/workflows/a840-shader-lab.yml").read_text()
+        self.assertIn("A840_JNI_LIBS_DIR",cmake)
+        self.assertIn("main_hook file_redirect_hook gsl_alloc_hook",cmake)
+        self.assertIn("generated/jniLibs",gradle)
+        self.assertIn("useLegacyPackaging = true",gradle)
+        self.assertIn("8fae8ce254dfc1344527e05301e43f37dea2df80",workflow)
+        self.assertIn("submodule update --init --recursive",workflow)
+
+
+if __name__=="__main__":
+    unittest.main()

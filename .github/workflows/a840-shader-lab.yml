@@ -13,6 +13,7 @@ on:
       - "performance/a840-forge/android-lab/**"
       - "tests/test_a840_spirv_profile.py"
       - "tests/test_prepare_a840_shader_assets.py"
+      - "tests/test_a840_android_lab_loader.py"
   workflow_dispatch:
 
 permissions:
@@ -169,6 +170,23 @@ jobs:
             "build-tools;36.0.0" \
             "ndk;29.0.14206865" \
             "cmake;3.31.6"
+
+      - name: Fetch pinned AdrenoTools Vulkan loader
+        run: |
+          set -euxo pipefail
+          AT_DIR="performance/a840-forge/android-lab/app/src/main/cpp/adrenotools"
+          git clone --filter=blob:none --no-checkout https://github.com/bylaws/libadrenotools.git "$AT_DIR"
+          git -C "$AT_DIR" checkout --detach 8fae8ce254dfc1344527e05301e43f37dea2df80
+          git -C "$AT_DIR" submodule update --init --recursive
+          test "$(git -C "$AT_DIR" rev-parse HEAD)" = "8fae8ce254dfc1344527e05301e43f37dea2df80"
+          test -s "$AT_DIR/include/adrenotools/driver.h"
+          test -s "$AT_DIR/lib/linkernsbypass/CMakeLists.txt"
+          mkdir -p performance/a840-forge/android-lab/app/src/main/assets/licenses
+          cp "$AT_DIR/LICENSE" performance/a840-forge/android-lab/app/src/main/assets/licenses/ADRENOTOOLS-BSD-2-Clause.txt
+          if [[ -f "$AT_DIR/lib/linkernsbypass/LICENSE" ]]; then
+            cp "$AT_DIR/lib/linkernsbypass/LICENSE" performance/a840-forge/android-lab/app/src/main/assets/licenses/LINKERNSBYPASS-LICENSE.txt
+          fi
+          python3 tests/test_a840_android_lab_loader.py -v
 
       - name: Install Gradle 9.6.0
         uses: gradle/actions/setup-gradle@v4
