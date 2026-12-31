@@ -43,6 +43,7 @@ def main() -> int:
     parser.add_argument("--patch-sha256", required=True)
     parser.add_argument("--cache-fingerprint", required=True)
     parser.add_argument("--build-profile", required=True)
+    parser.add_argument("--experiment-profile", required=True, choices=("baseline", "compute", "graphics", "full"))
     parser.add_argument("--zstd-version", required=True)
     parser.add_argument("--ndk-version", required=True)
     parser.add_argument("--ndk-sha1", required=True)
@@ -72,7 +73,7 @@ def main() -> int:
         raise SystemExit("invalid patch SHA-256")
     expected_fingerprint = hashlib.sha256(
         (
-            f"{args.mesa_commit}:{args.patch_sha256}:{args.build_profile}:"
+            f"{args.mesa_commit}:{args.patch_sha256}:{args.build_profile}:experiment={args.experiment_profile}:"
             f"zstd={args.zstd_version}:shader-cache=enabled:static-zstd=1:lto=disabled:programs=disabled:lz4=disabled"
         ).encode("ascii")
     ).hexdigest()[:10]
@@ -184,6 +185,7 @@ def main() -> int:
         "patch_sha256": args.patch_sha256,
         "mesa_cache_fingerprint": args.cache_fingerprint,
         "build_profile": args.build_profile,
+        "experiment_profile": args.experiment_profile,
         "shader_cache_enabled": True,
         "lto_enabled": False,
         "lto_mode": "disabled",

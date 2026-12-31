@@ -70,7 +70,7 @@ pub fn memory_stride_probe(
     }
 
     let stride = params[0].max(1) as usize;
-    let source_index = index.saturating_mul(stride);
+    let source_index = index.wrapping_mul(stride);
     output[index] = if source_index < input.len() {
         input[source_index].wrapping_add(global_id.x)
     } else {

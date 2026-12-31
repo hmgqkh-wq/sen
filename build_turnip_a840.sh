@@ -461,6 +461,7 @@ python3 "$ROOT/scripts/package_a840_driver.py" \
     --patch-sha256 "$PATCH_SHA" \
     --cache-fingerprint "$CACHE_FINGERPRINT" \
     --build-profile "$BUILD_PROFILE" \
+    --experiment-profile "$A840_EXPERIMENT_PROFILE" \
     --zstd-version "$ZSTD_VERSION" \
     --ndk-version "29.0.14206865" \
     --ndk-sha1 "$(awk '{print $1}' "$ROOT/NDK_R29_SHA1.txt")" \

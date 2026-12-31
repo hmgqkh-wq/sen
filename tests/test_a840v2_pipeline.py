@@ -247,5 +247,16 @@ class A840v2PipelineTests(unittest.TestCase):
         self.assertIn("test_paired_evaluation_detects_repeatable_gpu_and_frame_gain", tests)
 
 
+
+    def test_packager_records_and_validates_experiment_profile(self):
+        packager = (ROOT / "scripts/package_a840_driver.py").read_text()
+        build = (ROOT / "build_turnip_a840.sh").read_text()
+        for profile in ("baseline", "compute", "graphics", "full"):
+            self.assertIn(profile, packager)
+            self.assertIn(profile, build)
+        self.assertIn('--experiment-profile "$A840_EXPERIMENT_PROFILE"', build)
+        self.assertIn('"experiment_profile": args.experiment_profile', packager)
+        self.assertIn("experiment={args.experiment_profile}", packager)
+
 if __name__ == "__main__":
     unittest.main()
