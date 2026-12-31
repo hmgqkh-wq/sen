@@ -258,5 +258,15 @@ class A840v2PipelineTests(unittest.TestCase):
         self.assertIn('"experiment_profile": args.experiment_profile', packager)
         self.assertIn("experiment={args.experiment_profile}", packager)
 
+
+    def test_spirv_profile_extracts_static_shader_genome_without_hardware_claims(self):
+        profiler = (ROOT / "performance/a840-forge/spirv_profile.py").read_text()
+        tests = (ROOT / "tests/test_a840_spirv_profile.py").read_text()
+        workflow = (ROOT / ".github/workflows/a840-shader-lab.yml").read_text()
+        self.assertIn("a840-spirv-genome-v1", profiler)
+        self.assertIn("Static SPIR-V structure only", profiler)
+        self.assertIn("spirv_profile.py", workflow)
+        self.assertIn("test_extracts_entrypoint_workgroup_and_static_cost_features", tests)
+
 if __name__ == "__main__":
     unittest.main()

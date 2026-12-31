@@ -28,3 +28,8 @@
 ## قواعد نتیجه‌گیری
 
 این آزمایش‌ها workloadهای مصنوعی‌اند و برای جداکردن رفتارهای مشخص GPU طراحی شده‌اند. هیچ‌کدام به‌تنهایی معادل workload بازی نیستند. زمان GPU باید در آینده با runner Vulkan روی خود OnePlus 15 گرفته شود و سپس با Peanuts/بازی در آزمون A/B تأیید شود. صرف کامپایل موفق SPIR-V یا سرعت بیشتر در microbenchmark، ادعای افزایش FPS بازی محسوب نمی‌شود.
+
+
+## Static Shader Genome
+
+پس از اعتبارسنجی SPIR-V، اسکریپت `performance/a840-forge/spirv_profile.py` تعداد دستورها، گروه‌های عملیات، basic blockها، loopها، branchها، barrierها، descriptorها و LocalSize را استخراج می‌کند. این داده‌ها برای ساخت آزمایش‌های هدفمند و مدل هزینهٔ اولیه مفیدند، اما تعداد opcode در SPIR-V با ISA واقعی IR3 یا زمان GPU برابر نیست. گزارش با برچسب `static_spirv_analysis_only` ذخیره می‌شود تا هیچ‌گاه به‌اشتباه به‌عنوان benchmark سخت‌افزاری استفاده نشود.
