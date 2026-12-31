@@ -336,7 +336,7 @@ void initialize(Context& ctx,bool use_turnip,const std::string& native_library_d
     }
     g_vk.CreateInstance=require_symbol<PFN_vkCreateInstance>(ctx.vulkan_library,"vkCreateInstance");
     g_vk.GetInstanceProcAddr=require_symbol<PFN_vkGetInstanceProcAddr>(ctx.vulkan_library,"vkGetInstanceProcAddr");
-}
+
     VkApplicationInfo app{};
     app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
     app.pApplicationName = "A840 FORGE Vulkan Lab";
