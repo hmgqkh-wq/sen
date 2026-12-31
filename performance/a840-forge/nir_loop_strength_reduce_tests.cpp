@@ -23,8 +23,7 @@ TEST_F(nir_opt_loop_strength_reduce_test, affine_integer_multiply_becomes_recurr
    nir_def *seven = nir_imm_int(b, 7);
    nir_def *four = nir_imm_int(b, 4);
 
-   nir_variable *tmp =
-      nir_variable_create(b->shader, nir_var_function_temp, glsl_int_type(), "tmp");
+   nir_variable *tmp = nir_local_variable_create(b->impl, glsl_int_type(), "tmp");
 
    nir_loop *loop = nir_push_loop(b);
    nir_block *preheader = nir_cf_node_as_block(nir_cf_node_prev(&loop->cf_node));
