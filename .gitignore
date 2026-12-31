@@ -1,0 +1,12 @@
+/build*/
+/.cache/
+/.gradle/
+**/.cxx/
+**/build/
+*.apk
+*.aab
+*.so
+*.o
+*.a
+*.profraw
+*.profdata
