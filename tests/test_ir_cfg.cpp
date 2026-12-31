@@ -8,9 +8,7 @@
 namespace {
 
 using rift::ir::BasicBlock;
-using rift::ir::BlockId;
 using rift::ir::GraphFunction;
-using rift::ir::Instruction;
 using rift::ir::Opcode;
 using rift::ir::PhiIncoming;
 using rift::ir::PhiNode;
