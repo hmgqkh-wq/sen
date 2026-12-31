@@ -5,8 +5,8 @@
 #include <cstdint>
 #include <vector>
 
-// The committed corpus contains a valid Vulkan compute module and a named
-// unsigned-scalar helper. Mutations reach validation and RIFT lowering.
+// The committed corpus includes valid integer and binary32 Vulkan compute
+// modules. Mutations reach validation and both RIFT lowering paths.
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
                                       const std::size_t size) {
     constexpr std::size_t kMaxInputBytes = 64U * 1024U;
@@ -29,6 +29,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
     if (report.valid) {
         static_cast<void>(rift::spirv::lower_scalar_function(words, "main"));
         static_cast<void>(rift::spirv::lower_scalar_function(words, "calc"));
+        static_cast<void>(rift::spirv::lower_scalar_function(words, "float_calc"));
     }
     return 0;
 }
