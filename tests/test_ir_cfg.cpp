@@ -1,0 +1,122 @@
+#include "test_support.hpp"
+
+#include "rift/ir/cfg.hpp"
+
+#include <utility>
+#include <vector>
+
+namespace {
+
+using rift::ir::BasicBlock;
+using rift::ir::BlockId;
+using rift::ir::GraphFunction;
+using rift::ir::Instruction;
+using rift::ir::Opcode;
+using rift::ir::PhiIncoming;
+using rift::ir::PhiNode;
+using rift::ir::Terminator;
+using rift::ir::TerminatorKind;
+using rift::ir::ValueType;
+using rift::ir::kInvalidBlock;
+using rift::ir::kInvalidValue;
+
+GraphFunction make_diamond() {
+    BasicBlock entry{
+        1U, {},
+        {{10U, Opcode::parameter_u32, kInvalidValue, kInvalidValue, 0U},
+         {11U, Opcode::parameter_bool, kInvalidValue, kInvalidValue, 1U}},
+        {TerminatorKind::conditional_branch, kInvalidBlock, 2U, 3U, 11U},
+        kInvalidBlock, kInvalidBlock};
+    BasicBlock left{
+        2U, {},
+        {{13U, Opcode::constant_u32, kInvalidValue, kInvalidValue, 10U}},
+        {TerminatorKind::branch, 4U},
+        kInvalidBlock, kInvalidBlock};
+    BasicBlock right{
+        3U, {},
+        {{14U, Opcode::constant_u32, kInvalidValue, kInvalidValue, 20U}},
+        {TerminatorKind::branch, 4U},
+        kInvalidBlock, kInvalidBlock};
+    BasicBlock join{
+        4U,
+        {{15U, ValueType::u32, {{2U, 13U}, {3U, 14U}}}},
+        {{16U, Opcode::add_u32, 10U, 15U, 0U}},
+        {TerminatorKind::return_value, kInvalidBlock, kInvalidBlock,
+         kInvalidBlock, kInvalidValue, 16U},
+        kInvalidBlock, kInvalidBlock};
+    return {"diamond", {ValueType::u32, ValueType::boolean}, false,
+            ValueType::u32, {std::move(entry), std::move(left),
+                             std::move(right), std::move(join)}};
+}
+
+GraphFunction make_loop_with_phi() {
+    BasicBlock entry{
+        1U, {},
+        {{10U, Opcode::parameter_u32, kInvalidValue, kInvalidValue, 0U},
+         {11U, Opcode::parameter_bool, kInvalidValue, kInvalidValue, 1U}},
+        {TerminatorKind::branch, 2U},
+        kInvalidBlock, kInvalidBlock};
+    BasicBlock loop{
+        2U,
+        {{12U, ValueType::u32, {{1U, 10U}, {2U, 14U}}}},
+        {{13U, Opcode::constant_u32, kInvalidValue, kInvalidValue, 1U},
+         {14U, Opcode::add_u32, 12U, 13U, 0U}},
+        {TerminatorKind::conditional_branch, kInvalidBlock, 2U, 3U, 11U},
+        3U, 2U};
+    BasicBlock exit{
+        3U, {},
+        {},
+        {TerminatorKind::return_value, kInvalidBlock, kInvalidBlock,
+         kInvalidBlock, kInvalidValue, 12U},
+        kInvalidBlock, kInvalidBlock};
+    return {"loop_phi", {ValueType::u32, ValueType::boolean}, false,
+            ValueType::u32, {std::move(entry), std::move(loop),
+                             std::move(exit)}};
+}
+
+} // namespace
+
+RIFT_TEST(test_cfg_accepts_diamond_with_typed_phi) {
+    const GraphFunction function = make_diamond();
+    RIFT_CHECK(rift::ir::verify_cfg(function).empty());
+}
+
+RIFT_TEST(test_cfg_rejects_phi_missing_predecessor_input) {
+    GraphFunction function = make_diamond();
+    function.blocks[3].phis[0].incoming.pop_back();
+    RIFT_CHECK(!rift::ir::verify_cfg(function).empty());
+}
+
+RIFT_TEST(test_cfg_rejects_value_that_does_not_dominate_join) {
+    GraphFunction function = make_diamond();
+    function.blocks[3].phis.clear();
+    function.blocks[3].instructions[0].src1 = 13U;
+    RIFT_CHECK(!rift::ir::verify_cfg(function).empty());
+}
+
+RIFT_TEST(test_cfg_rejects_wrong_phi_input_type) {
+    GraphFunction function = make_diamond();
+    function.blocks[3].phis[0].incoming[1].value = 11U;
+    RIFT_CHECK(!rift::ir::verify_cfg(function).empty());
+}
+
+RIFT_TEST(test_cfg_accepts_loop_carried_phi_value) {
+    const GraphFunction function = make_loop_with_phi();
+    RIFT_CHECK(rift::ir::verify_cfg(function).empty());
+}
+
+RIFT_TEST(test_cfg_rejects_missing_branch_target) {
+    GraphFunction function = make_diamond();
+    function.blocks[0].terminator.false_target = 99U;
+    RIFT_CHECK(!rift::ir::verify_cfg(function).empty());
+}
+
+RIFT_TEST(test_cfg_rejects_unreachable_block) {
+    GraphFunction function = make_diamond();
+    function.blocks.push_back(BasicBlock{
+        5U, {}, {{17U, Opcode::constant_u32, kInvalidValue, kInvalidValue, 4U}},
+        {TerminatorKind::return_value, kInvalidBlock, kInvalidBlock,
+         kInvalidBlock, kInvalidValue, 17U},
+        kInvalidBlock, kInvalidBlock});
+    RIFT_CHECK(!rift::ir::verify_cfg(function).empty());
+}

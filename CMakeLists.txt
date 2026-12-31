@@ -35,6 +35,7 @@ FetchContent_MakeAvailable(spirv_tools)
 add_library(rift_core STATIC
  src/ir/ir.cpp
  src/ir/passes.cpp
+ src/ir/cfg.cpp
  src/platform/kgsl_probe.cpp
 )
 add_library(RIFT::Core ALIAS rift_core)
@@ -77,6 +78,7 @@ if(RIFT_BUILD_TESTS AND NOT ANDROID)
  find_package(Threads REQUIRED)
  add_executable(rift-tests
   tests/main.cpp
+  tests/test_ir_cfg.cpp
   tests/test_ir.cpp
   tests/test_optimizer.cpp
   tests/test_ir_typed.cpp

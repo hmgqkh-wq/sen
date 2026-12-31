@@ -25,7 +25,23 @@ void test_spirv_lowers_void_entry_point_without_fabricating_work();
 void test_spirv_lowers_f32_scalar_ops_without_unsafe_rewrites();
 void test_spirv_lowering_rejects_unsupported_float_width_without_partial_ir();
 void test_spirv_lowering_rejects_unknown_function_name();
+
+void test_cfg_accepts_diamond_with_typed_phi();
+void test_cfg_rejects_phi_missing_predecessor_input();
+void test_cfg_rejects_value_that_does_not_dominate_join();
+void test_cfg_rejects_wrong_phi_input_type();
+void test_cfg_accepts_loop_carried_phi_value();
+void test_cfg_rejects_missing_branch_target();
+void test_cfg_rejects_unreachable_block();
+
 int main() {
+ RIFT_RUN(test_cfg_accepts_diamond_with_typed_phi);
+ RIFT_RUN(test_cfg_rejects_phi_missing_predecessor_input);
+ RIFT_RUN(test_cfg_rejects_value_that_does_not_dominate_join);
+ RIFT_RUN(test_cfg_rejects_wrong_phi_input_type);
+ RIFT_RUN(test_cfg_accepts_loop_carried_phi_value);
+ RIFT_RUN(test_cfg_rejects_missing_branch_target);
+ RIFT_RUN(test_cfg_rejects_unreachable_block);
  RIFT_RUN(test_ir_accepts_valid_ssa);
  RIFT_RUN(test_ir_rejects_use_before_definition);
  RIFT_RUN(test_ir_rejects_duplicate_definition);
