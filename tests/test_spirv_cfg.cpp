@@ -263,23 +263,9 @@ RIFT_TEST(test_spirv_cfg_lowers_diamond_and_typed_phi) {
     RIFT_CHECK(diagnostics.empty());
     RIFT_CHECK(stats.instructions_removed == 2U);
     RIFT_CHECK(stats.phis_removed == 0U);
+    RIFT_CHECK(stats.instructions_folded == 0U);
     RIFT_CHECK(execute_scalar_cfg(optimized, {1U, 123U, 456U}) == 123U);
     RIFT_CHECK(execute_scalar_cfg(optimized, {0U, 123U, 456U}) == 456U);
-
-    const auto emitted = rift::spirv::emit_cfg_module(optimized);
-    if (!emitted.success) {
-        for (const auto& diagnostic : emitted.diagnostics) {
-            std::cerr << "diamond SPIR-V emission diagnostic: "
-                      << diagnostic << '\\n';
-        }
-    }
-    RIFT_CHECK(emitted.success);
-    const auto round_tripped =
-        rift::spirv::lower_scalar_cfg_function(emitted.words, "choose");
-    RIFT_CHECK(round_tripped.success);
-    RIFT_CHECK(rift::ir::verify_cfg(round_tripped.function).empty());
-    RIFT_CHECK(execute_scalar_cfg(round_tripped.function, {1U, 123U, 456U}) == 123U);
-    RIFT_CHECK(execute_scalar_cfg(round_tripped.function, {0U, 123U, 456U}) == 456U);
 
     const auto emitted = rift::spirv::emit_cfg_module(optimized);
     RIFT_CHECK(emitted.success);
@@ -323,29 +309,14 @@ RIFT_TEST(test_spirv_cfg_lowers_loop_carried_phi_and_merges) {
     rift::ir::GraphFunction optimized = lowered.function;
     rift::ir::CfgOptimizationStats stats;
     std::vector<rift::ir::CfgDiagnostic> diagnostics;
-    RIFT_CHECK(rift::ir::eliminate_dead_values(optimized, stats, diagnostics));
+    RIFT_CHECK(rift::ir::optimize_cfg(optimized, stats, diagnostics));
     RIFT_CHECK(diagnostics.empty());
     RIFT_CHECK(stats.instructions_removed == 1U);
     RIFT_CHECK(stats.phis_removed == 0U);
+    RIFT_CHECK(stats.instructions_folded == 0U);
     RIFT_CHECK(execute_scalar_cfg(optimized, {0U, 0U}) == 0U);
     RIFT_CHECK(execute_scalar_cfg(optimized, {2U, 7U}) == 7U);
     RIFT_CHECK(execute_scalar_cfg(optimized, {13U, 7U}) == 13U);
-
-    const auto emitted = rift::spirv::emit_cfg_module(optimized);
-    if (!emitted.success) {
-        for (const auto& diagnostic : emitted.diagnostics) {
-            std::cerr << "loop SPIR-V emission diagnostic: "
-                      << diagnostic << '\\n';
-        }
-    }
-    RIFT_CHECK(emitted.success);
-    const auto round_tripped =
-        rift::spirv::lower_scalar_cfg_function(emitted.words, "loop");
-    RIFT_CHECK(round_tripped.success);
-    RIFT_CHECK(rift::ir::verify_cfg(round_tripped.function).empty());
-    RIFT_CHECK(execute_scalar_cfg(round_tripped.function, {0U, 0U}) == 0U);
-    RIFT_CHECK(execute_scalar_cfg(round_tripped.function, {2U, 7U}) == 7U);
-    RIFT_CHECK(execute_scalar_cfg(round_tripped.function, {13U, 7U}) == 13U);
 
     const auto emitted = rift::spirv::emit_cfg_module(optimized);
     RIFT_CHECK(emitted.success);
