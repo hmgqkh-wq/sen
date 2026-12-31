@@ -1,37 +1,34 @@
 # معماری RIFT
 
 ## اصل طراحی
-
-RIFT یک پیاده‌سازی مستقل و مرحله‌ای از مسیر اجرای گرافیکی است. معماری هدف به پنج مرز جدا تقسیم می‌شود:
-
-1. **Vulkan Frontend:** اعتبارسنجی ورودی Vulkan، مدیریت Instance/Device و dispatch.
-2. **RIFT IR و Compiler:** ورود SPIR-V، تبدیل به IR مستقل SSA، تحلیل وابستگی، بهینه‌سازی‌های اثبات‌پذیر و Backend اختصاصی Adreno.
-3. **Execution Graph:** مدل‌سازی ترتیب عملیات، وابستگی منابع، همگام‌سازی و عمر اشیا.
-4. **A840 Hardware Backend:** مدیریت حافظه، صف‌ها، command submission و قابلیت‌های اختیاری سخت‌افزار مانند tile/HPM memory.
-5. **Android Host Integration:** بسته‌بندی سازگار با لانچر، بارگذاری در فرایند بازی و جمع‌آوری Telemetry.
-
-این اجزا در محصول نهایی در یک یا چند کتابخانهٔ ARM64 قابل بارگذاری قرار می‌گیرند؛ اما مرز ماژول‌ها در کد حفظ می‌شود تا آزمون و اشکال‌زدایی ممکن بماند.
+RIFT پیاده‌سازی مستقل و مرحله‌ای مسیر اجرای گرافیکی است:
+1. Vulkan Frontend: اعتبارسنجی Vulkan، Instance/Device و dispatch.
+2. RIFT IR و Compiler: ورود SPIR-V، تبدیل به SSA مستقل و بهینه‌سازی‌های اثبات‌پذیر.
+3. Execution Graph: وابستگی منابع، همگام‌سازی و عمر اشیا.
+4. A840 Hardware Backend: حافظه، صف‌ها، command submission و قابلیت‌های اختیاری Tile/HPM.
+5. Android Host Integration: بسته‌بندی لانچر، بارگذاری و Telemetry.
 
 ## زبان‌ها
-
 - C++20 و Android NDK/Clang: هستهٔ Driver، Runtime، IR، مدیریت منابع و KGSL.
-- C-compatible ABI: مرزهای بارگذاری و ساختارهای نزدیک به Kernel/UAPI.
-- Rust: ابزارهای آفلاین، اعتبارسنج بسته‌ها، تحلیل گزارش و تست‌های کمکی؛ نه یک FFI مرزی غیرضروری داخل مسیر حساس درایور.
+- C-compatible ABI: مرز بارگذاری و UAPI.
+- Rust: ابزارهای آفلاین، اعتبارسنج بسته‌ها، تحلیل گزارش و تست‌های کمکی.
 - Slang: فقط برای Shader/Kernelهایی که خود RIFT می‌نویسد و به SPIR-V کامپایل می‌شوند.
-- SPIRV-Tools: Parser/Validator و ابزار پایه؛ منطق اختصاصی بهینه‌سازی در RIFT نگهداری می‌شود.
+- SPIRV-Tools: Parser/Validator و ابزار پایه؛ بهینه‌سازی اختصاصی در RIFT می‌ماند.
 
-## IR اولیه
+## IR و semantics فعلی
+IR از نوع SSA با نوع‌های u32 و bool است. عملیات فعلی: پارامتر و ثابت، جمع/تفریق/ضرب، AND/OR/XOR، مقایسهٔ برابری و کمتر بودن unsigned، منطق Boolean و select.
 
-نسخهٔ نخست IR عمداً کوچک است: SSA تک‌تعریفی با نوع `u32` و عملیات pure حساب صحیح. این محدودیت اجازه می‌دهد semantics و verifier قبل از ورود به float، حافظه، subgroup یا control-flow پیچیده تثبیت شوند. Constant folding روی `uint32_t` با wrap تعریف‌شدهٔ C++ انجام می‌شود. هیچ تبدیل floating-point در این مرحله وجود ندارد.
+مقادیر bool باید در مرز پارامتر صفر یا یک باشند. عملیات u32 با wrap پیمانه‌ای 2^32 تعریف می‌شوند. بهینه‌ساز شامل constant folding، algebraic simplification، CSE و DCE است. CSE عملوندهای جابه‌جاپذیر را canonical می‌کند.
+
+آزمون تفاضلی، خروجی تابع قبل و بعد از بهینه‌سازی را برای ورودی‌های متعدد با seed ثابت مقایسه می‌کند. Verifier استفاده قبل از تعریف، تعریف تکراری، نوع operand نادرست، پارامتر ناسازگار و ثابت bool غیر canonical را رد می‌کند.
+
+**محدودیت عمدی:** همهٔ Opcodeهای فعلی pure هستند. Load/Store، atomic، barrier، subgroup، کنترل جریان و float هنوز وجود ندارند. قبل از افزودن side effect باید مدل alias، ordering و effect وارد IR شود؛ وگرنه CSE/DCE می‌تواند معنای برنامه را خراب کند.
 
 ## مسیر سخت‌افزار
+KGSL یک Backend هدف است، نه فرض قطعی. Probe فعلی فقط بازکردن node را بررسی می‌کند. پس از اثبات دسترسی، باید UAPI دقیق کرنل، memory mappings، context creation، synchronization و submission با تست‌های کوچک و قابل بازگشت بررسی شوند. تا آن زمان هیچ ioctl یا command stream ارسال نمی‌شود.
 
-KGSL یک Backend هدف است، نه فرض قطعی. مرحلهٔ نخست فقط بررسی می‌کند اپ معمولی Android می‌تواند node دستگاه را باز کند. پس از اثبات دسترسی، نسخه‌های بعدی باید UAPI دقیق کرنل دستگاه، memory mappings، context creation، synchronization و submission را با تست‌های کوچک و قابل بازگشت بررسی کنند. تا آن زمان هیچ ioctl یا command stream اختصاصی ارسال نمی‌شود.
-
-## حافظهٔ Tile/HPM
-
-وجود حافظهٔ سریع داخلی در سخت‌افزار به معنی قابل‌تخصیص بودن تمام ظرفیت گزارش‌شده از طریق Vulkan نیست. Backend باید extensionها، heapها، alignment، اندازهٔ واقعی و محدودهٔ اعتبار داده را از خود Runtime/Driver کشف کند. هیچ ظرفیت یا Extension به‌صورت ثابت فرض نمی‌شود.
+## حافظه Tile/HPM
+قابل تخصیص بودن حافظهٔ داخلی باید از خود Runtime/Driver کشف شود. ظرفیت، alignment، extension و محدودهٔ اعتبار داده به‌صورت ثابت فرض نمی‌شود.
 
 ## استقلال از Mesa
-
-کد RIFT در این شاخه به Mesa/Turnip لینک نمی‌شود و از سورس یا پچ‌های آن کپی نشده است. استفاده از مشخصات عمومی Vulkan، Android و KGSL به معنی وابستگی به Mesa نیست. در آینده می‌توان Turnip را صرفاً به‌عنوان baseline مقایسه نگه داشت.
+کد RIFT به Mesa/Turnip لینک نمی‌شود و از سورس یا پچ آن کپی نشده است. مشخصات عمومی Vulkan، Android و KGSL مبنای پیاده‌سازی مستقل هستند.
