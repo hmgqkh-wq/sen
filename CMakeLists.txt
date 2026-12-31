@@ -99,8 +99,29 @@ if(RIFT_BUILD_FUZZERS AND NOT ANDROID)
  if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   message(FATAL_ERROR "RIFT_BUILD_FUZZERS requires Clang with libFuzzer support")
  endif()
+
+ # Compile the RIFT SPIR-V adapter itself with libFuzzer coverage. Keep the
+ # ordinary RIFT::Spirv library unmodified so tests and Android use the normal
+ # production build; only the dedicated fuzz binary links this instrumented copy.
+ add_library(rift_spirv_fuzz STATIC
+  src/spirv/module.cpp
+  src/spirv/lower.cpp
+ )
+ target_include_directories(rift_spirv_fuzz PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+ target_include_directories(rift_spirv_fuzz PRIVATE
+  "${spirv_headers_SOURCE_DIR}/include")
+ target_compile_features(rift_spirv_fuzz PUBLIC cxx_std_20)
+ target_link_libraries(rift_spirv_fuzz PUBLIC RIFT::Core SPIRV-Tools-static)
+ set_target_properties(rift_spirv_fuzz PROPERTIES
+  CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES
+  CXX_EXTENSIONS NO POSITION_INDEPENDENT_CODE YES)
+ target_compile_options(rift_spirv_fuzz PRIVATE
+  -fsanitize=fuzzer-no-link,address,undefined -fno-omit-frame-pointer
+  -Wall -Wextra -Wpedantic -Werror -Wshadow -Wconversion -Wsign-conversion)
+
  add_executable(rift-fuzz-spirv tests/fuzz_spirv.cpp)
- target_link_libraries(rift-fuzz-spirv PRIVATE RIFT::Spirv)
+ target_link_libraries(rift-fuzz-spirv PRIVATE rift_spirv_fuzz)
  target_compile_features(rift-fuzz-spirv PRIVATE cxx_std_20)
  target_compile_options(rift-fuzz-spirv PRIVATE
   -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer

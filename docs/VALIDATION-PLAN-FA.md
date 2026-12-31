@@ -22,7 +22,7 @@
 ## ابزارها
 - CI: CMake/Ninja، Android NDK، Clang warnings، CTest.
 - Host tests: ASan/UBSan و ThreadSanitizer در job جداگانه.
-- Fuzzing: libFuzzer با ASan/UBSan و seedهای SPIR-V معتبر؛ validator و lowering هر دو در مسیر fuzzing قرار می‌گیرند.
+- Fuzzing: libFuzzer با ASan/UBSan و corpus معتبر؛ هدف مجزای rift_spirv_fuzz کد parser/lowering خود RIFT را با coverage instrumentation می‌سازد، بدون تغییر کتابخانهٔ عادی.
 - Runtime trace: ring buffer داخلی و خروجی JSON/Perfetto.
 - ابزارهای اختیاری: Android Performance Analyzer، AGI و Snapdragon Profiler.
 

@@ -46,7 +46,7 @@ SPIRV-Tools برای parser/validator و API رسمی استفاده می‌شو
     ctest --test-dir build --output-on-failure
     ./build/rift-inspect
 
-برای fuzzing با Clang:
+برای fuzzing با Clang، هدف مجزای rift_spirv_fuzz، خود کد parser/lowering را با پوشش libFuzzer می‌سازد و کتابخانهٔ عادی RIFT را تغییر نمی‌دهد. Corpus شامل یک ماژول compute معتبر و تابع scalar است تا ورودی‌های mutationشده وارد مسیر lowering شوند:
 
     cmake -S . -B build-fuzz -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DRIFT_BUILD_FUZZERS=ON
     cmake --build build-fuzz --target rift-fuzz-spirv
