@@ -3,6 +3,8 @@
 #include "rift/ir/cfg.hpp"
 #include "rift/spirv/lower_cfg.hpp"
 
+#include <algorithm>
+
 #include <cstdint>
 #include <stdexcept>
 #include <string_view>
