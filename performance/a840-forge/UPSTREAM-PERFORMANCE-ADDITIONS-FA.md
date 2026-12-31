@@ -18,3 +18,11 @@
 
 These are functional source changes, not claims of a universal frame-rate gain.
 Device-level A/B is still required for game-specific performance conclusions.
+
+- Adds an A840-only IR3 register-allocation pressure target for compute shaders.
+  When the independent occupancy limit equals hardware max_waves, the allocator
+  may target twice that wave count, encouraging lower register pressure while
+  leaving the real work-group limit and kernel shaders intact. The source idea
+  comes from Joonhoe Kim's A8xx patch 0024. Its reported depthwise-convolution
+  and N-body timings are external research results, not measurements of this
+  branch or the OnePlus 15.

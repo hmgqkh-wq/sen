@@ -49,3 +49,11 @@
 - اگر بلوک then یا else در یک if برگ حاوی یکی از opcodeهای `frsq/fsqrt/frcp/fexp2/flog2/fsin/fcos` باشد، predication کنار گذاشته می‌شود تا branch معمولی امکان پرش از SFU را فراهم کند.
 - شاخه‌های چندبلوکی، دیگر opcodeها و GPUهای دیگر بدون تغییر باقی می‌مانند؛ هیچ دستور محاسباتی یا معنای حافظه‌ای عوض نمی‌شود.
 - تست‌ها شرط A840، فهرست opcodeها، leaf-only scanning، idempotence و رفتار fail-closed را کنترل می‌کنند. سود FPS هنوز برای بازی‌ها/دستگاه هدف اثبات نشده است.
+
+### 1.7 A840 compute register-pressure / occupancy target — کاندید جدید
+
+- در تابع calc_target_full_pressure، فقط برای MESA_SHADER_COMPUTE و شناسهٔ دقیق 0xffff44050A31، سقف مستقل هدف تخصیص رجیستر تا دو برابر مقدار سخت‌افزاری پایه افزایش می‌یابد؛ شرط برابری با max_waves مانع تغییر حالت‌هایی می‌شود که از قبل محدودیت مستقل دیگری دارند.
+- این تغییر سقف واقعی max_waves یا اندازهٔ مجاز Workgroup را عوض نمی‌کند؛ فقط هدف Register Allocation را سخت‌گیرانه‌تر می‌کند تا Shaderهای Compute در صورت امکان با فشار رجیستر کمتر و Waveهای resident بیشتر کامپایل شوند.
+- مبنای پژوهشی آن پچ منتشرشدهٔ Adreno 8xx است که برای Depthwise 3×3 convolution زمان ۰٫۹۱ به ۰٫۶۹ ms و برای N-body با shared-memory reduction زمان ۰٫۴۱۴ به ۰٫۳۴۶ ms گزارش کرده است. این اعداد متعلق به بنچمارک نویسنده‌اند و نتیجهٔ A840 FORGE یا OnePlus 15 نیستند.
+- مسیر MESA_SHADER_KERNEL، دیگر GPUها و حالت‌هایی که target مستقل با max_waves برابر نیست، عمداً تغییر نمی‌کنند.
+- تست‌ها نصب دقیق، شرط GPU/Shader، عدم تغییر محدودیت Workgroup، idempotence و رد کردن source anchor ناقص/مبهم را پوشش می‌دهند. سود واقعی در بازی‌های Peanuts/GameHub هنوز باید روی دستگاه اندازه‌گیری شود.
