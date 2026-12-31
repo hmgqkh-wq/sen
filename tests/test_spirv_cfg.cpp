@@ -118,6 +118,12 @@ RIFT_TEST(test_spirv_cfg_lowers_diamond_and_typed_phi) {
 
     const auto lowered =
         rift::spirv::lower_scalar_cfg_function(words, "choose");
+    if (!lowered.success) {
+        for (const auto& diagnostic : lowered.diagnostics) {
+            std::cerr << "diamond CFG lowering diagnostic: "
+                      << diagnostic.message << '\\n';
+        }
+    }
     RIFT_CHECK(lowered.success);
     RIFT_CHECK(lowered.diagnostics.empty());
     RIFT_CHECK(lowered.function.blocks.size() == 4U);
@@ -140,6 +146,12 @@ RIFT_TEST(test_spirv_cfg_lowers_loop_carried_phi_and_merges) {
 
     const auto lowered =
         rift::spirv::lower_scalar_cfg_function(words, "loop");
+    if (!lowered.success) {
+        for (const auto& diagnostic : lowered.diagnostics) {
+            std::cerr << "loop CFG lowering diagnostic: "
+                      << diagnostic.message << '\\n';
+        }
+    }
     RIFT_CHECK(lowered.success);
     RIFT_CHECK(lowered.diagnostics.empty());
     RIFT_CHECK(lowered.function.blocks.size() == 4U);
