@@ -23,7 +23,7 @@
 
 - CI: CMake/Ninja، Android NDK، Clang warnings، CTest.
 - Host tests: ASan/UBSan و ThreadSanitizer در job جداگانه.
-- Fuzzing: libFuzzer برای SPIR-V parser و IR verifier.
+- Fuzzing: libFuzzer با AddressSanitizer و UndefinedBehaviorSanitizer برای مرز ورود SPIR-V؛ فعلاً smoke fuzz در CI و بعداً corpus پایدار و fuzzing طولانی‌تر.
 - Runtime trace: ring buffer داخلی و خروجی JSON/Perfetto.
 - ابزارهای اختیاری: Android Performance Analyzer، AGI و Snapdragon Profiler.
 

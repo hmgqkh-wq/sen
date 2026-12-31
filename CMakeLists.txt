@@ -5,6 +5,7 @@ include(FetchContent)
 
 option(RIFT_BUILD_TESTS "Build RIFT host tests" ON)
 option(RIFT_BUILD_TOOLS "Build RIFT host tools" ON)
+option(RIFT_BUILD_FUZZERS "Build Clang libFuzzer targets (host only)" OFF)
 
 set(SPIRV_HEADERS_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
 set(SPIRV_HEADERS_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
@@ -90,4 +91,17 @@ if(RIFT_BUILD_TESTS AND NOT ANDROID)
    -Wshadow -Wconversion -Wsign-conversion)
  endif()
  add_test(NAME rift-tests COMMAND rift-tests)
+endif()
+
+if(RIFT_BUILD_FUZZERS AND NOT ANDROID)
+ if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  message(FATAL_ERROR "RIFT_BUILD_FUZZERS requires Clang with libFuzzer support")
+ endif()
+ add_executable(rift-fuzz-spirv tests/fuzz_spirv.cpp)
+ target_link_libraries(rift-fuzz-spirv PRIVATE RIFT::Spirv)
+ target_compile_features(rift-fuzz-spirv PRIVATE cxx_std_20)
+ target_compile_options(rift-fuzz-spirv PRIVATE
+  -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer
+  -Wall -Wextra -Wpedantic -Werror -Wshadow -Wconversion -Wsign-conversion)
+ target_link_options(rift-fuzz-spirv PRIVATE -fsanitize=fuzzer,address,undefined)
 endif()
