@@ -55,7 +55,7 @@ jobs:
         run: |
           export ANDROID_NDK_HOME="${ANDROID_HOME}/ndk/27.2.12479018"
           test -f "${ANDROID_NDK_HOME}/build/cmake/android.toolchain.cmake"
-          ./scripts/build-android.sh
+          bash ./scripts/build-android.sh
       - name: Verify Android ARM64 core archive
         run: |
           test -s build-android/librift_core.a
