@@ -49,6 +49,7 @@ struct KgslProbeResult final {
     int context_create_error{0};
     int context_destroy_error{0};
     std::uint32_t context_id{0U};
+    std::uint32_t context_flags{0U};
 
     bool gpu_memory_allocation_attempted{false};
     bool gpu_memory_allocated{false};

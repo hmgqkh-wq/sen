@@ -50,7 +50,9 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
             "\"destroyed\":%s,"
             "\"context_id\":%u,"
             "\"create_errno\":%d,"
-            "\"destroy_errno\":%d"
+            "\"destroy_errno\":%d,"
+            "\"context_flags\":%u,"
+            "\"lifecycle_complete\":%s"
         "},"
         "\"gpu_memory\":{"
             "\"allocation_attempted\":%s,"
@@ -63,7 +65,8 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
             "\"allocation_id\":%u,"
             "\"flags\":%u,"
             "\"alloc_errno\":%d,"
-            "\"free_errno\":%d"
+            "\"free_errno\":%d,"
+            "\"lifecycle_complete\":%s"
         "},"
         "\"gpu_commands_submitted\":false,"
         "\"gpu_memory_mapped_or_written\":false,"
@@ -91,6 +94,8 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
         static_cast<unsigned int>(result.context_id),
         result.context_create_error,
         result.context_destroy_error,
+        static_cast<unsigned int>(result.context_flags),
+        json_bool(result.context_created && result.context_destroyed),
         json_bool(result.gpu_memory_allocation_attempted),
         json_bool(result.gpu_memory_allocated),
         json_bool(result.gpu_memory_freed),
@@ -100,7 +105,8 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
         static_cast<unsigned int>(result.gpu_memory_id),
         static_cast<unsigned int>(result.gpu_memory_flags),
         result.gpu_memory_alloc_error,
-        result.gpu_memory_free_error);
+        result.gpu_memory_free_error,
+        json_bool(result.gpu_memory_allocated && result.gpu_memory_freed));
 
     if (written < 0 || static_cast<std::size_t>(written) >= sizeof(report)) {
         return env->NewStringUTF(

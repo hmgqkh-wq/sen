@@ -43,5 +43,6 @@ RIFT_TEST(test_host_probe_does_not_claim_android_access) {
     RIFT_CHECK(!result.context_created);
     RIFT_CHECK(!result.gpu_memory_allocation_attempted);
     RIFT_CHECK(!result.gpu_memory_allocated);
+    RIFT_CHECK(result.context_flags == 0U);
 #endif
 }

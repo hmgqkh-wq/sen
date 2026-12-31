@@ -124,6 +124,8 @@ KgslProbeResult probe_kgsl_device(const std::string_view path) {
     constexpr std::uint32_t kKgslPropertyVersion = 0x8U;
     constexpr std::uint32_t kKgslContextTypeVk = 5U;
     constexpr std::uint32_t kKgslContextTypeShift = 20U;
+    constexpr std::uint32_t kKgslContextNoGmemAlloc = 0x00000002U;
+    constexpr std::uint32_t kKgslContextPreamble = 0x00000010U;
     constexpr std::size_t kProbeAllocationSize = 4096U;
 
     constexpr unsigned long kKgslIoctlDeviceGetProperty =
@@ -188,8 +190,12 @@ KgslProbeResult probe_kgsl_device(const std::string_view path) {
     // Create one empty KGSL context typed as Vulkan, then destroy it
     // immediately. No command buffer is submitted to this context.
     result.context_create_attempted = true;
-    KgslDrawContextCreate context{
-        kKgslContextTypeVk << kKgslContextTypeShift, 0U};
+    // Recent Adreno kernels require PREAMBLE and NO_GMEM_ALLOC for an empty
+    // context; retain the explicit Vulkan context type for this feasibility test.
+    result.context_flags =
+        (kKgslContextTypeVk << kKgslContextTypeShift) |
+        kKgslContextPreamble | kKgslContextNoGmemAlloc;
+    KgslDrawContextCreate context{result.context_flags, 0U};
     if (::ioctl(descriptor, kKgslIoctlDrawContextCreate, &context) == 0) {
         result.context_created = true;
         result.context_id = context.drawctxt_id;
