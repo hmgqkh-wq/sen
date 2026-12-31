@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 SCHEMA = "a840-ondevice-vulkan-lab-v1"
-OUTPUT_SCHEMA = "a840-android-lab-ab-v1"
+OUTPUT_SCHEMA = "a840-android-lab-ab-v2"
 MIN_RUNS = 3
 BOOTSTRAP_SAMPLES = 10000
 
@@ -45,9 +45,13 @@ def _load(path: Path) -> dict[str, Any]:
     for key in ("device_name", "vendor_id", "vulkan_device_id", "vulkan_api", "driver_name", "driver_info", "driver_id", "turnip_detected"):
         if key not in target:
             raise AndroidABError(f"{path}: target.{key} is missing")
-    for key in ("warmup_runs", "measured_runs", "global_invocations", "workgroup_size", "timestamp_valid_bits", "timestamp_period_ns", "timestamp_compute_graphics_supported", "thermal_status_start"):
+    for key in ("warmup_runs", "measured_runs", "global_invocations", "workgroup_size", "timestamp_valid_bits", "timestamp_period_ns", "timestamp_compute_graphics_supported", "thermal_status_start", "thermal_status_end"):
         if key not in capture:
             raise AndroidABError(f"{path}: capture.{key} is missing")
+    for key in ("thermal_status_start", "thermal_status_end"):
+        value = capture[key]
+        if isinstance(value, bool) or not isinstance(value, int) or value < -1 or value > 6:
+            raise AndroidABError(f"{path}: capture.{key} must be an Android thermal status in [-1, 6]")
     if capture["timestamp_compute_graphics_supported"] is not True:
         raise AndroidABError(f"{path}: Vulkan does not advertise compute timestamp support")
     if not isinstance(capture["measured_runs"], int) or capture["measured_runs"] < 10:
@@ -182,17 +186,28 @@ def _check_capture_compatibility(
             raise AndroidABError(f"dispatch geometry differs for shader={key[0]} stride={key[1]}")
 
     for b, c in zip(baseline, candidate):
-        bt = b["capture"].get("thermal_status_start")
-        ct = c["capture"].get("thermal_status_start")
-        if bt is None or ct is None:
-            raise AndroidABError("thermal status is missing")
-        if bt == -1 or ct == -1:
-            if bt != ct:
-                raise AndroidABError("thermal status is unknown on only one side of a pair")
-        elif abs(int(bt) - int(ct)) > 1:
-            raise AndroidABError(
-                f"thermal states differ too much in paired run: baseline={bt}, candidate={ct}"
-            )
+        for phase in ("start", "end"):
+            bt = b["capture"][f"thermal_status_{phase}"]
+            ct = c["capture"][f"thermal_status_{phase}"]
+            if bt == -1 or ct == -1:
+                if bt != ct:
+                    raise AndroidABError(
+                        f"thermal status is unknown on only one side of paired {phase}"
+                    )
+            elif abs(bt - ct) > 1:
+                raise AndroidABError(
+                    f"thermal states differ too much in paired {phase}: "
+                    f"baseline={bt}, candidate={ct}"
+                )
+
+        for label, run in (("baseline", b), ("candidate", c)):
+            start = run["capture"]["thermal_status_start"]
+            end = run["capture"]["thermal_status_end"]
+            if start != -1 and end != -1 and abs(start - end) > 1:
+                raise AndroidABError(
+                    f"{label} thermal state changed too much during capture: "
+                    f"start={start}, end={end}"
+                )
 
 
 def evaluate(
@@ -256,12 +271,31 @@ def evaluate(
     all_p95 = [m["gpu_p95"]["speedup_median"] for m in metrics.values()]
     all_p95_low = [m["gpu_p95"]["ci95_low"] for m in metrics.values()]
     all_p95_high = [m["gpu_p95"]["ci95_high"] for m in metrics.values()]
-    turnip_candidate = bool(candidate_driver["turnip_detected"])
-    if not turnip_candidate:
+    baseline_turnip = bool(baseline_driver["turnip_detected"])
+    candidate_turnip = bool(candidate_driver["turnip_detected"])
+    same_turnip_family = (
+        baseline_driver["driver_name"].strip().lower()
+        == candidate_driver["driver_name"].strip().lower()
+        and baseline_driver["driver_id"] == candidate_driver["driver_id"]
+    )
+    attribution_allowed = baseline_turnip and candidate_turnip and same_turnip_family
+    if not baseline_turnip and not candidate_turnip:
         status = "system_driver_only"
         explanation = (
-            "Vulkan did not identify the candidate driver as Turnip. "
-            "These measurements cannot prove a FORGE Turnip improvement."
+            "Neither capture group identified Turnip; these measurements cannot "
+            "prove a FORGE Turnip improvement."
+        )
+    elif not baseline_turnip or not candidate_turnip:
+        status = "mixed_driver_provenance"
+        explanation = (
+            "Baseline and candidate did not both use Turnip. The measured speedup "
+            "cannot be attributed to a Turnip code change."
+        )
+    elif not same_turnip_family:
+        status = "driver_family_mismatch"
+        explanation = (
+            "Baseline and candidate reported different Vulkan driver names or IDs; "
+            "the comparison is not a controlled Turnip build-to-build test."
         )
     elif all_p95_low and all(value > 1.01 for value in all_p95_low):
         status = "validated_turnip_gpu_gain"
@@ -282,9 +316,10 @@ def evaluate(
         "baseline_driver": baseline_driver,
         "candidate_driver": candidate_driver,
         "turnip_provenance": {
-            "baseline_turnip_detected": bool(baseline_driver["turnip_detected"]),
-            "candidate_turnip_detected": turnip_candidate,
-            "candidate_may_be_attributed_to_turnip": turnip_candidate,
+            "baseline_turnip_detected": baseline_turnip,
+            "candidate_turnip_detected": candidate_turnip,
+            "same_turnip_driver_family": same_turnip_family,
+            "candidate_may_be_attributed_to_turnip": attribution_allowed,
         },
         "metrics_by_shader": metrics,
         "aggregate": {

@@ -14,7 +14,7 @@ assert SPEC and SPEC.loader
 SPEC.loader.exec_module(MODULE)
 
 
-def make_report(*, driver_name="Turnip", turnip=True, thermal=0, scale=1.0):
+def make_report(*, driver_name="Turnip", turnip=True, thermal=0, thermal_end=None, scale=1.0):
     results = []
     specs = (
         ("affine_lsr_probe", 1),
@@ -37,7 +37,7 @@ def make_report(*, driver_name="Turnip", turnip=True, thermal=0, scale=1.0):
             "correctness": "pass",
         })
     return {
-        "schema": "a840-ondevice-vulkan-lab-v1",
+        "schema": "a840-ondevice-vulkan-lab-v2",
         "target": {
             "expected_gpu": "Adreno 840",
             "device_name": "Adreno (TM) 840",
@@ -57,7 +57,7 @@ def make_report(*, driver_name="Turnip", turnip=True, thermal=0, scale=1.0):
             "timestamp_valid_bits": 64,
             "timestamp_compute_graphics_supported": True,
             "timestamp_period_ns": 1.0,
-            "thermal_status_start": thermal,
+            "thermal_status_start": thermal,\n            "thermal_status_end": thermal if thermal_end is None else thermal_end,
         },
         "results": results,
         "interpretation": {"status": "device_measured"},
@@ -92,8 +92,55 @@ class A840AndroidABTests(unittest.TestCase):
             base = self._write_group(root, "base", [make_report(driver_name="Turnip") for _ in range(3)])
             cand = self._write_group(root, "cand", [make_report(driver_name="Qualcomm", turnip=False, scale=0.5) for _ in range(3)])
             result = MODULE.evaluate(base, cand, candidate_id="system", workload_id="shader-lab")
+            self.assertEqual(result["decision"]["status"], "mixed_driver_provenance")
+            self.assertFalse(result["turnip_provenance"]["candidate_may_be_attributed_to_turnip"])
+
+    def test_system_driver_only_requires_both_sides_to_be_non_turnip(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            base = self._write_group(root, "base", [
+                make_report(driver_name="Qualcomm", turnip=False) for _ in range(3)
+            ])
+            cand = self._write_group(root, "cand", [
+                make_report(driver_name="Qualcomm", turnip=False, scale=0.8) for _ in range(3)
+            ])
+            result = MODULE.evaluate(base, cand, candidate_id="system", workload_id="shader-lab")
             self.assertEqual(result["decision"]["status"], "system_driver_only")
             self.assertFalse(result["turnip_provenance"]["candidate_may_be_attributed_to_turnip"])
+
+    def test_rejects_turnip_candidate_against_system_driver_baseline(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            base = self._write_group(root, "base", [
+                make_report(driver_name="Qualcomm", turnip=False) for _ in range(3)
+            ])
+            cand = self._write_group(root, "cand", [make_report(scale=0.5) for _ in range(3)])
+            result = MODULE.evaluate(base, cand, candidate_id="turnip", workload_id="shader-lab")
+            self.assertEqual(result["decision"]["status"], "mixed_driver_provenance")
+            self.assertFalse(result["turnip_provenance"]["candidate_may_be_attributed_to_turnip"])
+
+    def test_rejects_driver_family_mismatch_between_turnip_builds(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            base = self._write_group(root, "base", [make_report() for _ in range(3)])
+            candidate_reports = [
+                make_report(driver_name="Turnip Experimental", turnip=True, scale=0.8)
+                for _ in range(3)
+            ]
+            candidate = self._write_group(root, "candidate", candidate_reports)
+            result = MODULE.evaluate(base, candidate, candidate_id="other-family", workload_id="shader-lab")
+            self.assertEqual(result["decision"]["status"], "driver_family_mismatch")
+            self.assertFalse(result["turnip_provenance"]["candidate_may_be_attributed_to_turnip"])
+
+    def test_rejects_thermal_drift_during_a_capture(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            base = self._write_group(root, "base", [make_report() for _ in range(3)])
+            candidate = self._write_group(root, "candidate", [
+                make_report(thermal_end=3) for _ in range(3)
+            ])
+            with self.assertRaisesRegex(MODULE.AndroidABError, "thermal state changed too much during capture"):
+                MODULE.evaluate(base, candidate, candidate_id="thermal-drift", workload_id="shader-lab")
 
     def test_rejects_incorrect_output_and_thermal_mismatch(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -16,6 +16,9 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.io.File;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
+import org.json.JSONObject;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -119,8 +122,9 @@ public final class MainActivity extends Activity {
             String result;
             try {
                 result = nativeRun(getAssets(), reportFile.getAbsolutePath(), thermal);
+                result = attachThermalStatusEnd(result, thermalStatus());
             } catch (Throwable error) {
-                result = "{\"schema\":\"a840-ondevice-vulkan-lab-v1\",\"error\":\"" +
+                result = "{\"schema\":\"a840-ondevice-vulkan-lab-v2\",\"error\":\"" +
                         error.toString().replace("\"", "'") + "\"}";
             }
             final String captured = result;
@@ -130,6 +134,22 @@ public final class MainActivity extends Activity {
                 runButton.setEnabled(true);
             });
         });
+    }
+
+    private String attachThermalStatusEnd(String report, int thermalEnd) {
+        try {
+            JSONObject payload = new JSONObject(report);
+            JSONObject capture = payload.optJSONObject("capture");
+            if (capture == null) return report;
+            capture.put("thermal_status_end", thermalEnd);
+            String updated = payload.toString(2) + "\\n";
+            try (FileOutputStream stream = new FileOutputStream(reportFile, false)) {
+                stream.write(updated.getBytes(StandardCharsets.UTF_8));
+            }
+            return updated;
+        } catch (Exception error) {
+            return report;
+        }
     }
 
     private int thermalStatus() {

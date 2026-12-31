@@ -25,7 +25,7 @@ workflow با نام A840 Shader Laboratory ابتدا Rust-GPU را کامپا�
 
 GPU timestamp از query pool و timestampPeriod همان دستگاه به میلی‌ثانیه تبدیل می‌شود. برنامه علاوه بر timestampValidBits، ویژگی timestampComputeAndGraphics را هم بررسی می‌کند؛ queue یا دستگاه بدون پشتیبانی معتبر زمان‌گیری Compute رد می‌شود. زمان host submit/wait معیار زمان GPU نیست. این benchmarkهای محاسباتی نیز معادل FPS بازی یا تمام workloadهای گرافیکی نیستند.
 
-برای مقایسهٔ نسخه‌های درایور، اجراها را در وضعیت حرارتی مشابه، با تنظیمات یکسان و به ترتیب متناوب انجام بده. فقط وقتی driver_name واقعاً Turnip را نشان می‌دهد می‌توان نتیجه را به‌عنوان دادهٔ اجرای Turnip علامت زد.
+برای مقایسهٔ نسخه‌های درایور، اجراها را در وضعیت حرارتی مشابه، با تنظیمات یکسان و به ترتیب متناوب انجام بده. برای انتساب به Turnip باید هم baseline و هم candidate واقعاً Turnip باشند و نام/شناسهٔ خانوادهٔ درایور یکسان بماند.
 
 
 ## مقایسهٔ A/B روی گزارش‌های APK
@@ -38,4 +38,4 @@ GPU timestamp از query pool و timestampPeriod همان دستگاه به می
       --candidate-id candidate-name --workload-id adreno840-lab \
       --output android-ab-result.json
 
-این ابزار فقط گزارش‌هایی را می‌پذیرد که صحت محاسباتشان pass شده باشد، دستگاه و تنظیمات workload یکسان باشند و وضعیت حرارتی جفت‌ها نزدیک بماند. زمان ساخت Pipeline و زمان host submit/wait نیز جداگانه گزارش می‌شود، اما معیار پذیرش سود GPU فقط GPU timestamp است. اگر driver_name خروجی Vulkan شامل Turnip نباشد، نتیجه به‌عنوان system-driver-only مشخص می‌شود و به FORGE نسبت داده نمی‌شود.
+این ابزار فقط گزارش‌هایی را می‌پذیرد که صحت محاسباتشان pass شده باشد، دستگاه و تنظیمات workload یکسان باشند و وضعیت حرارتی جفت‌ها نزدیک بماند. زمان ساخت Pipeline و زمان host submit/wait نیز جداگانه گزارش می‌شود، اما معیار پذیرش سود GPU فقط GPU timestamp است. اگر هر دو گروه از درایور غیر-Turnip استفاده کنند، نتیجه system-driver-only است؛ اگر فقط یک طرف Turnip باشد، mixed-driver-provenance و اگر نام/شناسهٔ خانوادهٔ درایور متفاوت باشد، driver-family-mismatch گزارش می‌شود. این نتایج به FORGE نسبت داده نمی‌شوند.
