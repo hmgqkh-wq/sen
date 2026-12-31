@@ -235,6 +235,38 @@ std::uint32_t execute_scalar_cfg(
     throw std::runtime_error("CFG evaluator exceeded its step budget");
 }
 
+constexpr std::string_view kSwitchSharedTargetModule = R"(
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %main "main"
+OpExecutionMode %main LocalSize 1 1 1
+OpName %main "main"
+OpName %switch_shared "switch_shared"
+%void = OpTypeVoid
+%u32 = OpTypeInt 32 0
+%void_fn = OpTypeFunction %void
+%switch_fn = OpTypeFunction %u32 %u32
+%eleven = OpConstant %u32 11
+%thirty_three = OpConstant %u32 33
+%main = OpFunction %void None %void_fn
+%main_entry = OpLabel
+OpReturn
+OpFunctionEnd
+%switch_shared = OpFunction %u32 None %switch_fn
+%selector = OpFunctionParameter %u32
+%entry = OpLabel
+OpSelectionMerge %merge None
+OpSwitch %selector %default 1 %case 2 %case
+%case = OpLabel
+OpBranch %merge
+%default = OpLabel
+OpBranch %merge
+%merge = OpLabel
+%result = OpPhi %u32 %eleven %case %thirty_three %default
+OpReturnValue %result
+OpFunctionEnd
+)";
+
 constexpr std::string_view kSwitchModule = R"(
 OpCapability Shader
 OpMemoryModel Logical GLSL450
@@ -426,6 +458,52 @@ RIFT_TEST(test_spirv_cfg_emission_rejects_invalid_graph) {
     RIFT_CHECK(!emitted.success);
     RIFT_CHECK(emitted.words.empty());
     RIFT_CHECK(!emitted.diagnostics.empty());
+}
+
+RIFT_TEST(test_spirv_cfg_switch_distinct_literals_share_one_phi_predecessor) {
+    const std::vector<std::uint32_t> words = assemble(kSwitchSharedTargetModule);
+    RIFT_CHECK(!words.empty());
+
+    const auto lowered =
+        rift::spirv::lower_scalar_cfg_function(words, "switch_shared");
+    if (!lowered.success) {
+        for (const auto& diagnostic : lowered.diagnostics) {
+            std::cerr << "shared-target switch diagnostic: "
+                      << diagnostic.message << '\n';
+        }
+    }
+    RIFT_CHECK(lowered.success);
+    RIFT_CHECK(lowered.function.blocks.size() == 4U);
+    RIFT_CHECK(lowered.function.blocks[0].terminator.kind ==
+               rift::ir::TerminatorKind::switch_branch);
+    RIFT_CHECK(lowered.function.blocks[0].terminator.switch_cases.size() == 2U);
+    RIFT_CHECK(lowered.function.blocks[0].terminator.switch_cases[0].target ==
+               lowered.function.blocks[0].terminator.switch_cases[1].target);
+    RIFT_CHECK(lowered.function.blocks[3].phis.size() == 1U);
+    RIFT_CHECK(lowered.function.blocks[3].phis[0].incoming.size() == 2U);
+    RIFT_CHECK(rift::ir::verify_cfg(lowered.function).empty());
+    RIFT_CHECK(execute_scalar_cfg(lowered.function, {1U}) == 11U);
+    RIFT_CHECK(execute_scalar_cfg(lowered.function, {2U}) == 11U);
+    RIFT_CHECK(execute_scalar_cfg(lowered.function, {9U}) == 33U);
+
+    auto optimized = lowered.function;
+    rift::ir::CfgOptimizationStats stats;
+    std::vector<rift::ir::CfgDiagnostic> diagnostics;
+    RIFT_CHECK(rift::ir::optimize_cfg(optimized, stats, diagnostics));
+    RIFT_CHECK(diagnostics.empty());
+    RIFT_CHECK(execute_scalar_cfg(optimized, {1U}) == 11U);
+    RIFT_CHECK(execute_scalar_cfg(optimized, {2U}) == 11U);
+    RIFT_CHECK(execute_scalar_cfg(optimized, {9U}) == 33U);
+
+    const auto emitted = rift::spirv::emit_cfg_module(optimized);
+    RIFT_CHECK(emitted.success);
+    const auto round_trip =
+        rift::spirv::lower_scalar_cfg_function(emitted.words, "switch_shared");
+    RIFT_CHECK(round_trip.success);
+    RIFT_CHECK(rift::ir::verify_cfg(round_trip.function).empty());
+    RIFT_CHECK(execute_scalar_cfg(round_trip.function, {1U}) == 11U);
+    RIFT_CHECK(execute_scalar_cfg(round_trip.function, {2U}) == 11U);
+    RIFT_CHECK(execute_scalar_cfg(round_trip.function, {9U}) == 33U);
 }
 
 RIFT_TEST(test_spirv_cfg_lowers_switch_phi_and_round_trips_emitter) {
