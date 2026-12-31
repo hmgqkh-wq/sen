@@ -11,6 +11,10 @@ SPEC.loader.exec_module(MODULE)
 
 MESON = "files_libnir = files(\n  'nir_opt_loop.c',\n  'nir_opt_loop_unroll.c',\n)"
 HEADER = "bool nir_opt_loop(nir_shader *shader);\nbool nir_opt_loop_unroll(nir_shader *shader);\n"
+TEST_MESON = """\\
+          'tests/opt_loop_tests.cpp',
+          'tests/opt_peephole_select.cpp',
+"""
 IR3 = """\
       if (OPT(s, nir_opt_loop)) {
          progress |= true;
@@ -25,6 +29,11 @@ class A840LoopStrengthReduceTests(unittest.TestCase):
     def test_registers_nir_source_and_public_declaration(self):
         self.assertEqual(MODULE.transform_meson(MESON).count(MODULE.MESON_MARKER), 1)
         self.assertEqual(MODULE.transform_header(HEADER).count(MODULE.HEADER_MARKER), 1)
+
+    def test_registers_semantic_nir_test(self):
+        result = MODULE.transform_test_meson(TEST_MESON)
+        self.assertIn(MODULE.TEST_MESON_MARKER, result)
+        self.assertEqual(result.count(MODULE.TEST_MESON_MARKER), 1)
 
     def test_hooks_before_runtime_loop_unroll_for_exact_a840_compute(self):
         result = MODULE.transform_ir3(IR3)

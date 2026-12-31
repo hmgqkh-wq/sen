@@ -187,6 +187,7 @@ if variant == "gen8-universal-plus":
         "performance/a840-forge/apply_a840_loop_strength_reduce.py",
         "performance/a840-forge/nir_opt_loop_strength_reduce.c",
         "tests/test_a840_loop_strength_reduce.py",
+        "performance/a840-forge/nir_loop_strength_reduce_tests.cpp",
         "performance/a840-forge/apply_a840_aggressive_unroll.py",
         "tests/test_a840_aggressive_unroll.py",
         "performance/a840-forge/apply_a840_compute_candidates.py",
