@@ -2,6 +2,7 @@
 #include "rift/spirv/lower.hpp"
 #include "rift/spirv/lower_cfg.hpp"
 #include "rift/spirv/emit_cfg.hpp"
+#include "rift/spirv/compile_cfg.hpp"
 #include "rift/ir/cfg_passes.hpp"
 
 #include <cstddef>
@@ -65,6 +66,14 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
         exercise_cfg("loop");
         exercise_cfg("float_calc");
         exercise_cfg("switch_calc");
+        static_cast<void>(
+            rift::spirv::compile_scalar_cfg_module(words, "choose"));
+        static_cast<void>(
+            rift::spirv::compile_scalar_cfg_module(words, "loop"));
+        static_cast<void>(
+            rift::spirv::compile_scalar_cfg_module(words, "float_calc"));
+        static_cast<void>(
+            rift::spirv::compile_scalar_cfg_module(words, "switch_calc"));
     }
     return 0;
 }

@@ -48,6 +48,8 @@ void test_spirv_cfg_rejects_unsupported_opcode_without_partial_graph();
 void test_spirv_cfg_rejects_unknown_function_name();
 void test_spirv_cfg_f32_round_trips_without_rewriting_float_ops();
 void test_spirv_cfg_lowers_switch_phi_and_round_trips_emitter();
+void test_spirv_cfg_compile_pipeline_validates_and_round_trips_switch();
+void test_spirv_cfg_compile_pipeline_fails_atomically_for_unknown_function();
 void test_spirv_cfg_switch_distinct_literals_share_one_phi_predecessor();
 void test_spirv_cfg_emission_rejects_invalid_graph();
 
@@ -56,6 +58,8 @@ int main() {
  RIFT_RUN(test_spirv_cfg_lowers_loop_carried_phi_and_merges);
  RIFT_RUN(test_spirv_cfg_rejects_unsupported_opcode_without_partial_graph);
  RIFT_RUN(test_spirv_cfg_switch_distinct_literals_share_one_phi_predecessor);
+ RIFT_RUN(test_spirv_cfg_compile_pipeline_validates_and_round_trips_switch);
+ RIFT_RUN(test_spirv_cfg_compile_pipeline_fails_atomically_for_unknown_function);
  RIFT_RUN(test_spirv_cfg_lowers_switch_phi_and_round_trips_emitter);
  RIFT_RUN(test_spirv_cfg_f32_round_trips_without_rewriting_float_ops);
  RIFT_RUN(test_spirv_cfg_rejects_unknown_function_name);

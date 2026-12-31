@@ -4,6 +4,7 @@
 #include "rift/ir/cfg_passes.hpp"
 #include "rift/spirv/lower_cfg.hpp"
 #include "rift/spirv/emit_cfg.hpp"
+#include "rift/spirv/compile_cfg.hpp"
 
 #include <algorithm>
 
@@ -504,6 +505,47 @@ RIFT_TEST(test_spirv_cfg_switch_distinct_literals_share_one_phi_predecessor) {
     RIFT_CHECK(execute_scalar_cfg(round_trip.function, {1U}) == 11U);
     RIFT_CHECK(execute_scalar_cfg(round_trip.function, {2U}) == 11U);
     RIFT_CHECK(execute_scalar_cfg(round_trip.function, {9U}) == 33U);
+}
+
+RIFT_TEST(test_spirv_cfg_compile_pipeline_validates_and_round_trips_switch) {
+    const std::vector<std::uint32_t> words = assemble(kSwitchSharedTargetModule);
+    RIFT_CHECK(!words.empty());
+
+    const auto compiled =
+        rift::spirv::compile_scalar_cfg_module(words, "switch_shared");
+    if (!compiled.success) {
+        for (const auto& diagnostic : compiled.diagnostics) {
+            std::cerr << "CFG compile pipeline diagnostic: "
+                      << diagnostic << '\n';
+        }
+    }
+    RIFT_CHECK(compiled.success);
+    RIFT_CHECK(compiled.diagnostics.empty());
+    RIFT_CHECK(!compiled.words.empty());
+    RIFT_CHECK(compiled.stats.input_blocks == 4U);
+    RIFT_CHECK(compiled.stats.optimized_blocks == 4U);
+    RIFT_CHECK(compiled.stats.input_phis == 1U);
+    RIFT_CHECK(compiled.stats.optimized_phis == 1U);
+    RIFT_CHECK(compiled.stats.emitted_words == compiled.words.size());
+
+    const auto round_trip =
+        rift::spirv::lower_scalar_cfg_function(compiled.words, "switch_shared");
+    RIFT_CHECK(round_trip.success);
+    RIFT_CHECK(rift::ir::verify_cfg(round_trip.function).empty());
+    RIFT_CHECK(execute_scalar_cfg(round_trip.function, {1U}) == 11U);
+    RIFT_CHECK(execute_scalar_cfg(round_trip.function, {2U}) == 11U);
+    RIFT_CHECK(execute_scalar_cfg(round_trip.function, {9U}) == 33U);
+}
+
+RIFT_TEST(test_spirv_cfg_compile_pipeline_fails_atomically_for_unknown_function) {
+    const std::vector<std::uint32_t> words = assemble(kSwitchModule);
+    RIFT_CHECK(!words.empty());
+
+    const auto compiled =
+        rift::spirv::compile_scalar_cfg_module(words, "missing_function");
+    RIFT_CHECK(!compiled.success);
+    RIFT_CHECK(compiled.words.empty());
+    RIFT_CHECK(!compiled.diagnostics.empty());
 }
 
 RIFT_TEST(test_spirv_cfg_lowers_switch_phi_and_round_trips_emitter) {
