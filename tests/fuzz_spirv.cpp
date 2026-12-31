@@ -1,6 +1,7 @@
 #include "rift/spirv/module.hpp"
 #include "rift/spirv/lower.hpp"
 #include "rift/spirv/lower_cfg.hpp"
+#include "rift/spirv/emit_cfg.hpp"
 #include "rift/ir/cfg_passes.hpp"
 
 #include <cstddef>
@@ -43,9 +44,20 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
 
             rift::ir::CfgOptimizationStats stats;
             std::vector<rift::ir::CfgDiagnostic> diagnostics;
-            if (!rift::ir::eliminate_dead_values(
+            if (!rift::ir::optimize_cfg(
                     lowered.function, stats, diagnostics) ||
                 !diagnostics.empty()) {
+                std::abort();
+            }
+
+            const auto emitted = rift::spirv::emit_cfg_module(lowered.function);
+            if (!emitted.success || emitted.words.empty()) {
+                std::abort();
+            }
+            const auto round_tripped =
+                rift::spirv::lower_scalar_cfg_function(emitted.words, function_name);
+            if (!round_tripped.success ||
+                !rift::ir::verify_cfg(round_tripped.function).empty()) {
                 std::abort();
             }
         };

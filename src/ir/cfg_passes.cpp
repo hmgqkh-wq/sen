@@ -449,4 +449,247 @@ bool optimize_cfg(
     return true;
 }
 
+namespace {
+
+struct FoldConstant final {
+    ValueType type{ValueType::u32};
+    std::uint32_t bits{0U};
+};
+
+bool try_fold_constant_instruction(
+    const Instruction& instruction,
+    const std::unordered_map<ValueId, FoldConstant>& constants,
+    FoldConstant& folded) {
+    const auto get = [&constants](const ValueId id) -> const FoldConstant* {
+        const auto found = constants.find(id);
+        return found == constants.end() ? nullptr : &found->second;
+    };
+
+    const FoldConstant* a = nullptr;
+    const FoldConstant* b = nullptr;
+    const FoldConstant* c = nullptr;
+
+    switch (instruction.opcode) {
+    case Opcode::add_u32:
+    case Opcode::subtract_u32:
+    case Opcode::multiply_u32:
+    case Opcode::xor_u32:
+    case Opcode::and_u32:
+    case Opcode::or_u32:
+    case Opcode::equal_u32:
+    case Opcode::unsigned_less_than_u32:
+        a = get(instruction.src0);
+        b = get(instruction.src1);
+        if (a == nullptr || b == nullptr ||
+            a->type != ValueType::u32 || b->type != ValueType::u32) {
+            return false;
+        }
+        break;
+    case Opcode::logical_not:
+        a = get(instruction.src0);
+        if (a == nullptr || a->type != ValueType::boolean) {
+            return false;
+        }
+        break;
+    case Opcode::logical_and:
+    case Opcode::logical_or:
+        a = get(instruction.src0);
+        b = get(instruction.src1);
+        if (a == nullptr || b == nullptr ||
+            a->type != ValueType::boolean || b->type != ValueType::boolean) {
+            return false;
+        }
+        break;
+    case Opcode::select_u32:
+        a = get(instruction.src0);
+        b = get(instruction.src1);
+        c = get(instruction.src2);
+        if (a == nullptr || b == nullptr || c == nullptr ||
+            a->type != ValueType::boolean ||
+            b->type != ValueType::u32 || c->type != ValueType::u32) {
+            return false;
+        }
+        break;
+    default:
+        return false;
+    }
+
+    switch (instruction.opcode) {
+    case Opcode::add_u32:
+        folded = {ValueType::u32, a->bits + b->bits};
+        return true;
+    case Opcode::subtract_u32:
+        folded = {ValueType::u32, a->bits - b->bits};
+        return true;
+    case Opcode::multiply_u32:
+        folded = {ValueType::u32, a->bits * b->bits};
+        return true;
+    case Opcode::xor_u32:
+        folded = {ValueType::u32, a->bits ^ b->bits};
+        return true;
+    case Opcode::and_u32:
+        folded = {ValueType::u32, a->bits & b->bits};
+        return true;
+    case Opcode::or_u32:
+        folded = {ValueType::u32, a->bits | b->bits};
+        return true;
+    case Opcode::equal_u32:
+        folded = {ValueType::boolean, a->bits == b->bits ? 1U : 0U};
+        return true;
+    case Opcode::unsigned_less_than_u32:
+        folded = {ValueType::boolean, a->bits < b->bits ? 1U : 0U};
+        return true;
+    case Opcode::logical_not:
+        folded = {ValueType::boolean, a->bits == 0U ? 1U : 0U};
+        return true;
+    case Opcode::logical_and:
+        folded = {ValueType::boolean,
+                  (a->bits != 0U && b->bits != 0U) ? 1U : 0U};
+        return true;
+    case Opcode::logical_or:
+        folded = {ValueType::boolean,
+                  (a->bits != 0U || b->bits != 0U) ? 1U : 0U};
+        return true;
+    case Opcode::select_u32:
+        folded = {ValueType::u32, a->bits != 0U ? b->bits : c->bits};
+        return true;
+    default:
+        return false;
+    }
+}
+
+void add_fold_user(
+    std::unordered_map<ValueId, std::vector<Instruction*>>& users,
+    const ValueId source,
+    Instruction& instruction) {
+    if (source != kInvalidValue) {
+        users[source].push_back(&instruction);
+    }
+}
+
+std::size_t fold_cfg_constants(GraphFunction& function) {
+    std::size_t instruction_count = 0U;
+    for (const BasicBlock& block : function.blocks) {
+        instruction_count += block.instructions.size();
+    }
+
+    std::unordered_map<ValueId, FoldConstant> constants;
+    std::unordered_map<ValueId, std::vector<Instruction*>> users;
+    std::vector<ValueId> worklist;
+    constants.reserve(instruction_count);
+    users.reserve(instruction_count);
+    worklist.reserve(instruction_count);
+
+    for (BasicBlock& block : function.blocks) {
+        for (Instruction& instruction : block.instructions) {
+            if (instruction.opcode == Opcode::constant_u32) {
+                constants.emplace(
+                    instruction.result,
+                    FoldConstant{ValueType::u32, instruction.immediate});
+                worklist.push_back(instruction.result);
+                continue;
+            }
+            if (instruction.opcode == Opcode::constant_bool) {
+                constants.emplace(
+                    instruction.result,
+                    FoldConstant{ValueType::boolean, instruction.immediate});
+                worklist.push_back(instruction.result);
+                continue;
+            }
+
+            switch (instruction.opcode) {
+            case Opcode::add_u32:
+            case Opcode::subtract_u32:
+            case Opcode::multiply_u32:
+            case Opcode::xor_u32:
+            case Opcode::and_u32:
+            case Opcode::or_u32:
+            case Opcode::equal_u32:
+            case Opcode::unsigned_less_than_u32:
+            case Opcode::logical_and:
+            case Opcode::logical_or:
+                add_fold_user(users, instruction.src0, instruction);
+                add_fold_user(users, instruction.src1, instruction);
+                break;
+            case Opcode::logical_not:
+                add_fold_user(users, instruction.src0, instruction);
+                break;
+            case Opcode::select_u32:
+                add_fold_user(users, instruction.src0, instruction);
+                add_fold_user(users, instruction.src1, instruction);
+                add_fold_user(users, instruction.src2, instruction);
+                break;
+            case Opcode::parameter_u32:
+            case Opcode::parameter_bool:
+            case Opcode::parameter_f32:
+            case Opcode::constant_f32:
+            case Opcode::add_f32:
+            case Opcode::subtract_f32:
+            case Opcode::multiply_f32:
+            case Opcode::negate_f32:
+            case Opcode::constant_u32:
+            case Opcode::constant_bool:
+                break;
+            }
+        }
+    }
+
+    std::size_t folded_count = 0U;
+    for (std::size_t cursor = 0U; cursor < worklist.size(); ++cursor) {
+        const auto found = users.find(worklist[cursor]);
+        if (found == users.end()) {
+            continue;
+        }
+
+        for (Instruction* user : found->second) {
+            FoldConstant value;
+            if (!try_fold_constant_instruction(*user, constants, value)) {
+                continue;
+            }
+
+            user->opcode = value.type == ValueType::u32
+                ? Opcode::constant_u32 : Opcode::constant_bool;
+            user->src0 = kInvalidValue;
+            user->src1 = kInvalidValue;
+            user->src2 = kInvalidValue;
+            user->immediate = value.bits;
+
+            constants.emplace(user->result, value);
+            worklist.push_back(user->result);
+            ++folded_count;
+        }
+    }
+
+    return folded_count;
+}
+
+} // namespace
+
+bool optimize_cfg(
+    GraphFunction& function,
+    CfgOptimizationStats& stats,
+    std::vector<CfgDiagnostic>& diagnostics) {
+    diagnostics.clear();
+    stats = {};
+
+    const std::vector<CfgDiagnostic> initial_diagnostics = verify_cfg(function);
+    if (!initial_diagnostics.empty()) {
+        diagnostics = initial_diagnostics;
+        return false;
+    }
+
+    GraphFunction candidate = function;
+    const std::size_t folded_count = fold_cfg_constants(candidate);
+
+    CfgOptimizationStats dce_stats{};
+    if (!eliminate_dead_values(candidate, dce_stats, diagnostics)) {
+        return false;
+    }
+
+    dce_stats.instructions_folded = folded_count;
+    function = std::move(candidate);
+    stats = dce_stats;
+    return true;
+}
+
 } // namespace rift::ir
