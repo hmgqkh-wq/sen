@@ -9,4 +9,4 @@ find_library(VULKAN_LIB vulkan REQUIRED)
 find_library(LOG_LIB log REQUIRED)
 find_library(ANDROID_LIB android REQUIRED)
 
-target_link_libraries(a840lab PRIVATE \${vulkan-lib} \${log-lib} \${android-lib})
+target_link_libraries(a840lab PRIVATE ${VULKAN_LIB} ${LOG_LIB} ${ANDROID_LIB})

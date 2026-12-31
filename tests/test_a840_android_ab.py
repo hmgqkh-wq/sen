@@ -123,5 +123,25 @@ class A840AndroidABTests(unittest.TestCase):
                 MODULE.evaluate(base, cand, candidate_id="other-device", workload_id="shader-lab")
 
 
+    def test_android_lab_cmake_links_resolved_native_libraries(self):
+        cmake_path = ROOT / "performance/a840-forge/android-lab/app/src/main/cpp/CMakeLists.txt"
+        cmake = cmake_path.read_text(encoding="utf-8")
+        self.assertIn("find_library(VULKAN_LIB vulkan REQUIRED)", cmake)
+        self.assertIn("find_library(LOG_LIB log REQUIRED)", cmake)
+        self.assertIn("find_library(ANDROID_LIB android REQUIRED)", cmake)
+        self.assertIn(
+            "target_link_libraries(a840lab PRIVATE ${VULKAN_LIB} ${LOG_LIB} ${ANDROID_LIB})",
+            cmake,
+        )
+        self.assertNotIn("\\${", cmake)
+
+    def test_shader_lab_android_sdk_setup_skips_removed_legacy_tools_package(self):
+        workflow_path = ROOT / ".github/workflows/a840-shader-lab.yml"
+        workflow = workflow_path.read_text(encoding="utf-8")
+        self.assertIn("packages: platform-tools", workflow)
+        self.assertNotIn("packages: tools platform-tools", workflow)
+
+
+
 if __name__ == "__main__":
     unittest.main()
