@@ -137,12 +137,12 @@ The A8xx recipe above plus the A722 entry, in one driver that runs on every Adre
 | :--- | :--- |
 | **Mesa version** | 27.0.0 |
 | **Vulkan version** | Vulkan 1.4.370 |
-| **Commit** | [`b3653a3`](https://gitlab.freedesktop.org/mesa/mesa/-/commit/b3653a3d066cef08bcb76fcc885fa2be0efe7934) |
+| **Commit** | [`58359c2`](https://gitlab.freedesktop.org/mesa/mesa/-/commit/58359c2840f33668cfa6b007a87f7e31a9552930) |
 | **Commit date** | 2026-12-30 |
-| **Commit title** | nir: Add fnormalize2_etna to fnormalize4_etna |
-| **Build date** | 20261230 |
+| **Commit title** | ir3: Use cat.u32 with half sources for NIR's pack_*_2x16_split. |
+| **Build date** | 20261231 |
 | **Downloads** | X11 / AdrenoTools: 4 ZIPs · Bannerlator Wayland: 4 ZIPs · Linux runtime: 4 ZIPs |
-| **Release** | [v27.0.0-20261230-r4](https://github.com/hmgqkh-wq/sen/releases/tag/v27.0.0-20261230-r4) |
+| **Release** | [v27.0.0-20261231](https://github.com/hmgqkh-wq/sen/releases/tag/v27.0.0-20261231) |
 <!-- LATEST_BUILD_END -->
 
 ---
@@ -152,10 +152,10 @@ The A8xx recipe above plus the A722 entry, in one driver that runs on every Adre
 <!-- RECENT_BUILDS_START -->
 | Tag | Date | Commit | Description | Vulkan |
 | :--- | :--- | :--- | :--- | :--- |
+| [v27.0.0-20261231](https://github.com/hmgqkh-wq/sen/releases/tag/v27.0.0-20261231) | 2026-12-31 | [`58359c2`](https://gitlab.freedesktop.org/mesa/mesa/-/commit/58359c2840f33668cfa6b007a87f7e31a9552930) | ir3: Use cat.u32 with half sources for NIR's pack_*_2x16_split. | Vulkan 1.4.370 |
 | [v27.0.0-20261230-r4](https://github.com/hmgqkh-wq/sen/releases/tag/v27.0.0-20261230-r4) | 2026-12-30 | [`b3653a3`](https://gitlab.freedesktop.org/mesa/mesa/-/commit/b3653a3d066cef08bcb76fcc885fa2be0efe7934) | nir: Add fnormalize2_etna to fnormalize4_etna | Vulkan 1.4.370 |
 | [v27.0.0-20261230-r3](https://github.com/hmgqkh-wq/sen/releases/tag/v27.0.0-20261230-r3) | 2026-12-30 | [`466b755`](https://gitlab.freedesktop.org/mesa/mesa/-/commit/466b755bf3dfa5470c7de5b6abd4579567d7ff31) | freedreno: Reject texture allocations >4GB | Vulkan 1.4.370 |
 | [v27.0.0-20261230-r2](https://github.com/hmgqkh-wq/sen/releases/tag/v27.0.0-20261230-r2) | 2026-12-30 | [`97657bd`](https://gitlab.freedesktop.org/mesa/mesa/-/commit/97657bd7605d1a9691a00ec6b90b309a4bfcd434) | aco: fix MRTZ alpha channel for 32_AR on GFX10+ | Vulkan 1.4.370 |
-| [v27.0.0-20261230](https://github.com/hmgqkh-wq/sen/releases/tag/v27.0.0-20261230) | 2026-12-30 | [`3fd4d5d`](https://gitlab.freedesktop.org/mesa/mesa/-/commit/3fd4d5d5afb34225519800c228ab459b39d06d32) | radv: queue the waits before applying sparse binds | Vulkan 1.4.370 |
 <!-- RECENT_BUILDS_END -->
 
 ---
