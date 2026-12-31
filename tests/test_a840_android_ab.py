@@ -140,6 +140,8 @@ class A840AndroidABTests(unittest.TestCase):
         workflow = workflow_path.read_text(encoding="utf-8")
         self.assertIn("packages: platform-tools", workflow)
         self.assertNotIn("packages: tools platform-tools", workflow)
+        self.assertIn("cargo gpu --version 2>&1 | grep -Fq '0.11.0'", workflow)
+        self.assertIn("cargo install --force --git", workflow)
 
 
 

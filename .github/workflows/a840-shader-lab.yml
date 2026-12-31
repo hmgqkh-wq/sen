@@ -59,12 +59,16 @@ jobs:
           restore-keys: |
             a840-rustgpu-v0.11.0-${{ runner.os }}-
 
-      - name: Install cargo-gpu v0.11.0
+      - name: Install or reuse pinned cargo-gpu v0.11.0
         run: |
           set -euxo pipefail
-          cargo install --git https://github.com/Rust-GPU/rust-gpu \
-            --tag v0.11.0 cargo-gpu --locked
-          cargo gpu --version || cargo gpu --help
+          if cargo gpu --version 2>&1 | grep -Fq '0.11.0'; then
+            echo "Using cached cargo-gpu v0.11.0"
+          else
+            cargo install --force --git https://github.com/Rust-GPU/rust-gpu \
+              --tag v0.11.0 cargo-gpu --locked
+          fi
+          cargo gpu --version
 
       - name: Build pinned shader crate
         run: |
