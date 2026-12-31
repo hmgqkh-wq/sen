@@ -84,7 +84,6 @@ struct VulkanDispatch {
     PFN_vkWaitForFences WaitForFences = nullptr;
 };
 static VulkanDispatch g_vk{};
-static void record_vk_failure(const char* call, VkResult result);
 #define vkAllocateCommandBuffers (g_vk.AllocateCommandBuffers)
 #define vkAllocateDescriptorSets (g_vk.AllocateDescriptorSets)
 #define vkAllocateMemory (g_vk.AllocateMemory)
