@@ -63,7 +63,7 @@ def transform_test_meson(source: str) -> str:
             raise ApplyError("NIR semantic test registration is duplicated")
         return source
     return _replace_once(source, TEST_MESON_ANCHOR,
-                         TEST_MESON_MARKER + "\\n" + TEST_MESON_ANCHOR,
+                         TEST_MESON_MARKER + "\n" + TEST_MESON_ANCHOR,
                          "NIR semantic test registration")
 
 def transform_ir3(source: str) -> str:

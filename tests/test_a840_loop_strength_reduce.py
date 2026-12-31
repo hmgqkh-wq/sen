@@ -34,6 +34,8 @@ class A840LoopStrengthReduceTests(unittest.TestCase):
         result = MODULE.transform_test_meson(TEST_MESON)
         self.assertIn(MODULE.TEST_MESON_MARKER, result)
         self.assertEqual(result.count(MODULE.TEST_MESON_MARKER), 1)
+        self.assertIn(MODULE.TEST_MESON_MARKER + "\n", result)
+        self.assertEqual(MODULE.transform_test_meson(result), result)
 
     def test_hooks_before_runtime_loop_unroll_for_exact_a840_compute(self):
         result = MODULE.transform_ir3(IR3)
