@@ -21,7 +21,8 @@ if(RIFT_BUILD_TESTS AND NOT ANDROID)
  include(CTest)
  find_package(Threads REQUIRED)
  add_executable(rift-tests tests/main.cpp tests/test_ir.cpp tests/test_optimizer.cpp
-  tests/test_ir_typed.cpp tests/test_ring_buffer.cpp tests/test_kgsl_probe.cpp)
+  tests/test_ir_typed.cpp tests/test_ring_buffer.cpp tests/test_kgsl_probe.cpp
+  tests/test_spirv.cpp)
  target_link_libraries(rift-tests PRIVATE RIFT::Core Threads::Threads)
  target_include_directories(rift-tests PRIVATE tests)
  target_compile_features(rift-tests PRIVATE cxx_std_20)
