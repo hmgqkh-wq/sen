@@ -10,6 +10,9 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cerrno>
+#include <cstdio>
+#include <fcntl.h>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -20,6 +23,7 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include <unistd.h>
 
 struct VulkanDispatch {
     PFN_vkAllocateCommandBuffers AllocateCommandBuffers = nullptr;
@@ -80,6 +84,7 @@ struct VulkanDispatch {
     PFN_vkWaitForFences WaitForFences = nullptr;
 };
 static VulkanDispatch g_vk{};
+static void record_vk_failure(const char* call, VkResult result);
 #define vkAllocateCommandBuffers (g_vk.AllocateCommandBuffers)
 #define vkAllocateDescriptorSets (g_vk.AllocateDescriptorSets)
 #define vkAllocateMemory (g_vk.AllocateMemory)
@@ -158,6 +163,7 @@ template <typename T> T require_device_proc(VkDevice device,const char* name){
 #define VK_CHECK(call) do { \
     VkResult vk_result__ = (call); \
     if (vk_result__ != VK_SUCCESS) { \
+        record_vk_failure(#call, vk_result__); \
         std::ostringstream vk_error__; \
         vk_error__ << #call << " failed with VkResult " << static_cast<int>(vk_result__); \
         throw std::runtime_error(vk_error__.str()); \
@@ -179,25 +185,72 @@ uint32_t g_completed_probes = 0;
 
 std::string json_quote(const std::string& input);
 
+void persist_report(const std::string& path, const std::string& report) {
+    if (path.empty()) return;
+    const std::string temp_path = path + ".tmp";
+    {
+        std::ofstream file(temp_path, std::ios::trunc);
+        if (!file) {
+            __android_log_print(ANDROID_LOG_ERROR, LOG_TAG,
+                                "Could not open checkpoint temp file: %s", temp_path.c_str());
+            return;
+        }
+        file << report;
+        file.flush();
+        if (!file) {
+            __android_log_print(ANDROID_LOG_ERROR, LOG_TAG,
+                                "Could not flush checkpoint temp file: %s", temp_path.c_str());
+            file.close();
+            std::remove(temp_path.c_str());
+            return;
+        }
+    }
+
+    const int fd = ::open(temp_path.c_str(), O_WRONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        if (::fsync(fd) != 0) {
+            __android_log_print(ANDROID_LOG_WARN, LOG_TAG,
+                                "Checkpoint fsync failed: errno=%d", errno);
+        }
+        ::close(fd);
+    }
+    if (std::rename(temp_path.c_str(), path.c_str()) != 0) {
+        __android_log_print(ANDROID_LOG_ERROR, LOG_TAG,
+                            "Atomic checkpoint rename failed: errno=%d", errno);
+        std::ofstream fallback(path, std::ios::trunc);
+        if (fallback) {
+            fallback << report;
+            fallback.flush();
+        }
+        std::remove(temp_path.c_str());
+    }
+}
+
 void write_progress(const std::string& stage, const std::string& detail) {
     g_last_stage = stage;
     LOGI("Progress: stage=%s completed_probes=%u detail=%s",
          stage.c_str(), g_completed_probes, detail.c_str());
     if (g_progress_report_path.empty()) return;
-    std::ofstream file(g_progress_report_path, std::ios::trunc);
-    if (!file) return;
-    file << "{\n"
-         << "  \"schema\": \"a840-ondevice-vulkan-lab-v5\",\n"
-         << "  \"status\": \"running\",\n"
-         << "  \"progress\": {\n"
-         << "    \"last_stage\": " << json_quote(stage) << ",\n"
-         << "    \"detail\": " << json_quote(detail) << ",\n"
-         << "    \"completed_probes\": " << g_completed_probes << ",\n"
-         << "    \"planned_probes\": 6\n"
-         << "  },\n"
-         << "  \"note\": \"If this checkpoint remains after reopening the app, the previous native run did not reach normal completion.\"\n"
-         << "}\n";
-    file.flush();
+    std::ostringstream report;
+    report << "{\n"
+           << "  \"schema\": \"a840-ondevice-vulkan-lab-v5\",\n"
+           << "  \"status\": \"running\",\n"
+           << "  \"progress\": {\n"
+           << "    \"last_stage\": " << json_quote(stage) << ",\n"
+           << "    \"detail\": " << json_quote(detail) << ",\n"
+           << "    \"completed_probes\": " << g_completed_probes << ",\n"
+           << "    \"planned_probes\": 6\n"
+           << "  },\n"
+           << "  \"note\": \"If this checkpoint remains after reopening the app, the previous native run did not reach normal completion.\"\n"
+           << "}\n";
+    persist_report(g_progress_report_path, report.str());
+}
+
+static void record_vk_failure(const char* call, VkResult result) {
+    std::ostringstream detail;
+    detail << call << " returned VkResult " << static_cast<int>(result);
+    write_progress("vulkan_call_failed", detail.str());
+    LOGI("Vulkan call failure: %s", detail.str().c_str());
 }
 
 std::string json_quote(const std::string& input) {
@@ -474,7 +527,13 @@ void initialize(Context& ctx,bool use_turnip,const std::string& native_library_d
     VK_CHECK(vkCreateDevice(ctx.physical, &device_info, nullptr, &ctx.device));
     load_device_dispatch(ctx);
     write_progress("logical_device_ready", "Vulkan logical device created and device dispatch loaded");
+
+    write_progress("get_device_queue_begin", "Calling vkGetDeviceQueue for the selected compute queue family");
     vkGetDeviceQueue(ctx.device, ctx.queue_family, 0, &ctx.queue);
+    if (ctx.queue == VK_NULL_HANDLE) {
+        throw std::runtime_error("vkGetDeviceQueue returned a null queue for the selected compute family");
+    }
+    write_progress("get_device_queue_ready", "vkGetDeviceQueue completed and returned a valid queue");
 
     std::array<VkDescriptorSetLayoutBinding, 3> bindings{};
     for (uint32_t i = 0; i < bindings.size(); ++i) {
@@ -488,13 +547,17 @@ void initialize(Context& ctx,bool use_turnip,const std::string& native_library_d
     descriptor_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
     descriptor_info.bindingCount = static_cast<uint32_t>(bindings.size());
     descriptor_info.pBindings = bindings.data();
+    write_progress("descriptor_set_layout_create_begin", "Creating a three-binding storage-buffer descriptor set layout");
     VK_CHECK(vkCreateDescriptorSetLayout(ctx.device, &descriptor_info, nullptr, &ctx.descriptor_layout));
+    write_progress("descriptor_set_layout_ready", "Storage-buffer descriptor set layout created");
 
     VkPipelineLayoutCreateInfo pipeline_layout_info{};
     pipeline_layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
     pipeline_layout_info.setLayoutCount = 1;
     pipeline_layout_info.pSetLayouts = &ctx.descriptor_layout;
+    write_progress("pipeline_layout_create_begin", "Creating the compute pipeline layout");
     VK_CHECK(vkCreatePipelineLayout(ctx.device, &pipeline_layout_info, nullptr, &ctx.pipeline_layout));
+    write_progress("pipeline_layout_ready", "Compute pipeline layout created");
 
     VkDescriptorPoolSize pool_size{};
     pool_size.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
@@ -505,14 +568,19 @@ void initialize(Context& ctx,bool use_turnip,const std::string& native_library_d
     pool_info.maxSets = 8;
     pool_info.poolSizeCount = 1;
     pool_info.pPoolSizes = &pool_size;
+    write_progress("descriptor_pool_create_begin", "Creating the descriptor pool for eight probe sets");
     VK_CHECK(vkCreateDescriptorPool(ctx.device, &pool_info, nullptr, &ctx.descriptor_pool));
+    write_progress("descriptor_pool_ready", "Descriptor pool created");
 
     VkCommandPoolCreateInfo command_pool_info{};
     command_pool_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
     command_pool_info.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
     command_pool_info.queueFamilyIndex = ctx.queue_family;
+    write_progress("command_pool_create_begin", "Creating the resettable command pool for the compute family");
     VK_CHECK(vkCreateCommandPool(ctx.device, &command_pool_info, nullptr, &ctx.command_pool));
+    write_progress("command_pool_ready", "Command pool created");
 
+    write_progress("device_limit_check_begin", "Checking compute workgroup limits before probe setup");
     if (ctx.properties.limits.maxComputeWorkGroupInvocations < kLocalSize ||
         ctx.properties.limits.maxComputeWorkGroupSize[0] < kLocalSize) {
         throw std::runtime_error("Adreno 840 reports an incompatible compute workgroup limit");
@@ -1041,10 +1109,7 @@ std::string make_report(const Context& ctx, int thermal_status,
 std::string write_error(const std::string& message, const std::string& path) {
     std::string report =
         "{\n  \"schema\": \"a840-ondevice-vulkan-lab-v5\",\n  \"status\": \"error\",\n  \"last_stage\": " + json_quote(g_last_stage) + ",\n  \"completed_probes\": " + std::to_string(g_completed_probes) + ",\n  \"error\": " + json_quote(message) + "\n}\n";
-    if (!path.empty()) {
-        std::ofstream file(path);
-        if (file) file << report;
-    }
+    persist_report(path, report);
     return report;
 }
 

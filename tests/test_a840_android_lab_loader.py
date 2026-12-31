@@ -60,6 +60,30 @@ class A840AndroidLabLoaderTests(unittest.TestCase):
         self.assertIn("Last saved report / crash checkpoint",java)
         self.assertIn("ByteArrayOutputStream",java)
 
+    def test_post_device_creation_operations_have_crash_boundaries(self):
+        cpp=(APP/"src/main/cpp/a840_vulkan_lab.cpp").read_text()
+        stages = (
+            "get_device_queue_begin",
+            "get_device_queue_ready",
+            "descriptor_set_layout_create_begin",
+            "descriptor_set_layout_ready",
+            "pipeline_layout_create_begin",
+            "pipeline_layout_ready",
+            "descriptor_pool_create_begin",
+            "descriptor_pool_ready",
+            "command_pool_create_begin",
+            "command_pool_ready",
+            "device_limit_check_begin",
+        )
+        for stage in stages:
+            with self.subTest(stage=stage):
+                self.assertIn(f'write_progress("{stage}"', cpp)
+        self.assertIn("record_vk_failure(#call, vk_result__)", cpp)
+        self.assertIn('"vulkan_call_failed"', cpp)
+        self.assertIn("persist_report(g_progress_report_path, report.str())", cpp)
+        self.assertIn("std::rename(temp_path.c_str(), path.c_str())", cpp)
+        self.assertIn("::fsync(fd)", cpp)
+
     def test_adrenotools_hook_dsos_are_packaged(self):
         cmake=(APP/"src/main/cpp/CMakeLists.txt").read_text()
         gradle=(APP/"build.gradle").read_text()
