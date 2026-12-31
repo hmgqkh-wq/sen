@@ -27,6 +27,123 @@ bool is_parameter(const Opcode opcode) noexcept {
            opcode == Opcode::parameter_f32;
 }
 
+struct ConstantValue final {
+    ValueType type{ValueType::u32};
+    std::uint32_t bits{0U};
+};
+
+struct InstructionRef final {
+    std::size_t block_index{0U};
+    std::size_t instruction_index{0U};
+};
+
+bool fold_instruction(
+    Instruction& instruction,
+    const std::unordered_map<ValueId, ConstantValue>& constants,
+    ConstantValue& result) {
+    const auto get = [&constants](const ValueId id,
+                                  const ValueType expected,
+                                  std::uint32_t& bits) {
+        const auto found = constants.find(id);
+        if (found == constants.end() || found->second.type != expected) {
+            return false;
+        }
+        bits = found->second.bits;
+        return true;
+    };
+
+    std::uint32_t lhs = 0U;
+    std::uint32_t rhs = 0U;
+    std::uint32_t condition = 0U;
+    std::uint32_t true_value = 0U;
+    std::uint32_t false_value = 0U;
+
+    switch (instruction.opcode) {
+    case Opcode::add_u32:
+        if (!get(instruction.src0, ValueType::u32, lhs) ||
+            !get(instruction.src1, ValueType::u32, rhs)) return false;
+        result = {ValueType::u32, lhs + rhs};
+        break;
+    case Opcode::subtract_u32:
+        if (!get(instruction.src0, ValueType::u32, lhs) ||
+            !get(instruction.src1, ValueType::u32, rhs)) return false;
+        result = {ValueType::u32, lhs - rhs};
+        break;
+    case Opcode::multiply_u32:
+        if (!get(instruction.src0, ValueType::u32, lhs) ||
+            !get(instruction.src1, ValueType::u32, rhs)) return false;
+        result = {ValueType::u32, lhs * rhs};
+        break;
+    case Opcode::xor_u32:
+        if (!get(instruction.src0, ValueType::u32, lhs) ||
+            !get(instruction.src1, ValueType::u32, rhs)) return false;
+        result = {ValueType::u32, lhs ^ rhs};
+        break;
+    case Opcode::and_u32:
+        if (!get(instruction.src0, ValueType::u32, lhs) ||
+            !get(instruction.src1, ValueType::u32, rhs)) return false;
+        result = {ValueType::u32, lhs & rhs};
+        break;
+    case Opcode::or_u32:
+        if (!get(instruction.src0, ValueType::u32, lhs) ||
+            !get(instruction.src1, ValueType::u32, rhs)) return false;
+        result = {ValueType::u32, lhs | rhs};
+        break;
+    case Opcode::equal_u32:
+        if (!get(instruction.src0, ValueType::u32, lhs) ||
+            !get(instruction.src1, ValueType::u32, rhs)) return false;
+        result = {ValueType::boolean, lhs == rhs ? 1U : 0U};
+        break;
+    case Opcode::unsigned_less_than_u32:
+        if (!get(instruction.src0, ValueType::u32, lhs) ||
+            !get(instruction.src1, ValueType::u32, rhs)) return false;
+        result = {ValueType::boolean, lhs < rhs ? 1U : 0U};
+        break;
+    case Opcode::logical_not:
+        if (!get(instruction.src0, ValueType::boolean, lhs)) return false;
+        result = {ValueType::boolean, lhs == 0U ? 1U : 0U};
+        break;
+    case Opcode::logical_and:
+        if (!get(instruction.src0, ValueType::boolean, lhs) ||
+            !get(instruction.src1, ValueType::boolean, rhs)) return false;
+        result = {ValueType::boolean,
+                  lhs != 0U && rhs != 0U ? 1U : 0U};
+        break;
+    case Opcode::logical_or:
+        if (!get(instruction.src0, ValueType::boolean, lhs) ||
+            !get(instruction.src1, ValueType::boolean, rhs)) return false;
+        result = {ValueType::boolean,
+                  lhs != 0U || rhs != 0U ? 1U : 0U};
+        break;
+    case Opcode::select_u32:
+        if (!get(instruction.src0, ValueType::boolean, condition) ||
+            !get(instruction.src1, ValueType::u32, true_value) ||
+            !get(instruction.src2, ValueType::u32, false_value)) return false;
+        result = {ValueType::u32,
+                  condition != 0U ? true_value : false_value};
+        break;
+    case Opcode::parameter_u32:
+    case Opcode::parameter_bool:
+    case Opcode::constant_u32:
+    case Opcode::constant_bool:
+    case Opcode::parameter_f32:
+    case Opcode::constant_f32:
+    case Opcode::add_f32:
+    case Opcode::subtract_f32:
+    case Opcode::multiply_f32:
+    case Opcode::negate_f32:
+        return false;
+    }
+
+    instruction.opcode = result.type == ValueType::u32
+        ? Opcode::constant_u32 : Opcode::constant_bool;
+    instruction.src0 = kInvalidValue;
+    instruction.src1 = kInvalidValue;
+    instruction.src2 = kInvalidValue;
+    instruction.immediate = result.bits;
+    return true;
+}
+
 } // namespace
 
 bool eliminate_dead_values(
@@ -187,6 +304,142 @@ bool eliminate_dead_values(
 
     function = std::move(candidate);
     stats = updated_stats;
+    return true;
+}
+
+bool optimize_cfg(
+    GraphFunction& function,
+    CfgOptimizationStats& stats,
+    std::vector<CfgDiagnostic>& diagnostics) {
+    stats = CfgOptimizationStats{};
+    diagnostics.clear();
+
+    const std::vector<CfgDiagnostic> initial_diagnostics = verify_cfg(function);
+    if (!initial_diagnostics.empty()) {
+        diagnostics = initial_diagnostics;
+        return false;
+    }
+
+    GraphFunction candidate = function;
+    std::unordered_map<ValueId, ConstantValue> constants;
+    std::unordered_map<ValueId, std::vector<InstructionRef>> users;
+    std::vector<ValueId> worklist;
+    std::size_t instruction_count = 0U;
+    for (const BasicBlock& block : candidate.blocks) {
+        instruction_count += block.instructions.size();
+    }
+    constants.reserve(instruction_count);
+    users.reserve(instruction_count);
+    worklist.reserve(instruction_count);
+
+    const auto add_user = [&users](const ValueId value,
+                                   const InstructionRef reference) {
+        if (value != kInvalidValue) {
+            users[value].push_back(reference);
+        }
+    };
+
+    for (std::size_t block_index = 0U;
+         block_index < candidate.blocks.size(); ++block_index) {
+        const BasicBlock& block = candidate.blocks[block_index];
+        for (std::size_t instruction_index = 0U;
+             instruction_index < block.instructions.size();
+             ++instruction_index) {
+            const Instruction& instruction = block.instructions[instruction_index];
+            if (instruction.opcode == Opcode::constant_u32 ||
+                instruction.opcode == Opcode::constant_bool) {
+                ValueType type = instruction.opcode == Opcode::constant_u32
+                    ? ValueType::u32 : ValueType::boolean;
+                constants.emplace(instruction.result,
+                                  ConstantValue{type, instruction.immediate});
+                worklist.push_back(instruction.result);
+                continue;
+            }
+
+            const InstructionRef reference{block_index, instruction_index};
+            switch (instruction.opcode) {
+            case Opcode::add_u32:
+            case Opcode::subtract_u32:
+            case Opcode::multiply_u32:
+            case Opcode::xor_u32:
+            case Opcode::and_u32:
+            case Opcode::or_u32:
+            case Opcode::equal_u32:
+            case Opcode::unsigned_less_than_u32:
+            case Opcode::logical_and:
+            case Opcode::logical_or:
+            case Opcode::add_f32:
+            case Opcode::subtract_f32:
+            case Opcode::multiply_f32:
+                add_user(instruction.src0, reference);
+                add_user(instruction.src1, reference);
+                break;
+            case Opcode::logical_not:
+            case Opcode::negate_f32:
+                add_user(instruction.src0, reference);
+                break;
+            case Opcode::select_u32:
+                add_user(instruction.src0, reference);
+                add_user(instruction.src1, reference);
+                add_user(instruction.src2, reference);
+                break;
+            case Opcode::parameter_u32:
+            case Opcode::parameter_bool:
+            case Opcode::constant_u32:
+            case Opcode::constant_bool:
+            case Opcode::parameter_f32:
+            case Opcode::constant_f32:
+                break;
+            }
+        }
+    }
+
+    std::size_t folded_count = 0U;
+    while (!worklist.empty()) {
+        const ValueId newly_constant = worklist.back();
+        worklist.pop_back();
+        const auto found_users = users.find(newly_constant);
+        if (found_users == users.end()) {
+            continue;
+        }
+
+        for (const InstructionRef reference : found_users->second) {
+            Instruction& instruction =
+                candidate.blocks[reference.block_index]
+                    .instructions[reference.instruction_index];
+            if (is_constant(instruction.opcode) ||
+                is_parameter(instruction.opcode)) {
+                continue;
+            }
+
+            ConstantValue folded{};
+            if (!fold_instruction(instruction, constants, folded)) {
+                continue;
+            }
+
+            constants.insert_or_assign(instruction.result, folded);
+            worklist.push_back(instruction.result);
+            ++folded_count;
+        }
+    }
+
+    CfgOptimizationStats dce_stats{};
+    if (!eliminate_dead_values(candidate, dce_stats, diagnostics)) {
+        stats = CfgOptimizationStats{};
+        return false;
+    }
+
+    const std::vector<CfgDiagnostic> final_diagnostics = verify_cfg(candidate);
+    if (!final_diagnostics.empty()) {
+        diagnostics = final_diagnostics;
+        stats = CfgOptimizationStats{};
+        return false;
+    }
+
+    function = std::move(candidate);
+    stats.instructions_folded = folded_count;
+    stats.instructions_removed = dce_stats.instructions_removed;
+    stats.phis_removed = dce_stats.phis_removed;
     return true;
 }
 
