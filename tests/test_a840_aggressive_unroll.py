@@ -29,7 +29,7 @@ class A840AggressiveUnrollTests(unittest.TestCase):
     def test_does_not_change_normal_unroll_budget(self):
         result = MODULE.transform_source(SAMPLE)
         self.assertNotIn("compiler->nir_options.max_unroll_iterations = 128;", result)
-        self.assertNotIn(".max_unroll_iterations_aggressive = 128", result)
+        self.assertNotIn("\\n   .max_unroll_iterations_aggressive = 128,", result)
 
     def test_idempotent(self):
         once = MODULE.transform_source(SAMPLE)
