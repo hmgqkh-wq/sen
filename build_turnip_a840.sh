@@ -182,8 +182,6 @@ if variant == "gen8-universal-plus":
         "performance/a840-forge/apply_a840_compute_store_forward.py",
         "performance/a840-forge/apply_a840_uniform_ssbo_ldib.py",
         "tests/test_a840_uniform_ssbo_ldib.py",
-        "performance/a840-forge/apply_a840_compute_wave_pressure.py",
-        "tests/test_a840_compute_wave_pressure.py",
         "performance/a840-forge/apply_a840_loop_strength_reduce.py",
         "performance/a840-forge/nir_opt_loop_strength_reduce.c",
         "tests/test_a840_loop_strength_reduce.py",

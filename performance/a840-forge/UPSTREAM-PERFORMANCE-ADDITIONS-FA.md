@@ -33,10 +33,12 @@ Device-level A/B is still required for game-specific performance conclusions.
 - Makes Turnip's compute workgroup rasterization linear only for chip ID
   0xffff44050A31 by setting WGE tile dimensions to zero. Other A8xx devices
   preserve the original 4-wide/tile-height launch order.
-- Doubles the register allocator's independent occupancy target for A840
-  compute shaders. The pinned 3-slice A840 profile has max_waves=32, so the
-  theoretical target becomes 64; this is a pressure target, not an assertion
-  that the GPU can keep 64 waves resident. It needs scrutiny against spills.
+- The upstream register-allocation wave-target experiment was evaluated
+  but is not enabled in the active build. Its reference rationale assumes a
+  16-wave independent limit, while this pinned A840 profile already reports
+  max_waves=32; blindly doubling it to 64 would not reproduce the reference
+  change and could over-constrain register allocation. The local script and
+  tests remain research-only pending occupancy/spill measurements.
 
 - Integrates affine integer-multiply loop strength reduction in NIR, restricted
   to the exact A840 Vulkan compute stage and run before loop unrolling. It
