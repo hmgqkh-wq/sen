@@ -145,6 +145,12 @@ RIFT_TEST(test_spirv_lowers_unsigned_scalar_function_into_rift_ssa) {
     RIFT_CHECK(!words.empty());
 
     const auto lowered = rift::spirv::lower_scalar_function(words, "calc");
+    if (!lowered.success) {
+        for (const auto& diagnostic : lowered.diagnostics) {
+            std::cerr << "scalar lowering diagnostic: "
+                      << diagnostic.message << '\\n';
+        }
+    }
     RIFT_CHECK(lowered.success);
     RIFT_CHECK(lowered.diagnostics.empty());
     RIFT_CHECK(lowered.function.name == "calc");
