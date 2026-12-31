@@ -74,3 +74,11 @@
 
 - در snapshot پین‌شدهٔ پروژه، پروفایل سه‌slice A840 مقدار max_waves برابر ۳۲ دارد؛ کاندید wave-pressure مقدار independent target را دو برابر می‌کند، یعنی هدف محاسباتی ۶۴، نه اینکه سخت‌افزار واقعاً ۶۴ wave resident اجرا کند.
 - این روش فقط تلاش می‌کند allocator فشار رجیستر کمتری انتخاب کند؛ به‌دلیل تفاوت مقدار پایهٔ max_waves با snapshot پژوهش، نتیجه‌اش نامطمئن‌تر از دو candidate دیگر است و باید در بررسی spilling و benchmark واقعی جداگانه ارزیابی شود.
+
+### 1.11 NIR affine integer-multiply strength reduction — candidate اصلی جدید
+
+- یک pass جدید NIR از پچ پژوهشی A8xx وارد زنجیره می‌شود: ضرب صحیح f(i) × c که در آن f تابع affine از induction variableها و c ثابت در طول حلقه است، به induction variable جدید با مقدار اولیه و delta ثابت تبدیل می‌شود.
+- pass فقط برای shader stage محاسباتی Vulkan و شناسهٔ دقیق 0xffff44050A31 اجرا می‌شود و پیش از loop unrolling قرار می‌گیرد؛ مسیر گرافیک، OpenCL kernel و سایر GPUها از این hook استفاده نمی‌کنند.
+- الگوریتم فقط حلقه‌های canonical با preheader/latch و بدون continue construct را می‌پذیرد؛ الگوهای غیرقابل اثبات را دست‌نخورده می‌گذارد. هدف کاهش IMULهای چنددستوری Adreno در محاسبات آدرس و شاخص‌دهی حلقه‌هاست.
+- پچ پژوهشی نویسنده روی A840 برای یک convolution depthwise 3×3 با چهار ضرب ۳۲‌بیتی در هر tap، ۰٫۹۹ به ۰٫۹۲ ms گزارش کرده است؛ این benchmark بیرونی است و هنوز روی Turnip/OnePlus 15 اندازه‌گیری نشده.
+- تست‌های build، نصب pass، ثبت Meson/header، guard دقیق A840 و جایگاه قبل از unroll را بررسی می‌کنند. آزمون معنایی و بنچمارک دستگاه برای تأیید سود و رد regression لازم است.

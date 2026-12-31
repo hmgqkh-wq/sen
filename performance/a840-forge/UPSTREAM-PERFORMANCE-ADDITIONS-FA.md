@@ -37,3 +37,9 @@ Device-level A/B is still required for game-specific performance conclusions.
   compute shaders. The pinned 3-slice A840 profile has max_waves=32, so the
   theoretical target becomes 64; this is a pressure target, not an assertion
   that the GPU can keep 64 waves resident. It needs scrutiny against spills.
+
+- Integrates affine integer-multiply loop strength reduction in NIR, restricted
+  to the exact A840 Vulkan compute stage and run before loop unrolling. It
+  converts supported loop-invariant multiply patterns into loop-carried
+  additions. The upstream A840 convolution timing is a research result, not a
+  measurement of this Turnip build or the OnePlus 15.
