@@ -189,7 +189,7 @@ class A840AndroidABTests(unittest.TestCase):
             memory_stride_four["input_elements"] = 65536
             memory_stride_four["input_bytes"] = 65536 * 4
             candidate = self._write_group(root, "candidate", [changed for _ in range(3)])
-            with self.assertRaisesRegex(MODULE.AndroidABError, "buffer layout differs"):
+            with self.assertRaisesRegex(MODULE.AndroidABError, "expected input_elements=262144"):
                 MODULE.evaluate(base, candidate, candidate_id="bad-stride-buffer", workload_id="shader-lab")
 
     def test_rejects_missing_probe_even_when_both_groups_match(self):
