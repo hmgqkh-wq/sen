@@ -166,10 +166,37 @@ template <typename T> T require_device_proc(VkDevice device,const char* name){
 
 namespace {
 
-constexpr uint32_t kElementCount = 65536;
+// Reduced-load profile for first on-device diagnosis; full profile is restored
+// only after all kernels are confirmed stable on the handset.
+constexpr uint32_t kElementCount = 8192;
 constexpr uint32_t kLocalSize = 64;
-constexpr uint32_t kWarmupRuns = 5;
-constexpr uint32_t kMeasuredRuns = 40;
+constexpr uint32_t kWarmupRuns = 2;
+constexpr uint32_t kMeasuredRuns = 12;
+
+std::string g_progress_report_path;
+std::string g_last_stage = "native_entry";
+uint32_t g_completed_probes = 0;
+
+void write_progress(const std::string& stage, const std::string& detail) {
+    g_last_stage = stage;
+    LOGI("Progress: stage=%s completed_probes=%u detail=%s",
+         stage.c_str(), g_completed_probes, detail.c_str());
+    if (g_progress_report_path.empty()) return;
+    std::ofstream file(g_progress_report_path, std::ios::trunc);
+    if (!file) return;
+    file << "{\n"
+         << "  \"schema\": \"a840-ondevice-vulkan-lab-v5\",\n"
+         << "  \"status\": \"running\",\n"
+         << "  \"progress\": {\n"
+         << "    \"last_stage\": " << json_quote(stage) << ",\n"
+         << "    \"detail\": " << json_quote(detail) << ",\n"
+         << "    \"completed_probes\": " << g_completed_probes << ",\n"
+         << "    \"planned_probes\": 6\n"
+         << "  },\n"
+         << "  \"note\": \"If this checkpoint remains after reopening the app, the previous native run did not reach normal completion.\"\n"
+         << "}\n";
+    file.flush();
+}
 
 std::string json_quote(const std::string& input) {
     std::ostringstream out;
@@ -317,6 +344,7 @@ void initialize(Context& ctx,bool use_turnip,const std::string& native_library_d
     g_vk=VulkanDispatch{};
     ctx.use_turnip=use_turnip;
     ctx.driver_library_sha256=driver_sha256;
+    write_progress("loader_open", use_turnip ? "Opening private Mesa Turnip loader" : "Opening Android system Vulkan loader");
     if(use_turnip){
         if(native_library_dir.empty()||custom_driver_dir.empty())
             throw std::runtime_error("Turnip selected but private driver or native hook directory is missing");
@@ -336,6 +364,7 @@ void initialize(Context& ctx,bool use_turnip,const std::string& native_library_d
     }
     g_vk.CreateInstance=require_symbol<PFN_vkCreateInstance>(ctx.vulkan_library,"vkCreateInstance");
     g_vk.GetInstanceProcAddr=require_symbol<PFN_vkGetInstanceProcAddr>(ctx.vulkan_library,"vkGetInstanceProcAddr");
+    write_progress("loader_ready", ctx.loader_source);
 
     VkApplicationInfo app{};
     app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
@@ -350,6 +379,7 @@ void initialize(Context& ctx,bool use_turnip,const std::string& native_library_d
     instance_info.pApplicationInfo = &app;
     VK_CHECK(vkCreateInstance(&instance_info, nullptr, &ctx.instance));
     load_instance_dispatch(ctx);
+    write_progress("instance_ready", "Vulkan instance and instance dispatch loaded");
 
     uint32_t physical_count = 0;
     VK_CHECK(vkEnumeratePhysicalDevices(ctx.instance, &physical_count, nullptr));
@@ -399,6 +429,8 @@ void initialize(Context& ctx,bool use_turnip,const std::string& native_library_d
         );
     }
 
+    write_progress("physical_device_selected", ctx.properties.deviceName);
+
     if (VK_VERSION_MAJOR(ctx.properties.apiVersion) < 1 ||
         (VK_VERSION_MAJOR(ctx.properties.apiVersion) == 1 &&
          VK_VERSION_MINOR(ctx.properties.apiVersion) < 3)) {
@@ -439,6 +471,7 @@ void initialize(Context& ctx,bool use_turnip,const std::string& native_library_d
     device_info.pQueueCreateInfos = &queue_info;
     VK_CHECK(vkCreateDevice(ctx.physical, &device_info, nullptr, &ctx.device));
     load_device_dispatch(ctx);
+    write_progress("logical_device_ready", "Vulkan logical device created and device dispatch loaded");
     vkGetDeviceQueue(ctx.device, ctx.queue_family, 0, &ctx.queue);
 
     std::array<VkDescriptorSetLayoutBinding, 3> bindings{};
@@ -482,6 +515,7 @@ void initialize(Context& ctx,bool use_turnip,const std::string& native_library_d
         ctx.properties.limits.maxComputeWorkGroupSize[0] < kLocalSize) {
         throw std::runtime_error("Adreno 840 reports an incompatible compute workgroup limit");
     }
+    write_progress("vulkan_context_ready", "Queue, descriptors, command pool and device limits verified");
 }
 
 uint32_t choose_memory_type(const Context& ctx, uint32_t type_bits, bool* coherent) {
@@ -707,6 +741,7 @@ ProbeResult run_probe(Context& ctx,
                       const std::string& name,
                       ProbeKind kind,
                       uint32_t stride) {
+    write_progress("probe_setup", name);
     ProbeResult result{};
     result.name = name;
     result.stride = stride;
@@ -767,6 +802,7 @@ ProbeResult run_probe(Context& ctx,
     auto build_end = std::chrono::steady_clock::now();
     result.pipeline_build_ms =
         std::chrono::duration<double, std::milli>(build_end - build_start).count();
+    write_progress("pipeline_ready", name);
 
     VkQueryPoolCreateInfo query_info{};
     query_info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
@@ -796,6 +832,7 @@ ProbeResult run_probe(Context& ctx,
     const uint64_t timestamp_mask = ctx.timestamp_valid_bits >= 64
         ? UINT64_MAX
         : ((1ull << ctx.timestamp_valid_bits) - 1ull);
+    bool first_dispatch_completed = false;
 
     auto execute_once = [&](bool collect) {
         VK_CHECK(vkWaitForFences(ctx.device, 1, &fence, VK_TRUE, UINT64_MAX));
@@ -860,6 +897,10 @@ ProbeResult run_probe(Context& ctx,
         VK_CHECK(vkQueueSubmit(ctx.queue, 1, &submit, fence));
         VK_CHECK(vkWaitForFences(ctx.device, 1, &fence, VK_TRUE, UINT64_MAX));
         auto host_end = std::chrono::steady_clock::now();
+        if (!first_dispatch_completed) {
+            first_dispatch_completed = true;
+            write_progress("first_dispatch_complete", name);
+        }
 
         if (collect) {
             std::array<uint64_t, 2> timestamps{};
@@ -883,6 +924,7 @@ ProbeResult run_probe(Context& ctx,
 
     for (uint32_t i = 0; i < kWarmupRuns; ++i) execute_once(false);
     for (uint32_t i = 0; i < kMeasuredRuns; ++i) execute_once(true);
+    write_progress("dispatches_complete", name);
 
     VK_CHECK(vkWaitForFences(ctx.device, 1, &fence, VK_TRUE, UINT64_MAX));
     invalidate_buffer(ctx, output);
@@ -893,6 +935,7 @@ ProbeResult run_probe(Context& ctx,
         input_count,
         stride
     );
+    write_progress("correctness_checked", name + (result.correctness ? ": pass" : ": fail"));
 
     result.gpu_p50_ms = percentile(gpu_samples, 0.50);
     result.gpu_p95_ms = percentile(gpu_samples, 0.95);
@@ -943,6 +986,7 @@ std::string make_report(const Context& ctx, int thermal_status,
         << "    \"chip_id_status\": \"not exposed by standard Vulkan physical-device properties\"\n"
         << "  },\n"
         << "  \"capture\": {\n"
+        << "    \"run_profile\": \"reduced_load_diagnostic\",\n"
         << "    \"warmup_runs\": " << kWarmupRuns << ",\n"
         << "    \"measured_runs\": " << kMeasuredRuns << ",\n"
         << "    \"global_invocations\": " << kElementCount << ",\n"
@@ -994,7 +1038,7 @@ std::string make_report(const Context& ctx, int thermal_status,
 
 std::string write_error(const std::string& message, const std::string& path) {
     std::string report =
-        "{\n  \"schema\": \"a840-ondevice-vulkan-lab-v5\",\n  \"status\": \"error\",\n  \"error\": " + json_quote(message) + "\n}\n";
+        "{\n  \"schema\": \"a840-ondevice-vulkan-lab-v5\",\n  \"status\": \"error\",\n  \"last_stage\": " + json_quote(g_last_stage) + ",\n  \"completed_probes\": " + std::to_string(g_completed_probes) + ",\n  \"error\": " + json_quote(message) + "\n}\n";
     if (!path.empty()) {
         std::ofstream file(path);
         if (file) file << report;
@@ -1028,9 +1072,13 @@ Java_org_a840forge_lab_MainActivity_nativeRun(
     const std::string native_library_dir=read_java_string(java_native_library_dir);
     const std::string custom_driver_dir=read_java_string(java_custom_driver_dir);
     const std::string driver_sha256=read_java_string(java_driver_sha256);
+    g_progress_report_path = report_path;
+    g_completed_probes = 0;
+    write_progress("native_entry", "JNI entry reached; preparing Vulkan diagnostic run");
     try {
         AAssetManager* manager = AAssetManager_fromJava(env, java_asset_manager);
         if (!manager) throw std::runtime_error("Android AssetManager is unavailable");
+        write_progress("asset_manager_ready", "Android shader assets are accessible");
         Context context;
         initialize(context,use_turnip==JNI_TRUE,native_library_dir,custom_driver_dir,driver_sha256);
         LOGI("Using Vulkan device: %s; driver: %s; loader: %s",
@@ -1038,22 +1086,31 @@ Java_org_a840forge_lab_MainActivity_nativeRun(
 
         std::vector<ProbeResult> results;
         results.reserve(6);
-        results.push_back(run_probe(context, manager, "affine_lsr_probe", ProbeKind::Affine, 1));
-        results.push_back(run_probe(context, manager, "divergent_loop_probe", ProbeKind::Divergent, 1));
-        results.push_back(run_probe(context, manager, "memory_stride_probe", ProbeKind::Memory, 1));
-        results.push_back(run_probe(context, manager, "memory_stride_probe", ProbeKind::Memory, 4));
-        results.push_back(run_probe(context, manager, "memory_stride_probe", ProbeKind::Memory, 16));
-        results.push_back(run_probe(context, manager, "shared_reduce_probe", ProbeKind::Shared, 1));
+        auto run_and_checkpoint = [&](const std::string& name, ProbeKind kind, uint32_t stride) {
+            write_progress("probe_start", name + " stride=" + std::to_string(stride));
+            results.push_back(run_probe(context, manager, name, kind, stride));
+            ++g_completed_probes;
+            write_progress("probe_complete", name + " stride=" + std::to_string(stride));
+        };
+        run_and_checkpoint("affine_lsr_probe", ProbeKind::Affine, 1);
+        run_and_checkpoint("divergent_loop_probe", ProbeKind::Divergent, 1);
+        run_and_checkpoint("memory_stride_probe", ProbeKind::Memory, 1);
+        run_and_checkpoint("memory_stride_probe", ProbeKind::Memory, 4);
+        run_and_checkpoint("memory_stride_probe", ProbeKind::Memory, 16);
+        run_and_checkpoint("shared_reduce_probe", ProbeKind::Shared, 1);
 
+        write_progress("context_teardown", "All six probes completed; releasing Vulkan resources");
         std::string report = make_report(context, thermal_status, results);
         if (!report_path.empty()) {
             std::ofstream file(report_path);
             if (!file) throw std::runtime_error("Could not write report to " + report_path);
             file << report;
         }
+        g_last_stage = "report_saved";
         return env->NewStringUTF(report.c_str());
     } catch (const std::exception& error) {
-        LOGI("Vulkan laboratory failed: %s", error.what());
+        LOGI("Vulkan laboratory failed at %s after %u probes: %s",
+             g_last_stage.c_str(), g_completed_probes, error.what());
         std::string report = write_error(error.what(), report_path);
         return env->NewStringUTF(report.c_str());
     }

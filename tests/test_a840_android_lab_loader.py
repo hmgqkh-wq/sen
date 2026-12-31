@@ -48,6 +48,18 @@ class A840AndroidLabLoaderTests(unittest.TestCase):
         self.assertIn('android:extractNativeLibs="true"',manifest)
         self.assertNotIn("READ_EXTERNAL_STORAGE",manifest)
 
+    def test_reduced_load_diagnostic_and_crash_checkpoints(self):
+        cpp=(APP/"src/main/cpp/a840_vulkan_lab.cpp").read_text()
+        java=(APP/"src/main/java/org/a840forge/lab/MainActivity.java").read_text()
+        self.assertIn("kElementCount = 8192",cpp)
+        self.assertIn("kWarmupRuns = 2",cpp)
+        self.assertIn("kMeasuredRuns = 12",cpp)
+        self.assertIn('write_progress("first_dispatch_complete"',cpp)
+        self.assertIn('write_progress("context_teardown"',cpp)
+        self.assertIn("g_last_stage",cpp)
+        self.assertIn("Last saved report / crash checkpoint",java)
+        self.assertIn("ByteArrayOutputStream",java)
+
     def test_adrenotools_hook_dsos_are_packaged(self):
         cmake=(APP/"src/main/cpp/CMakeLists.txt").read_text()
         gradle=(APP/"build.gradle").read_text()

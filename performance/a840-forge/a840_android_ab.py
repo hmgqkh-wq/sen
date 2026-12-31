@@ -249,6 +249,7 @@ def _check_capture_compatibility(
         "workgroup_size",
         "timestamp_valid_bits",
         "timestamp_period_ns",
+        "run_profile",
     )
     all_runs = baseline + candidate
     for field in fields:

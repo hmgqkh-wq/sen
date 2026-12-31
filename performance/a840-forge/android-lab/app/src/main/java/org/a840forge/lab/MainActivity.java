@@ -19,6 +19,7 @@ import android.widget.TextView;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -82,6 +83,17 @@ public final class MainActivity extends Activity {
         output.setPadding(0,dp(14),0,dp(14));scroll.addView(output);
         root.addView(scroll,new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,0,1.0f));
         setContentView(root);
+        if(reportFile.isFile()){
+            try(FileInputStream in=new FileInputStream(reportFile);
+                ByteArrayOutputStream bytes=new ByteArrayOutputStream()){
+                byte[] buffer=new byte[8192];int count;
+                while((count=in.read(buffer))!=-1)bytes.write(buffer,0,count);
+                lastReport=bytes.toString(StandardCharsets.UTF_8.name());
+                output.setText("Last saved report / crash checkpoint:\n"+lastReport);
+            }catch(Exception e){
+                output.setText("Could not read the previous report: "+e.getMessage());
+            }
+        }
 
         importButton.setOnClickListener(v->pickTurnipArchive());
         useTurnipButton.setOnClickListener(v->selectTurnip());
@@ -215,8 +227,8 @@ public final class MainActivity extends Activity {
             output.setText("Selected Turnip library is missing. Import it again.");updateDriverStatus();return;
         }
         runButton.setEnabled(false);
-        output.setText("Running Vulkan compute probes with "+(use?"Mesa Turnip":"Qualcomm system driver")+
-            "…\nKeep phone temperature stable during the capture.");
+        output.setText("Running reduced-load Vulkan diagnostics with "+(use?"Mesa Turnip":"Qualcomm system driver")+
+            "…\n8,192 invocations; 2 warm-ups; 12 measured dispatches per probe.");
         final int thermal=thermalStatus();
         final String nativeLib=getApplicationInfo().nativeLibraryDir;
         final String driverDir=activeDriverDir.getAbsolutePath();
