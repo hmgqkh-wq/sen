@@ -328,6 +328,58 @@ RIFT_TEST(test_cfg_optimizer_does_not_fold_phi_or_f32_values) {
     RIFT_CHECK(rift::ir::verify_cfg(f32_function).empty());
 }
 
+RIFT_TEST(test_cfg_optimizer_composes_all_integer_and_boolean_folds_into_result) {
+    BasicBlock entry{
+        1U, {},
+        {{1U, Opcode::constant_u32, kInvalidValue, kInvalidValue, 10U},
+         {2U, Opcode::constant_u32, kInvalidValue, kInvalidValue, 3U},
+         {3U, Opcode::constant_bool, kInvalidValue, kInvalidValue, 1U},
+         {4U, Opcode::constant_bool, kInvalidValue, kInvalidValue, 0U},
+         {5U, Opcode::subtract_u32, 1U, 2U, 0U},
+         {6U, Opcode::multiply_u32, 1U, 2U, 0U},
+         {7U, Opcode::xor_u32, 1U, 2U, 0U},
+         {8U, Opcode::and_u32, 1U, 2U, 0U},
+         {9U, Opcode::or_u32, 1U, 2U, 0U},
+         {10U, Opcode::equal_u32, 1U, 2U, 0U},
+         {11U, Opcode::unsigned_less_than_u32, 2U, 1U, 0U},
+         {12U, Opcode::logical_not, 3U, kInvalidValue, 0U},
+         {13U, Opcode::logical_and, 3U, 4U, 0U},
+         {14U, Opcode::logical_or, 3U, 4U, 0U},
+         {15U, Opcode::select_u32, 3U, 5U, 0U, 6U},
+         {16U, Opcode::select_u32, 4U, 5U, 0U, 6U},
+         {17U, Opcode::add_u32, 5U, 6U, 0U},
+         {18U, Opcode::add_u32, 7U, 8U, 0U},
+         {19U, Opcode::add_u32, 9U, 10U, 0U},
+         {20U, Opcode::add_u32, 11U, 12U, 0U},
+         {21U, Opcode::add_u32, 13U, 14U, 0U},
+         {22U, Opcode::add_u32, 15U, 16U, 0U},
+         {23U, Opcode::add_u32, 17U, 18U, 0U},
+         {24U, Opcode::add_u32, 19U, 20U, 0U},
+         {25U, Opcode::add_u32, 21U, 22U, 0U},
+         {26U, Opcode::add_u32, 23U, 24U, 0U},
+         {27U, Opcode::add_u32, 26U, 25U, 0U}},
+        {TerminatorKind::return_value, kInvalidBlock, kInvalidBlock,
+         kInvalidBlock, kInvalidValue, 27U},
+        kInvalidBlock, kInvalidBlock};
+    GraphFunction function{
+        "composed_constant_folds", {}, false, ValueType::u32,
+        {std::move(entry)}};
+
+    RIFT_CHECK(rift::ir::verify_cfg(function).empty());
+    rift::ir::CfgOptimizationStats stats;
+    std::vector<rift::ir::CfgDiagnostic> diagnostics;
+    RIFT_CHECK(rift::ir::optimize_cfg(function, stats, diagnostics));
+    RIFT_CHECK(diagnostics.empty());
+    RIFT_CHECK(stats.instructions_folded == 23U);
+    RIFT_CHECK(stats.instructions_removed == 26U);
+    RIFT_CHECK(stats.phis_removed == 0U);
+    RIFT_CHECK(function.blocks[0].instructions.size() == 1U);
+    RIFT_CHECK(function.blocks[0].instructions[0].result == 27U);
+    RIFT_CHECK(function.blocks[0].instructions[0].opcode == Opcode::constant_u32);
+    RIFT_CHECK(function.blocks[0].instructions[0].immediate == 98U);
+    RIFT_CHECK(rift::ir::verify_cfg(function).empty());
+}
+
 RIFT_TEST(test_cfg_optimizer_rejects_invalid_graph_without_mutation) {
     GraphFunction function = make_diamond();
     function.blocks[3].phis[0].incoming.pop_back();
