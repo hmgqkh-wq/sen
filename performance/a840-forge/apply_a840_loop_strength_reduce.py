@@ -32,6 +32,8 @@ HOOK_REPLACEMENT = """      /* A840 FORGE: strength-reduce exact A840 compute lo
       progress |= OPT(s, nir_opt_loop_unroll);
 """
 
+REQUIRED_INPUT_KEYS = ("meson", "header", "ir3", "forge", "forge_test")
+
 class ApplyError(RuntimeError):
     pass
 
@@ -83,7 +85,7 @@ def apply_to_mesa(project_root: Path, mesa_dir: Path) -> None:
              "forge_test": project_root / FORGE_TEST_SOURCE,
              "nir_test_source": mesa_dir / NIR_TEST_SOURCE,
              "nir_pass": mesa_dir / NIR_SOURCE}
-    missing = [str(p) for p in paths.values() if not p.is_file()]
+    missing = [str(paths[key]) for key in REQUIRED_INPUT_KEYS if not paths[key].is_file()]
     if missing:
         raise ApplyError(f"required strength-reduction input is missing: {missing}")
     meson = transform_meson(paths["meson"].read_text(encoding="utf-8"))

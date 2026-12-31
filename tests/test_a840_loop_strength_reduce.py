@@ -30,6 +30,12 @@ class A840LoopStrengthReduceTests(unittest.TestCase):
         self.assertEqual(MODULE.transform_meson(MESON).count(MODULE.MESON_MARKER), 1)
         self.assertEqual(MODULE.transform_header(HEADER).count(MODULE.HEADER_MARKER), 1)
 
+    def test_generated_mesa_files_are_not_required_before_install(self):
+        self.assertNotIn("nir_pass", MODULE.REQUIRED_INPUT_KEYS)
+        self.assertNotIn("nir_test_source", MODULE.REQUIRED_INPUT_KEYS)
+        self.assertIn("forge", MODULE.REQUIRED_INPUT_KEYS)
+        self.assertIn("forge_test", MODULE.REQUIRED_INPUT_KEYS)
+
     def test_registers_semantic_nir_test(self):
         result = MODULE.transform_test_meson(TEST_MESON)
         self.assertIn(MODULE.TEST_MESON_MARKER, result)
