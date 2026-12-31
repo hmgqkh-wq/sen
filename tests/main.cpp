@@ -18,6 +18,10 @@ void test_bool_parameter_zero_one_semantics();
 void test_spirv_validates_and_summarizes_minimal_compute_module();
 void test_spirv_reflects_id_based_local_size_without_resolving_it();
 void test_spirv_rejects_empty_and_malformed_modules();
+void test_spirv_lowers_unsigned_scalar_function_into_rift_ssa();
+void test_spirv_lowers_void_entry_point_without_fabricating_work();
+void test_spirv_lowering_rejects_float_functions_without_partial_ir();
+void test_spirv_lowering_rejects_unknown_function_name();
 int main() {
  RIFT_RUN(test_ir_accepts_valid_ssa);
  RIFT_RUN(test_ir_rejects_use_before_definition);
@@ -38,6 +42,10 @@ int main() {
  RIFT_RUN(test_spirv_validates_and_summarizes_minimal_compute_module);
  RIFT_RUN(test_spirv_reflects_id_based_local_size_without_resolving_it);
  RIFT_RUN(test_spirv_rejects_empty_and_malformed_modules);
+ RIFT_RUN(test_spirv_lowers_unsigned_scalar_function_into_rift_ssa);
+ RIFT_RUN(test_spirv_lowers_void_entry_point_without_fabricating_work);
+ RIFT_RUN(test_spirv_lowering_rejects_float_functions_without_partial_ir);
+ RIFT_RUN(test_spirv_lowering_rejects_unknown_function_name);
  std::cout<<"RIFT tests: "<<g_passed_tests<<" passed, "<<g_failed_tests<<" failed\n";
  return g_failed_tests==0?EXIT_SUCCESS:EXIT_FAILURE;
 }
