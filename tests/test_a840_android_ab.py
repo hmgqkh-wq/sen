@@ -37,13 +37,14 @@ def make_report(*, driver_name="Turnip", turnip=True, thermal=0, thermal_end=Non
             "output_elements": output_elements,
             "input_bytes": input_elements * 4,
             "output_bytes": output_elements * 4,
+            "correctness_checks": output_elements,
             "pipeline_build_ms": 1.1 * scale,
             "gpu_time_ms": {"min": base * 0.8 * scale, "p50": base * scale, "p95": base * 1.1 * scale},
             "host_submit_wait_p50_ms": base * 1.5 * scale,
             "correctness": "pass",
         })
     return {
-        "schema": "a840-ondevice-vulkan-lab-v3",
+        "schema": "a840-ondevice-vulkan-lab-v4",
         "target": {
             "expected_gpu": "Adreno 840",
             "device_name": "Adreno (TM) 840",
@@ -200,6 +201,25 @@ class A840AndroidABTests(unittest.TestCase):
         self.assertIn("source < input_elements", native)
         self.assertIn('"input_elements"', native)
         self.assertIn('"input_bytes"', native)
+
+    def test_android_ab_requires_exhaustive_output_validation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            baseline = self._write_group(root, "base", [make_report() for _ in range(3)])
+            reports = [make_report() for _ in range(3)]
+            reports[0]["results"][0]["correctness_checks"] = 8
+            candidate = self._write_group(root, "candidate", reports)
+            with self.assertRaisesRegex(MODULE.AndroidABError, "did not validate every output element"):
+                MODULE.evaluate(baseline, candidate, candidate_id="partial-check", workload_id="shader-lab")
+
+    def test_android_lab_checks_every_output_element(self):
+        native = (
+            ROOT / "performance/a840-forge/android-lab/app/src/main/cpp/a840_vulkan_lab.cpp"
+        ).read_text(encoding="utf-8")
+        self.assertNotIn("const std::array<uint32_t, 8> sample", native)
+        self.assertIn("for (uint32_t i = 0; i < kElementCount; ++i)", native)
+        self.assertIn("for (uint32_t group = 0; group < groups; ++group)", native)
+        self.assertIn("correctness_checks", native)
 
     def test_android_lab_cmake_links_resolved_native_libraries(self):
         cmake_path = ROOT / "performance/a840-forge/android-lab/app/src/main/cpp/CMakeLists.txt"

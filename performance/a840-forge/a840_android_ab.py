@@ -11,8 +11,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
-SCHEMA = "a840-ondevice-vulkan-lab-v3"
-OUTPUT_SCHEMA = "a840-android-lab-ab-v3"
+SCHEMA = "a840-ondevice-vulkan-lab-v4"
+OUTPUT_SCHEMA = "a840-android-lab-ab-v4"
 MIN_RUNS = 3
 BOOTSTRAP_SAMPLES = 10000
 
@@ -70,7 +70,7 @@ def _load(path: Path) -> dict[str, Any]:
             raise AndroidABError(f"{path}: results[{index}].stride is invalid")
         if result.get("correctness") != "pass":
             raise AndroidABError(f"{path}: {name} stride={stride} did not pass CPU correctness")
-        for field in ("input_elements", "output_elements", "input_bytes", "output_bytes"):
+        for field in ("input_elements", "output_elements", "input_bytes", "output_bytes", "correctness_checks"):
             value = result.get(field)
             if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
                 raise AndroidABError(f"{path}: {name} stride={stride} has invalid {field}")
@@ -78,6 +78,10 @@ def _load(path: Path) -> dict[str, Any]:
             raise AndroidABError(f"{path}: {name} stride={stride} input byte size does not match element count")
         if result["output_bytes"] != result["output_elements"] * 4:
             raise AndroidABError(f"{path}: {name} stride={stride} output byte size does not match element count")
+        if result["correctness_checks"] != result["output_elements"]:
+            raise AndroidABError(
+                f"{path}: {name} stride={stride} did not validate every output element"
+            )
         workgroup_size = result.get("workgroup_size")
         workgroups = result.get("workgroups")
         if not isinstance(workgroup_size, list) or len(workgroup_size) != 3 or any(not isinstance(v, int) or v <= 0 for v in workgroup_size):
