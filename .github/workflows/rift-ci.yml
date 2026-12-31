@@ -1,0 +1,65 @@
+name: RIFT A840 CI
+
+on:
+  push:
+    branches: [RIFT-A840]
+  pull_request:
+    branches: [RIFT-A840]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GRADLE_OPTS: -Dorg.gradle.daemon=false
+
+jobs:
+  host-tests:
+    name: Host IR / telemetry / platform tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build
+      - name: Configure with sanitizers
+        env:
+          CC: clang
+          CXX: clang++
+        run: >-
+          cmake -S . -B build-host -G Ninja
+          -DCMAKE_BUILD_TYPE=Debug
+          -DRIFT_BUILD_TESTS=ON
+          -DRIFT_BUILD_TOOLS=ON
+          -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
+          -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+      - name: Build
+        run: cmake --build build-host --parallel 2
+      - name: Run tests
+        run: ctest --test-dir build-host --output-on-failure
+      - name: Inspect host report
+        run: ./build-host/rift-inspect
+
+  android-probe:
+    name: Build ARM64 Android probe APK
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK components
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "cmake;3.22.1" "ndk;27.2.12479018"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Assemble debug APK
+        working-directory: app/kgsl-probe
+        run: gradle --no-daemon --stacktrace :app:assembleDebug
+      - name: Upload probe APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: RIFT-KGSL-Feasibility-Probe-arm64-v0.1.0
+          path: app/kgsl-probe/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
