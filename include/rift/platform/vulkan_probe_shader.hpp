@@ -12,7 +12,7 @@ inline constexpr std::uint32_t kVulkanProbeExpectedValue = 0x0000a840U;
 // descriptor set 0, binding 0. No user shader or application data is executed.
 inline constexpr std::array<std::uint32_t, 87U> kVulkanProbeComputeShader{{
     0x07230203U,
-    0x00010600U,
+    0x00010300U,
     0x00000000U,
     0x0000000dU,
     0x00000000U,
