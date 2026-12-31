@@ -14,16 +14,53 @@ struct Diagnostic final {
     std::string message;
 };
 
+enum class ExecutionModel : std::uint32_t {
+    Vertex = 0U,
+    TessellationControl = 1U,
+    TessellationEvaluation = 2U,
+    Geometry = 3U,
+    Fragment = 4U,
+    GLCompute = 5U,
+    Kernel = 6U,
+    Unknown = 0xffffffffU,
+};
+
+struct WorkgroupSizeInfo final {
+    bool present{false};
+    bool uses_id_operands{false};
+    // Literal LocalSize operands. They remain zero for LocalSizeId.
+    std::uint32_t x{0U};
+    std::uint32_t y{0U};
+    std::uint32_t z{0U};
+    // Raw result IDs for LocalSizeId; RIFT does not resolve constants or
+    // specialization constants during the reflection pass.
+    std::uint32_t x_id{0U};
+    std::uint32_t y_id{0U};
+    std::uint32_t z_id{0U};
+};
+
+struct EntryPointInfo final {
+    ExecutionModel execution_model{ExecutionModel::Unknown};
+    std::uint32_t execution_model_raw{0U};
+    std::uint32_t function_id{0U};
+    std::string name;
+    std::vector<std::uint32_t> interface_ids;
+    WorkgroupSizeInfo workgroup_size;
+};
+
 struct ModuleReport final {
     bool valid{false};
     std::uint32_t version{0U};
     std::uint32_t id_bound{0U};
     std::size_t instruction_count{0U};
+    std::vector<std::uint32_t> capabilities;
+    std::vector<EntryPointInfo> entry_points;
     std::vector<Diagnostic> diagnostics;
 };
 
-// Validates a SPIR-V module for Vulkan 1.4, then parses its header and
-// instruction stream. No optimizer or lowering is run by this function.
+// Validates a SPIR-V module for Vulkan 1.4 and reflects its declared
+// capabilities, entry points, interface IDs, and LocalSize execution mode.
+// LocalSizeId values are preserved as IDs and are not evaluated here.
 [[nodiscard]] ModuleReport validate_module(
     std::span<const std::uint32_t> words);
 
