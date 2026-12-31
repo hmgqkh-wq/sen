@@ -11,7 +11,7 @@
 
 workflow با نام A840 Shader Laboratory ابتدا Rust-GPU را کامپایل و ماژول‌های SPIR-V را اعتبارسنجی می‌کند، سپس entry pointها را با نام پایدار در assets قرار می‌دهد و APK اندروید را می‌سازد. artifact خروجی با نام A840-FORGE-Android-Vulkan-Lab در GitHub Actions در دسترس خواهد بود.
 
-پس از نصب و اجرای برنامه، دکمهٔ Run GPU tests را بزن. برنامه پنج اجرای warm-up و چهل نمونهٔ اندازه‌گیری‌شده برای هر workload اجرا می‌کند، timestampهای GPU را با query pool می‌خواند و median/p95 را گزارش می‌کند. زمان pipeline creation و زمان CPU submit/wait جداگانه ثبت می‌شوند. بخشی از خروجی هر شیدر با محاسبهٔ مرجع CPU کنترل می‌شود.
+پس از نصب و اجرای برنامه، دکمهٔ Run GPU tests را بزن. برنامه پنج اجرای warm-up و چهل نمونهٔ اندازه‌گیری‌شده برای هر workload اجرا می‌کند، timestampهای GPU را با query pool می‌خواند و median/p95 را گزارش می‌کند. زمان pipeline creation و زمان CPU submit/wait جداگانه ثبت می‌شوند. تمام عنصرهای خروجی هر شیدر با محاسبهٔ مرجع CPU کنترل می‌شوند.
 
 گزارش JSON در مسیر app-specific external files با نام a840-forge-report.json ذخیره می‌شود و از داخل برنامه قابل کپی یا اشتراک‌گذاری است.
 

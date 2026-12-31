@@ -54,8 +54,24 @@ def _load(path: Path) -> dict[str, Any]:
             raise AndroidABError(f"{path}: capture.{key} must be an Android thermal status in [-1, 6]")
     if capture["timestamp_compute_graphics_supported"] is not True:
         raise AndroidABError(f"{path}: Vulkan does not advertise compute timestamp support")
-    if not isinstance(capture["measured_runs"], int) or capture["measured_runs"] < 10:
+    if isinstance(capture["measured_runs"], bool) or not isinstance(capture["measured_runs"], int) or capture["measured_runs"] < 10:
         raise AndroidABError(f"{path}: fewer than 10 measured GPU dispatches")
+    total_invocations = capture["global_invocations"]
+    local_size = capture["workgroup_size"]
+    if isinstance(total_invocations, bool) or not isinstance(total_invocations, int) or total_invocations <= 0:
+        raise AndroidABError(f"{path}: capture.global_invocations must be a positive integer")
+    if isinstance(local_size, bool) or not isinstance(local_size, int) or local_size <= 0:
+        raise AndroidABError(f"{path}: capture.workgroup_size must be a positive integer")
+    expected_workgroups = (total_invocations + local_size - 1) // local_size
+
+    expected_probe_keys = {
+        ("affine_lsr_probe", 1),
+        ("divergent_loop_probe", 1),
+        ("memory_stride_probe", 1),
+        ("memory_stride_probe", 4),
+        ("memory_stride_probe", 16),
+        ("shared_reduce_probe", 1),
+    }
 
     normalized: dict[tuple[str, int], dict[str, Any]] = {}
     for index, result in enumerate(results):
@@ -108,8 +124,39 @@ def _load(path: Path) -> dict[str, Any]:
             raise AndroidABError(f"{path}: duplicate result {name} stride={stride}")
         normalized[key] = result
 
-    if not normalized:
-        raise AndroidABError(f"{path}: no benchmark results")
+    if set(normalized) != expected_probe_keys:
+        missing = sorted(expected_probe_keys - set(normalized))
+        unexpected = sorted(set(normalized) - expected_probe_keys)
+        raise AndroidABError(
+            f"{path}: probe set mismatch; missing={missing}, unexpected={unexpected}"
+        )
+
+    for (name, stride), result in normalized.items():
+        expected_input_elements = (
+            total_invocations * stride if name == "memory_stride_probe"
+            else total_invocations
+        )
+        expected_output_elements = (
+            expected_workgroups if name == "shared_reduce_probe"
+            else total_invocations
+        )
+        if result["workgroup_size"] != [local_size, 1, 1]:
+            raise AndroidABError(
+                f"{path}: {name} stride={stride} workgroup_size does not match capture"
+            )
+        if result["workgroups"] != expected_workgroups:
+            raise AndroidABError(
+                f"{path}: {name} stride={stride} expected {expected_workgroups} workgroups"
+            )
+        if result["input_elements"] != expected_input_elements:
+            raise AndroidABError(
+                f"{path}: {name} stride={stride} expected input_elements={expected_input_elements}"
+            )
+        if result["output_elements"] != expected_output_elements:
+            raise AndroidABError(
+                f"{path}: {name} stride={stride} expected output_elements={expected_output_elements}"
+            )
+
     return {
         "path": path.name,
         "target": target,

@@ -143,7 +143,6 @@ class A840AndroidABTests(unittest.TestCase):
     def test_rejects_thermal_drift_during_a_capture(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            base = self._write_group(root, "base", [make_report() for _ in range(3)])
             base = self._write_group(root, "base", [
                 make_report(thermal_end=2) for _ in range(3)
             ])
@@ -192,6 +191,28 @@ class A840AndroidABTests(unittest.TestCase):
             candidate = self._write_group(root, "candidate", [changed for _ in range(3)])
             with self.assertRaisesRegex(MODULE.AndroidABError, "buffer layout differs"):
                 MODULE.evaluate(base, candidate, candidate_id="bad-stride-buffer", workload_id="shader-lab")
+
+    def test_rejects_missing_probe_even_when_both_groups_match(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            incomplete = make_report()
+            incomplete["results"].pop()
+            base = self._write_group(root, "base", [incomplete for _ in range(3)])
+            candidate = self._write_group(root, "candidate", [incomplete for _ in range(3)])
+            with self.assertRaisesRegex(MODULE.AndroidABError, "probe set mismatch"):
+                MODULE.evaluate(base, candidate, candidate_id="missing-probe", workload_id="shader-lab")
+
+    def test_rejects_consistently_wrong_strided_geometry(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            malformed = make_report()
+            memory_stride_four = malformed["results"][3]
+            memory_stride_four["input_elements"] = 65536
+            memory_stride_four["input_bytes"] = 65536 * 4
+            base = self._write_group(root, "base", [malformed for _ in range(3)])
+            candidate = self._write_group(root, "candidate", [malformed for _ in range(3)])
+            with self.assertRaisesRegex(MODULE.AndroidABError, "expected input_elements=262144"):
+                MODULE.evaluate(base, candidate, candidate_id="wrong-stride-shape", workload_id="shader-lab")
 
     def test_android_lab_allocates_full_input_span_for_strided_reads(self):
         native = (
