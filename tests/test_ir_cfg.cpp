@@ -165,8 +165,6 @@ RIFT_TEST(test_cfg_dce_preserves_signature_and_rejects_invalid_input_atomically)
     function.blocks[1].instructions.push_back(
         {17U, Opcode::add_u32, 10U, 13U, 0U});
     const std::size_t original_parameters = function.parameters.size();
-    const std::size_t original_left_instructions =
-        function.blocks[1].instructions.size();
 
     rift::ir::CfgOptimizationStats stats;
     std::vector<rift::ir::CfgDiagnostic> diagnostics;
