@@ -64,6 +64,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
         exercise_cfg("choose");
         exercise_cfg("loop");
         exercise_cfg("float_calc");
+        exercise_cfg("switch_calc");
     }
     return 0;
 }

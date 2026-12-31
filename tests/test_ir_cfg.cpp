@@ -186,6 +186,107 @@ RIFT_TEST(test_cfg_dce_preserves_signature_and_rejects_invalid_input_atomically)
                invalid_left_instructions);
 }
 
+RIFT_TEST(test_cfg_verifier_accepts_switch_edges_with_one_phi_input_per_predecessor) {
+    using rift::ir::SwitchCase;
+    using rift::ir::TerminatorKind;
+
+    rift::ir::BasicBlock entry;
+    entry.id = 1U;
+    entry.instructions.push_back(
+        {10U, Opcode::parameter_u32, kInvalidValue, kInvalidValue, 0U});
+    entry.terminator.kind = TerminatorKind::switch_branch;
+    entry.terminator.target = 4U;
+    entry.terminator.selector = 10U;
+    entry.terminator.switch_cases = {{1U, 2U}, {2U, 3U}};
+
+    rift::ir::BasicBlock case_one;
+    case_one.id = 2U;
+    case_one.instructions.push_back(
+        {20U, Opcode::constant_u32, kInvalidValue, kInvalidValue, 11U});
+    case_one.terminator.kind = TerminatorKind::branch;
+    case_one.terminator.target = 5U;
+
+    rift::ir::BasicBlock case_two;
+    case_two.id = 3U;
+    case_two.instructions.push_back(
+        {30U, Opcode::constant_u32, kInvalidValue, kInvalidValue, 22U});
+    case_two.terminator.kind = TerminatorKind::branch;
+    case_two.terminator.target = 5U;
+
+    rift::ir::BasicBlock default_case;
+    default_case.id = 4U;
+    default_case.instructions.push_back(
+        {40U, Opcode::constant_u32, kInvalidValue, kInvalidValue, 33U});
+    default_case.terminator.kind = TerminatorKind::branch;
+    default_case.terminator.target = 5U;
+
+    rift::ir::BasicBlock merge;
+    merge.id = 5U;
+    merge.phis.push_back(
+        {50U, ValueType::u32, {{2U, 20U}, {3U, 30U}, {4U, 40U}}});
+    merge.terminator.kind = TerminatorKind::return_value;
+    merge.terminator.return_value = 50U;
+
+    GraphFunction function{
+        "switch_graph", {ValueType::u32}, false, ValueType::u32,
+        {std::move(entry), std::move(case_one), std::move(case_two),
+         std::move(default_case), std::move(merge)}};
+    RIFT_CHECK(rift::ir::verify_cfg(function).empty());
+}
+
+RIFT_TEST(test_cfg_verifier_rejects_duplicate_switch_literals_and_missing_phi_edge) {
+    using rift::ir::TerminatorKind;
+    using rift::ir::SwitchCase;
+
+    rift::ir::BasicBlock entry;
+    entry.id = 1U;
+    entry.instructions.push_back(
+        {10U, Opcode::parameter_u32, kInvalidValue, kInvalidValue, 0U});
+    entry.terminator.kind = TerminatorKind::switch_branch;
+    entry.terminator.target = 4U;
+    entry.terminator.selector = 10U;
+    entry.terminator.switch_cases = {{1U, 2U}, {2U, 3U}};
+
+    rift::ir::BasicBlock case_one;
+    case_one.id = 2U;
+    case_one.instructions.push_back(
+        {20U, Opcode::constant_u32, kInvalidValue, kInvalidValue, 11U});
+    case_one.terminator.kind = TerminatorKind::branch;
+    case_one.terminator.target = 5U;
+
+    rift::ir::BasicBlock case_two;
+    case_two.id = 3U;
+    case_two.instructions.push_back(
+        {30U, Opcode::constant_u32, kInvalidValue, kInvalidValue, 22U});
+    case_two.terminator.kind = TerminatorKind::branch;
+    case_two.terminator.target = 5U;
+
+    rift::ir::BasicBlock default_case;
+    default_case.id = 4U;
+    default_case.instructions.push_back(
+        {40U, Opcode::constant_u32, kInvalidValue, kInvalidValue, 33U});
+    default_case.terminator.kind = TerminatorKind::branch;
+    default_case.terminator.target = 5U;
+
+    rift::ir::BasicBlock merge;
+    merge.id = 5U;
+    merge.phis.push_back(
+        {50U, ValueType::u32, {{2U, 20U}, {3U, 30U}, {4U, 40U}}});
+    merge.terminator.kind = TerminatorKind::return_value;
+    merge.terminator.return_value = 50U;
+
+    GraphFunction function{
+        "invalid_switch", {ValueType::u32}, false, ValueType::u32,
+        {std::move(entry), std::move(case_one), std::move(case_two),
+         std::move(default_case), std::move(merge)}};
+    function.blocks[0].terminator.switch_cases[1].literal = 1U;
+    RIFT_CHECK(!rift::ir::verify_cfg(function).empty());
+
+    function.blocks[0].terminator.switch_cases[1].literal = 2U;
+    function.blocks[4].phis[0].incoming.pop_back();
+    RIFT_CHECK(!rift::ir::verify_cfg(function).empty());
+}
+
 RIFT_TEST(test_cfg_rejects_unreachable_block) {
     GraphFunction function = make_diamond();
     function.blocks.push_back(BasicBlock{

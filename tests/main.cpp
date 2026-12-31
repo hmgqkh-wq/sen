@@ -33,6 +33,8 @@ void test_cfg_rejects_wrong_phi_input_type();
 void test_cfg_accepts_loop_carried_phi_value();
 void test_cfg_rejects_missing_branch_target();
 void test_cfg_rejects_unreachable_block();
+void test_cfg_verifier_accepts_switch_edges_with_one_phi_input_per_predecessor();
+void test_cfg_verifier_rejects_duplicate_switch_literals_and_missing_phi_edge();
 void test_cfg_accepts_f32_scalar_instructions();
 void test_cfg_rejects_invalid_phi_type();
 void test_cfg_rejects_unexpected_instruction_immediate();
@@ -45,12 +47,14 @@ void test_spirv_cfg_lowers_loop_carried_phi_and_merges();
 void test_spirv_cfg_rejects_unsupported_opcode_without_partial_graph();
 void test_spirv_cfg_rejects_unknown_function_name();
 void test_spirv_cfg_f32_round_trips_without_rewriting_float_ops();
+void test_spirv_cfg_lowers_switch_phi_and_round_trips_emitter();
 void test_spirv_cfg_emission_rejects_invalid_graph();
 
 int main() {
  RIFT_RUN(test_spirv_cfg_lowers_diamond_and_typed_phi);
  RIFT_RUN(test_spirv_cfg_lowers_loop_carried_phi_and_merges);
  RIFT_RUN(test_spirv_cfg_rejects_unsupported_opcode_without_partial_graph);
+ RIFT_RUN(test_spirv_cfg_lowers_switch_phi_and_round_trips_emitter);
  RIFT_RUN(test_spirv_cfg_f32_round_trips_without_rewriting_float_ops);
  RIFT_RUN(test_spirv_cfg_rejects_unknown_function_name);
  RIFT_RUN(test_spirv_cfg_emission_rejects_invalid_graph);
@@ -60,6 +64,8 @@ int main() {
  RIFT_RUN(test_cfg_rejects_wrong_phi_input_type);
  RIFT_RUN(test_cfg_accepts_loop_carried_phi_value);
  RIFT_RUN(test_cfg_rejects_missing_branch_target);
+ RIFT_RUN(test_cfg_verifier_accepts_switch_edges_with_one_phi_input_per_predecessor);
+ RIFT_RUN(test_cfg_verifier_rejects_duplicate_switch_literals_and_missing_phi_edge);
  RIFT_RUN(test_cfg_rejects_unreachable_block);
  RIFT_RUN(test_cfg_accepts_f32_scalar_instructions);
  RIFT_RUN(test_cfg_rejects_invalid_phi_type);

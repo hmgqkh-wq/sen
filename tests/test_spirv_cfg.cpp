@@ -211,6 +211,20 @@ std::uint32_t execute_scalar_cfg(
                 get(terminator.condition) != 0U
                     ? terminator.true_target : terminator.false_target);
             break;
+        case TerminatorKind::switch_branch: {
+            const std::uint32_t selector = get(terminator.selector);
+            BlockId target = terminator.target;
+            for (const rift::ir::SwitchCase& switch_case :
+                 terminator.switch_cases) {
+                if (switch_case.literal == selector) {
+                    target = switch_case.target;
+                    break;
+                }
+            }
+            predecessor = block.id;
+            current_index = block_index(target);
+            break;
+        }
         case TerminatorKind::return_value:
             return get(terminator.return_value);
         case TerminatorKind::return_void:
@@ -220,6 +234,41 @@ std::uint32_t execute_scalar_cfg(
     }
     throw std::runtime_error("CFG evaluator exceeded its step budget");
 }
+
+constexpr std::string_view kSwitchModule = R"(
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %main "main"
+OpExecutionMode %main LocalSize 1 1 1
+OpName %main "main"
+OpName %switch_calc "switch_calc"
+%void = OpTypeVoid
+%u32 = OpTypeInt 32 0
+%void_fn = OpTypeFunction %void
+%switch_fn = OpTypeFunction %u32 %u32
+%eleven = OpConstant %u32 11
+%twenty_two = OpConstant %u32 22
+%thirty_three = OpConstant %u32 33
+%main = OpFunction %void None %void_fn
+%main_entry = OpLabel
+OpReturn
+OpFunctionEnd
+%switch_calc = OpFunction %u32 None %switch_fn
+%selector = OpFunctionParameter %u32
+%entry = OpLabel
+OpSelectionMerge %merge None
+OpSwitch %selector %default 1 %case_one 2 %case_two
+%case_one = OpLabel
+OpBranch %merge
+%case_two = OpLabel
+OpBranch %merge
+%default = OpLabel
+OpBranch %merge
+%merge = OpLabel
+%result = OpPhi %u32 %eleven %case_one %twenty_two %case_two %thirty_three %default
+OpReturnValue %result
+OpFunctionEnd
+)";
 
 constexpr std::string_view kF32Module = R"(
 OpCapability Shader
@@ -377,6 +426,52 @@ RIFT_TEST(test_spirv_cfg_emission_rejects_invalid_graph) {
     RIFT_CHECK(!emitted.success);
     RIFT_CHECK(emitted.words.empty());
     RIFT_CHECK(!emitted.diagnostics.empty());
+}
+
+RIFT_TEST(test_spirv_cfg_lowers_switch_phi_and_round_trips_emitter) {
+    const std::vector<std::uint32_t> words = assemble(kSwitchModule);
+    RIFT_CHECK(!words.empty());
+
+    const auto lowered =
+        rift::spirv::lower_scalar_cfg_function(words, "switch_calc");
+    if (!lowered.success) {
+        for (const auto& diagnostic : lowered.diagnostics) {
+            std::cerr << "switch CFG lowering diagnostic: "
+                      << diagnostic.message << '\n';
+        }
+    }
+    RIFT_CHECK(lowered.success);
+    RIFT_CHECK(lowered.function.blocks.size() == 5U);
+    RIFT_CHECK(lowered.function.blocks[0].terminator.kind ==
+               rift::ir::TerminatorKind::switch_branch);
+    RIFT_CHECK(lowered.function.blocks[0].terminator.switch_cases.size() == 2U);
+    RIFT_CHECK(lowered.function.blocks[4].phis.size() == 1U);
+    RIFT_CHECK(lowered.function.blocks[4].phis[0].incoming.size() == 3U);
+    RIFT_CHECK(rift::ir::verify_cfg(lowered.function).empty());
+    RIFT_CHECK(execute_scalar_cfg(lowered.function, {1U}) == 11U);
+    RIFT_CHECK(execute_scalar_cfg(lowered.function, {2U}) == 22U);
+    RIFT_CHECK(execute_scalar_cfg(lowered.function, {9U}) == 33U);
+
+    auto optimized = lowered.function;
+    rift::ir::CfgOptimizationStats stats;
+    std::vector<rift::ir::CfgDiagnostic> diagnostics;
+    RIFT_CHECK(rift::ir::optimize_cfg(optimized, stats, diagnostics));
+    RIFT_CHECK(diagnostics.empty());
+    RIFT_CHECK(stats.instructions_folded == 0U);
+    RIFT_CHECK(execute_scalar_cfg(optimized, {1U}) == 11U);
+    RIFT_CHECK(execute_scalar_cfg(optimized, {2U}) == 22U);
+    RIFT_CHECK(execute_scalar_cfg(optimized, {9U}) == 33U);
+
+    const auto emitted = rift::spirv::emit_cfg_module(optimized);
+    RIFT_CHECK(emitted.success);
+    RIFT_CHECK(!emitted.words.empty());
+    const auto round_trip =
+        rift::spirv::lower_scalar_cfg_function(emitted.words, "switch_calc");
+    RIFT_CHECK(round_trip.success);
+    RIFT_CHECK(rift::ir::verify_cfg(round_trip.function).empty());
+    RIFT_CHECK(execute_scalar_cfg(round_trip.function, {1U}) == 11U);
+    RIFT_CHECK(execute_scalar_cfg(round_trip.function, {2U}) == 22U);
+    RIFT_CHECK(execute_scalar_cfg(round_trip.function, {9U}) == 33U);
 }
 
 RIFT_TEST(test_spirv_cfg_f32_round_trips_without_rewriting_float_ops) {
