@@ -30,6 +30,20 @@ RIFT_TEST(test_spirv_validates_and_summarizes_minimal_compute_module) {
  RIFT_CHECK(report.version>=0x00010000U);
  RIFT_CHECK(report.id_bound>1U);
  RIFT_CHECK(report.instruction_count==10U);
+ RIFT_CHECK(report.entry_points.size()==1U);
+ const auto& entry=report.entry_points.front();
+ RIFT_CHECK(entry.execution_model==rift::spirv::ExecutionModel::GLCompute);
+ RIFT_CHECK(entry.execution_model_raw==5U);
+ RIFT_CHECK(entry.function_id>0U);
+ RIFT_CHECK(entry.name=="main");
+ RIFT_CHECK(entry.interface_ids.empty());
+ RIFT_CHECK(entry.workgroup_size.present);
+ RIFT_CHECK(!entry.workgroup_size.uses_specialization_ids);
+ RIFT_CHECK(entry.workgroup_size.x==1U);
+ RIFT_CHECK(entry.workgroup_size.y==1U);
+ RIFT_CHECK(entry.workgroup_size.z==1U);
+ RIFT_CHECK(report.capabilities.size()==1U);
+ RIFT_CHECK(report.capabilities.front()==1U);
  RIFT_CHECK(report.diagnostics.empty());
 }
 
