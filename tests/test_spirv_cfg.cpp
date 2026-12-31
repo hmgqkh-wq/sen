@@ -213,7 +213,7 @@ std::uint32_t execute_scalar_cfg(
             break;
         case TerminatorKind::switch_branch: {
             const std::uint32_t selector = get(terminator.selector);
-            BlockId target = terminator.target;
+            rift::ir::BlockId target = terminator.target;
             for (const rift::ir::SwitchCase& switch_case :
                  terminator.switch_cases) {
                 if (switch_case.literal == selector) {
