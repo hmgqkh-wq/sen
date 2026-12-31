@@ -29,21 +29,22 @@ public final class MainActivity extends Activity {
         content.setPadding(pad, pad, pad, pad);
 
         TextView title = new TextView(this);
-        title.setText("RIFT — بررسی اطلاعات KGSL");
+        title.setText("RIFT — آزمون منابع KGSL");
         title.setTextSize(22.0f);
         content.addView(title, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView explanation = new TextView(this);
-        explanation.setText("این آزمون فایل /dev/kgsl-3d0 را باز می‌کند و فقط "
-                + "مشخصات دستگاه را با یک ioctl خواندنی درخواست می‌کند. "
-                + "هیچ حافظه‌ای تخصیص نمی‌دهد، فرمان GPU نمی‌فرستد و Vulkan Device نمی‌سازد.");
+        explanation.setText("این آزمون مشخصات GPU را می‌خواند، یک context خالی با نوع Vulkan "
+                + "می‌سازد و فوراً می‌بندد، سپس فقط ۴ کیلوبایت حافظهٔ GPU تخصیص می‌دهد "
+                + "و آزاد می‌کند. هیچ فرمانی به GPU ارسال نمی‌شود، حافظه map یا نوشته "
+                + "نمی‌شود و Vulkan Instance/Device ساخته نمی‌شود.");
         explanation.setTextSize(15.0f);
         explanation.setPadding(0, pad / 2, 0, pad);
         content.addView(explanation);
 
         Button runButton = new Button(this);
-        runButton.setText("اجرای آزمون اطلاعات KGSL");
+        runButton.setText("اجرای آزمون منابع KGSL");
         content.addView(runButton);
 
         Button shareButton = new Button(this);
@@ -69,7 +70,7 @@ public final class MainActivity extends Activity {
         shareButton.setOnClickListener(view -> {
             Intent intent = new Intent(Intent.ACTION_SEND);
             intent.setType("text/plain");
-            intent.putExtra(Intent.EXTRA_SUBJECT, "RIFT KGSL device-info report");
+            intent.putExtra(Intent.EXTRA_SUBJECT, "RIFT KGSL resource probe report");
             intent.putExtra(Intent.EXTRA_TEXT, lastReport);
             startActivity(Intent.createChooser(intent, "اشتراک گزارش RIFT"));
         });
