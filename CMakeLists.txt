@@ -50,7 +50,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
   -Wshadow -Wconversion -Wsign-conversion)
 endif()
 
-add_library(rift_spirv STATIC src/spirv/module.cpp)
+add_library(rift_spirv STATIC src/spirv/module.cpp src/spirv/lower.cpp)
 add_library(RIFT::Spirv ALIAS rift_spirv)
 target_include_directories(rift_spirv PUBLIC
  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
