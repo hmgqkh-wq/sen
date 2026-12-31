@@ -177,13 +177,15 @@ RIFT_TEST(test_cfg_dce_preserves_signature_and_rejects_invalid_input_atomically)
     GraphFunction invalid = make_diamond();
     invalid.blocks[3].phis[0].incoming.pop_back();
     const GraphFunction before = invalid;
+    const std::size_t invalid_left_instructions =
+        invalid.blocks[1].instructions.size();
     diagnostics.clear();
     RIFT_CHECK(!rift::ir::eliminate_dead_values(invalid, stats, diagnostics));
     RIFT_CHECK(!diagnostics.empty());
     RIFT_CHECK(invalid.blocks[3].phis[0].incoming.size() ==
                before.blocks[3].phis[0].incoming.size());
     RIFT_CHECK(invalid.blocks[1].instructions.size() ==
-               original_left_instructions);
+               invalid_left_instructions);
 }
 
 RIFT_TEST(test_cfg_rejects_unreachable_block) {
