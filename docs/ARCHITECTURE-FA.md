@@ -32,16 +32,19 @@ IR از نوع SSA با نوع‌های u32، bool و f32 است. عملیات �
 
 **محدودیت عمدی:** signed/64-bit integer، float غیر از f32 scalar محدود، vector، pointer، memory, atomic, barrier, subgroup و CFG چندبخشی هنوز پشتیبانی نمی‌شوند. اضافه‌کردن این‌ها به‌ویژه memory/control flow نیازمند effect model و semantics دقیق است؛ CSE/DCE فعلی فقط برای دستورهای pure صحیح است.
 
-## مدل CFG و SSA چندبخشی
-`GraphFunction` شامل basic blockها، phi nodeها و terminatorهای branch/conditional-branch/return است. `verify_cfg` predecessorها، reachability، تطابق دقیق ورودی‌های phi با predecessorها، یکتایی SSA ID، نوع operand و dominance را بررسی می‌کند؛ loop-carried phi هم در importer و evaluator پوشش تست دارد.
+## رفت‌وبرگشت SPIR-V
+`emit_cfg_module` یک GraphFunction معتبر را به ماژول SPIR-V Vulkan 1.4 صادر می‌کند و خروجی را دوباره با SPIRV-Tools اعتبارسنجی می‌کند. برای مستقل بودن ماژول از نظر Vulkan، یک compute entry بی‌اثر تولید می‌شود و تابع GraphFunction به‌صورت helper در همان ماژول قرار می‌گیرد؛ این entry تابع helper را اجرا نمی‌کند. بنابراین این مسیر فعلاً IR-to-SPIR-V round-trip و تست semantics است، نه dispatch واقعی helper روی GPU و نه codegen ماشین A840.
 
-`eliminate_dead_values` یک pass گرافی مستقل است: از شرط شاخه‌ها و مقادیر بازگشتی به عقب حرکت می‌کند، dependencies را دنبال می‌کند و incomingهای phi را روی predecessor edge مربوطه علامت می‌زند. پارامترهای تابع را برای حفظ signature نگه می‌دارد. pass قبل و بعد از تغییر verifier را اجرا و روی شکست، ورودی را بدون mutation نگه می‌دارد. این pass فقط به‌دلیل pure بودن تمام opcodeهای فعلی مجاز است؛ با اضافه‌شدن memory/effect باید effect model تعریف شود. optimizer خطی `Function` روی `GraphFunction` اجرا نمی‌شود.
+## مدل CFG و SSA چندبخشی
+`GraphFunction` شامل basic blockها، phi nodeها و terminatorهای branch/conditional-branch/switch/return است. `verify_cfg` predecessorها، reachability، تطابق دقیق ورودی‌های phi با predecessorها، یکتایی SSA ID، نوع operand و dominance را بررسی می‌کند؛ loop-carried phi هم در importer و evaluator پوشش تست دارد.
+
+`optimize_cfg` ابتدا constant folding محافظه‌کارانهٔ u32/bool را از راه worklist وابستگی‌ها انجام می‌دهد و سپس `eliminate_dead_values` را اجرا می‌کند. F32 و phiها constant-fold نمی‌شوند و switch/control-flow ساده‌سازی نمی‌شود. `eliminate_dead_values` یک pass گرافی مستقل است: از شرط شاخه‌ها و مقادیر بازگشتی به عقب حرکت می‌کند، dependencies را دنبال می‌کند و incomingهای phi را روی predecessor edge مربوطه علامت می‌زند. پارامترهای تابع را برای حفظ signature نگه می‌دارد. pass قبل و بعد از تغییر verifier را اجرا و روی شکست، ورودی را بدون mutation نگه می‌دارد. این pass فقط به‌دلیل pure بودن تمام opcodeهای فعلی مجاز است؛ با اضافه‌شدن memory/effect باید effect model تعریف شود. optimizer خطی `Function` روی `GraphFunction` اجرا نمی‌شود.
 
 ## قرارداد شناور f32
 فقط binary32 scalar وارد IR می‌شود و بیت‌های مقدار بدون reinterpretation عددی در Immediate ذخیره می‌شوند. `OpFAdd`، `OpFSub`، `OpFMul` و `OpFNegate` به opcodeهای مستقل نگاشت می‌شوند. تا زمان مدل‌کردن Float Controls، denormal، NaN، rounding و precision decorations، هیچ تبدیل جبری روی این دستورها مجاز نیست.
 
 ## مسیر سخت‌افزار
-KGSL یک Backend هدف است، نه فرض قطعی. Probe فعلی فقط بازکردن node را بررسی می‌کند. پس از اثبات دسترسی، باید UAPI دقیق کرنل، memory mappings، context creation، synchronization و submission با تست‌های کوچک و قابل بازگشت بررسی شوند. تا آن زمان هیچ ioctl یا command stream ارسال نمی‌شود.
+KGSL یک Backend هدف است، نه فرض قطعی. Probe v2 بازکردن node و یک ioctl خواندنی DEVICE_INFO را بررسی می‌کند و شناسه‌ها و اندازهٔ گزارش‌شدهٔ GMEM را برمی‌گرداند. این query نه حافظه تخصیص می‌دهد و نه command می‌فرستد؛ موفقیت آن هیچ‌یک از قابلیت‌های context creation، mmap، synchronization یا submission را ثابت نمی‌کند. هر مرحلهٔ بعدی نیازمند تأیید جداگانهٔ UAPI، SELinux و permissionهای همان firmware است.
 
 ## حافظه Tile/HPM
 قابل تخصیص بودن حافظهٔ داخلی باید از خود Runtime/Driver کشف شود. ظرفیت، alignment، extension و محدودهٔ اعتبار داده به‌صورت ثابت فرض نمی‌شود.

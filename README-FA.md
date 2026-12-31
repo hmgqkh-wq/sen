@@ -13,11 +13,12 @@ RIFT با هدف ساخت یک پیاده‌سازی مستقل Vulkan برای 
 - [x] صف رخداد SPSC کم‌هزینه و آزمون هم‌زمانی اضافه شد.
 - [x] SPIRV-Tools و SPIRV-Headers با commitهای دقیق برای Host و Android اضافه شدند.
 - [x] اعتبارسنجی SPIR-V با قواعد Vulkan 1.4 و reflection برای capability، entry point و workgroup size.
-- [x] دو مسیر مستقل SPIR-V lowering: مسیر خطی تک-basic-block و مسیر CFG برای branch/selection/loop/phi در scalar subset.
+- [x] دو مسیر مستقل SPIR-V lowering: مسیر خطی تک-basic-block و مسیر CFG برای branch/selection/loop/switch/phi در scalar subset.
+- [x] SPIR-V emitter برای بازتولید ماژول Vulkan 1.4 از GraphFunction و اعتبارسنجی مجدد خروجی.
 - [x] CFG verifier با reachability، dominance و بررسی edge-useهای phi؛ CFG DCE با حفظ signature و fail-atomic.
 - [x] ساخت کتابخانه‌های استاتیک ARM64 برای Android از طریق NDK.
-- [x] اپ امکان‌سنجی اولیهٔ بازکردن /dev/kgsl-3d0 ساخته شده است.
-- [ ] lowering برای vector/pointer، memory effects، OpSwitch، function calls و control flowهای پیچیده‌تر؛ نیازمند گسترش semantics و IR.
+- [x] APK امکان‌سنجی KGSL v2: بازکردن /dev/kgsl-3d0 و یک ioctl خواندنی برای دریافت DEVICE_INFO.
+- [ ] lowering برای vector/pointer، memory effects، function calls و control flowهای پیچیده‌تر؛ نیازمند گسترش semantics و IR.
 - [ ] دسترسی واقعی ioctlهای KGSL و ارسال فرمان روی OnePlus 15؛ هنوز روی گوشی تأیید نشده است.
 - [ ] Vulkan Frontend/ICD، command/resource/sync runtime و Backend اختصاصی A840؛ هنوز پیاده‌سازی نشده‌اند.
 
@@ -25,8 +26,8 @@ RIFT با هدف ساخت یک پیاده‌سازی مستقل Vulkan برای 
 
 - include/rift و src: هستهٔ C++20 مستقل.
 - include/rift/spirv و src/spirv: اعتبارسنجی، reflection و lowering محدود SPIR-V.
-- app/kgsl-probe: اپ Android/ARM64 برای سنجش بازشدن پایه‌ای node دستگاه KGSL؛ بدون Vulkan Device و بدون GPU submission.
-- tests/fuzz-corpus: چهار seed معتبر برای scalar integer، scalar binary32، CFG diamond و CFG loop؛ Fuzzer هم validator و هم lowering خطی/گرافی را صدا می‌زند.
+- app/kgsl-probe: اپ Android/ARM64 برای query فقط‌خواندنی DEVICE_INFO؛ بدون تخصیص حافظه، فرمان GPU یا Vulkan Device.
+- tests/fuzz-corpus: پنج seed معتبر برای scalar integer، scalar binary32، CFG diamond، CFG loop و CFG switch؛ Fuzzer مسیر validator، lowering خطی/گرافی، optimize_cfg و emitter را هدف می‌گیرد.
 - tests: تست‌های IR، optimizer، SPIR-V، lowering، SPSC و امکان‌سنجی پلتفرم.
 - docs: معماری، محدودیت‌های Android و معیارهای پذیرش.
 - .github/workflows/rift-ci.yml: ساخت و آزمون Host و ARM64 در GitHub Actions.
@@ -46,7 +47,7 @@ SPIRV-Tools برای parser/validator و API رسمی استفاده می‌شو
     ctest --test-dir build --output-on-failure
     ./build/rift-inspect
 
-برای fuzzing با Clang، هدف مجزای rift_spirv_fuzz، خود کد parser/lowering را با پوشش libFuzzer می‌سازد و کتابخانهٔ عادی RIFT را تغییر نمی‌دهد. Corpus شامل یک ماژول compute معتبر و تابع scalar است تا ورودی‌های mutationشده وارد مسیر lowering شوند:
+برای fuzzing با Clang، هدف مجزای rift_spirv_fuzz، کد validator، lowering خطی و گرافی، CFG optimizer و SPIR-V emitter را با پوشش libFuzzer می‌سازد و کتابخانهٔ عادی RIFT را تغییر نمی‌دهد. Corpus پنج ماژول معتبر scalar u32/f32 و CFG diamond/loop/switch دارد:
 
     cmake -S . -B build-fuzz -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DRIFT_BUILD_FUZZERS=ON
     cmake --build build-fuzz --target rift-fuzz-spirv
@@ -62,9 +63,9 @@ SPIRV-Tools برای parser/validator و API رسمی استفاده می‌شو
 
 تابع rift::spirv::validate_module ماژول را در محیط Vulkan 1.4 اعتبارسنجی می‌کند و header، capabilityها، entry pointها، interface IDها و workgroup size را گزارش می‌دهد.
 
-تابع `rift::spirv::lower_scalar_function(words, name)` پس از اعتبارسنجی کامل ماژول، تابعی را با نام OpName یا OpEntryPoint پیدا می‌کند و زیرمجموعهٔ pure scalar را در یک basic block به `rift::ir::Function` تبدیل می‌کند. تابع `rift::spirv::lower_scalar_cfg_function(words, name)` همان subset scalar را به `GraphFunction` با branch، conditional branch، selection/loop merge، `OpPhi` و return terminatorها تبدیل می‌کند. هر دو مسیر IDهای SPIR-V را حفظ می‌کنند و verifier مربوط به IR را اجرا می‌کنند.
+تابع `rift::spirv::lower_scalar_function(words, name)` پس از اعتبارسنجی کامل ماژول، تابعی را با نام OpName یا OpEntryPoint پیدا می‌کند و زیرمجموعهٔ pure scalar را در یک basic block به `rift::ir::Function` تبدیل می‌کند. تابع `rift::spirv::lower_scalar_cfg_function(words, name)` همان subset scalar را به `GraphFunction` با branch، conditional branch، `OpSwitch` روی selector از نوع u32، selection/loop merge، `OpPhi` و return terminatorها تبدیل می‌کند. چند case که به یک بلوک می‌روند، یک predecessor گرافی محسوب می‌شوند و phi برای آن بلوک فقط یک ورودی دارد. هر دو مسیر IDهای SPIR-V را حفظ می‌کنند و verifier مربوط به IR را اجرا می‌کنند.
 
-هر opcode خارج از subset پشتیبانی‌شده، OpSwitch، حافظه، pointer، vector، call و float غیر از binary32 scalar رد می‌شود و هیچ IR ناقصی برگردانده نمی‌شود. CFG فعلی تمام بلوک‌های تابع را reachable می‌خواهد. مقادیر f32 به‌صورت raw IEEE-754 binary32 نگه‌داری می‌شوند؛ optimization شناور فقط DCE است و folding/reassociation/contraction/CSE انجام نمی‌شود. CFG DCE فقط روی دستورهای pure فعلی اجرا می‌شود و به‌صورت edge-aware مصرف‌کننده‌های phi را دنبال می‌کند. برای جلوگیری از مصرف غیرعادی حافظه، ID bound هدر SPIR-V پیش از validator به سقف سیاستی ۱٬۰۴۸٬۵۷۶ محدود شده است. این هنوز shader compiler کامل یا GPU code generator نیست.
+هر opcode خارج از subset پشتیبانی‌شده، حافظه، pointer، vector، call و float غیر از binary32 scalar رد می‌شود و هیچ IR ناقصی برگردانده نمی‌شود. `OpSwitch` فعلی فقط selector از نوع unsigned 32-bit را می‌پذیرد؛ switchهای 64-bit یا signed پشتیبانی نمی‌شوند. CFG فعلی تمام بلوک‌های تابع را reachable می‌خواهد. مقادیر f32 به‌صورت raw IEEE-754 binary32 نگه‌داری می‌شوند؛ optimization شناور فقط DCE است و folding/reassociation/contraction/CSE انجام نمی‌شود. CFG DCE فقط روی دستورهای pure فعلی اجرا می‌شود و به‌صورت edge-aware مصرف‌کننده‌های phi را دنبال می‌کند. برای جلوگیری از مصرف غیرعادی حافظه، ID bound هدر SPIR-V پیش از validator به سقف سیاستی ۱٬۰۴۸٬۵۷۶ محدود شده است. این هنوز shader compiler کامل یا GPU code generator نیست.
 
 ## معنای IR فعلی
 
@@ -72,7 +73,7 @@ IR تک‌تعریفی SSA است. `Function` برای یک basic block و `Grap
 
 ## آزمون دسترسی KGSL روی گوشی
 
-APK مربوط به RIFT KGSL Feasibility Probe فقط تلاش می‌کند /dev/kgsl-3d0 را با حالت read/write باز کند، نتیجه و errno را نمایش می‌دهد و گزارش JSON تولید می‌کند. هیچ ioctl گرافیکی، تخصیص حافظهٔ GPU، ساخت Vulkan Device یا اجرای فرمانی انجام نمی‌دهد. موفقیت آن فقط دسترسی فایل را ثابت می‌کند، نه امکان اجرای مستقل GPU.
+APK مربوط به RIFT KGSL Feasibility Probe v2 فایل `/dev/kgsl-3d0` را با حالت read/write باز می‌کند و یک `KGSL_DEVICE_GETPROPERTY(KGSL_PROP_DEVICE_INFO)` برای خواندن مشخصات device اجرا می‌کند. گزارش JSON شامل device_id، chip_id، gpu_id، وضعیت MMU و مشخصات GMEM است. این query فقط‌خواندنی است: هیچ GPU memory allocation، command submission یا Vulkan Device creation انجام نمی‌دهد. حتی موفقیت query فقط دسترسی به همین property را ثابت می‌کند، نه امکان تخصیص حافظه یا اجرای مستقل GPU.
 
 ## اصول پروژه
 

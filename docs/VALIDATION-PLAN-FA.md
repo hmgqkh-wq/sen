@@ -5,13 +5,14 @@
 2. Static checks: هشدارهای Clang به‌صورت خطا، clang-tidy در مرحلهٔ بعد.
 3. Memory/UB: ASan و UBSan در Host؛ libFuzzer seeded برای validator و lowering.
 4. IR semantics: تست واحد برای verifier، folding، linear DCE و موارد مرزی overflow؛ برای f32 حفظ signed-zero و عدم تغییر توالی عملیات.
-5. CFG semantics: diamond، loop-carried phi، predecessor consistency، dominance، reachability و branch target/type validation.
+5. CFG semantics: diamond، loop-carried phi، switch/default/case edges، deduplication یال‌های مشترک، predecessor consistency، dominance، reachability و branch target/type validation.
 6. CFG optimizer: edge-aware DCE با حفظ phi inputs و function signature، verifier قبل/بعد، و آزمون atomic rollback در ورودی نامعتبر.
-7. Lowering correctness: fixtureهای u32/bool/f32 SPIR-V و CFG؛ evaluator مستقل برای اجرای diamond/loop قبل و بعد از CFG DCE.
-8. Parser robustness: fuzz corpus چهارگانهٔ Vulkan scalar u32/f32 و CFG diamond/loop؛ mutation روی validator و هر دو مسیر lowering. Header ID bound پیش از validator محدود می‌شود.
-9. Vulkan conformance: آزمون‌های Vulkan CTS به‌صورت تدریجی با گسترش Frontend؛ اجرای همهٔ CTS شرط نسخهٔ کامل است.
-10. Device: تست روی OnePlus 15 واقعی؛ گزارش خودکار داخل اپ/درایور.
-11. Performance: A/B در صحنهٔ یکسان، تکرار کافی، اندازه‌گیری پایداری حرارتی و صحت تصویر.
+7. Lowering correctness: fixtureهای u32/bool/f32 و SPIR-V CFG با OpSwitch؛ evaluator مستقل برای اجرای diamond/loop/switch قبل و بعد از CFG optimizer.
+8. Round-trip correctness: `GraphFunction → SPIR-V → SPIRV-Tools Validator → GraphFunction` برای diamond، loop، switch و scalar f32؛ خروجی قبل و بعد از emit باید در evaluator همان نتیجه را بدهد.
+9. Parser robustness: fuzz corpus پنج‌گانهٔ Vulkan scalar u32/f32 و CFG diamond/loop/switch؛ mutation روی validator، lowering خطی/گرافی، CFG optimizer و emitter. Header ID bound پیش از validator محدود می‌شود.
+10. Vulkan conformance: آزمون‌های Vulkan CTS به‌صورت تدریجی با گسترش Frontend؛ اجرای همهٔ CTS شرط نسخهٔ کامل است.
+11. Device: تست روی OnePlus 15 واقعی؛ گزارش خودکار داخل اپ/درایور.
+12. Performance: A/B در صحنهٔ یکسان، تکرار کافی، اندازه‌گیری پایداری حرارتی و صحت تصویر.
 
 ## داده‌هایی که Runtime نهایی ثبت خواهد کرد
 - CPU: زمان Compile، Pipeline creation، command recording و submit.
@@ -24,7 +25,7 @@
 ## ابزارها
 - CI: CMake/Ninja، Android NDK، Clang warnings، CTest.
 - Host tests: ASan/UBSan و ThreadSanitizer در job جداگانه.
-- Fuzzing: libFuzzer با ASan/UBSan و corpus معتبر u32، f32، CFG diamond و CFG loop؛ target مجزا کد validator و lowering خطی/گرافی RIFT را با coverage instrumentation می‌سازد.
+- Fuzzing: libFuzzer با ASan/UBSan و corpus معتبر u32، f32، CFG diamond، loop و switch؛ target مجزا validator، lowering خطی/گرافی، optimize_cfg و emitter را با coverage instrumentation می‌سازد.
 - Runtime trace: ring buffer داخلی و خروجی JSON/Perfetto.
 - ابزارهای اختیاری: Android Performance Analyzer، AGI و Snapdragon Profiler.
 
