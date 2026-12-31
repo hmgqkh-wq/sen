@@ -207,8 +207,8 @@ LoweringResult lower_scalar_function(
         ValueId lhs = 0U;
         ValueId rhs = 0U;
         if (!result_type_is(instruction, result_type) ||
-            !read_id_operand(instruction, 0U, lhs) ||
-            !read_id_operand(instruction, 1U, rhs) ||
+            !read_id_operand(instruction, 2U, lhs) ||
+            !read_id_operand(instruction, 3U, rhs) ||
             !materialize(lhs) || !materialize(rhs) ||
             !lowered_type_is(lhs, operand_type) ||
             !lowered_type_is(rhs, operand_type)) {
@@ -262,8 +262,8 @@ LoweringResult lower_scalar_function(
             if (instruction.opcode == SpvOpTypeInt) {
                 std::uint32_t width = 0U;
                 std::uint32_t signedness = 0U;
-                if (!read_operand_word(instruction, 0U, width) ||
-                    !read_operand_word(instruction, 1U, signedness)) {
+                if (!read_operand_word(instruction, 1U, width) ||
+                    !read_operand_word(instruction, 2U, signedness)) {
                     fail("malformed OpTypeInt");
                     return SPV_ERROR_INVALID_DATA;
                 }
@@ -280,7 +280,7 @@ LoweringResult lower_scalar_function(
                 ValueType type{};
                 std::uint32_t bits = 0U;
                 if (supported_type(instruction.type_id, type) &&
-                    read_operand_word(instruction, 0U, bits)) {
+                    read_operand_word(instruction, 2U, bits)) {
                     constants.insert_or_assign(instruction.result_id,
                                                 ConstantValue{type, bits});
                 }
@@ -472,7 +472,7 @@ LoweringResult lower_scalar_function(
             if (instruction.opcode == SpvOpLogicalNot) {
                 ValueId source = 0U;
                 if (!result_type_is(instruction, ValueType::boolean) ||
-                    !read_id_operand(instruction, 0U, source) ||
+                    !read_id_operand(instruction, 2U, source) ||
                     !materialize(source) ||
                     !lowered_type_is(source, ValueType::boolean)) {
                     return SPV_ERROR_INVALID_DATA;
@@ -499,9 +499,9 @@ LoweringResult lower_scalar_function(
                 ValueId true_value = 0U;
                 ValueId false_value = 0U;
                 if (!result_type_is(instruction, ValueType::u32) ||
-                    !read_id_operand(instruction, 0U, condition) ||
-                    !read_id_operand(instruction, 1U, true_value) ||
-                    !read_id_operand(instruction, 2U, false_value) ||
+                    !read_id_operand(instruction, 2U, condition) ||
+                    !read_id_operand(instruction, 3U, true_value) ||
+                    !read_id_operand(instruction, 4U, false_value) ||
                     !materialize(condition) ||
                     !materialize(true_value) ||
                     !materialize(false_value) ||
