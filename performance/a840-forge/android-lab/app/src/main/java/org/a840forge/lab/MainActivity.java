@@ -124,7 +124,7 @@ public final class MainActivity extends Activity {
                 result = nativeRun(getAssets(), reportFile.getAbsolutePath(), thermal);
                 result = attachThermalStatusEnd(result, thermalStatus());
             } catch (Throwable error) {
-                result = "{\"schema\":\"a840-ondevice-vulkan-lab-v2\",\"error\":\"" +
+                result = "{\"schema\":\"a840-ondevice-vulkan-lab-v3\",\"error\":\"" +
                         error.toString().replace("\"", "'") + "\"}";
             }
             final String captured = result;

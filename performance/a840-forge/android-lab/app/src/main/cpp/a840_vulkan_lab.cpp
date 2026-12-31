@@ -389,6 +389,8 @@ struct ProbeResult {
     std::string name;
     uint32_t workgroups = 0;
     uint32_t stride = 0;
+    uint64_t input_elements = 0;
+    uint64_t output_elements = 0;
     double pipeline_build_ms = 0.0;
     double gpu_p50_ms = 0.0;
     double gpu_p95_ms = 0.0;
@@ -402,6 +404,7 @@ enum class ProbeKind { Affine, Divergent, Memory, Shared };
 bool validate_probe(ProbeKind kind,
                     const uint32_t* input,
                     const uint32_t* output,
+                    uint64_t input_elements,
                     uint32_t stride) {
     const std::array<uint32_t, 8> sample = {
         0u, 1u, 17u, 63u, 64u, 1023u, kElementCount / 2u, kElementCount - 1u
@@ -441,7 +444,7 @@ bool validate_probe(ProbeKind kind,
     if (kind == ProbeKind::Memory) {
         for (uint32_t i : sample) {
             uint64_t source = static_cast<uint64_t>(i) * stride;
-            uint32_t expected = source < kElementCount ? input[source] + i : 0u;
+            uint32_t expected = source < input_elements ? input[source] + i : 0u;
             if (output[i] != expected) return false;
         }
         return true;
@@ -468,13 +471,21 @@ ProbeResult run_probe(Context& ctx,
     result.stride = stride;
     result.workgroups = (kElementCount + kLocalSize - 1u) / kLocalSize;
 
-    std::vector<uint32_t> input_data(kElementCount);
-    for (uint32_t i = 0; i < kElementCount; ++i) input_data[i] = i * 17u + 101u;
+    const uint64_t input_count = kind == ProbeKind::Memory
+        ? static_cast<uint64_t>(kElementCount) * stride
+        : kElementCount;
+    std::vector<uint32_t> input_data(static_cast<size_t>(input_count));
+    for (uint64_t i = 0; i < input_count; ++i) {
+        input_data[static_cast<size_t>(i)] =
+            static_cast<uint32_t>(i) * 17u + 101u;
+    }
 
     std::array<uint32_t, 4> params = {3u, 5u, 7u, 11u};
     if (kind == ProbeKind::Memory) params[0] = stride;
 
     const uint32_t output_count = kind == ProbeKind::Shared ? result.workgroups : kElementCount;
+    result.input_elements = input_count;
+    result.output_elements = output_count;
     Buffer input = create_buffer(ctx, input_data.size() * sizeof(uint32_t), input_data.data());
     Buffer output = create_buffer(ctx, output_count * sizeof(uint32_t));
     Buffer parameter = create_buffer(ctx, params.size() * sizeof(uint32_t), params.data());
@@ -638,6 +649,7 @@ ProbeResult run_probe(Context& ctx,
         kind,
         static_cast<const uint32_t*>(input.mapped),
         static_cast<const uint32_t*>(output.mapped),
+        input_count,
         stride
     );
 
@@ -671,7 +683,7 @@ std::string make_report(const Context& ctx, int thermal_status,
     std::ostringstream out;
     out << std::fixed << std::setprecision(6);
     out << "{\n"
-        << "  \"schema\": \"a840-ondevice-vulkan-lab-v2\",\n"
+        << "  \"schema\": \"a840-ondevice-vulkan-lab-v3\",\n"
         << "  \"target\": {\n"
         << "    \"expected_gpu\": \"Adreno 840\",\n"
         << "    \"device_name\": " << json_quote(p.deviceName) << ",\n"
@@ -705,6 +717,10 @@ std::string make_report(const Context& ctx, int thermal_status,
             << "      \"workgroup_size\": [" << kLocalSize << ", 1, 1],\n"
             << "      \"workgroups\": " << r.workgroups << ",\n"
             << "      \"stride\": " << r.stride << ",\n"
+            << "      \"input_elements\": " << r.input_elements << ",\n"
+            << "      \"output_elements\": " << r.output_elements << ",\n"
+            << "      \"input_bytes\": " << r.input_elements * sizeof(uint32_t) << ",\n"
+            << "      \"output_bytes\": " << r.output_elements * sizeof(uint32_t) << ",\n"
             << "      \"pipeline_build_ms\": " << r.pipeline_build_ms << ",\n"
             << "      \"gpu_time_ms\": {\"min\": " << r.gpu_min_ms
             << ", \"p50\": " << r.gpu_p50_ms
@@ -732,7 +748,7 @@ std::string make_report(const Context& ctx, int thermal_status,
 
 std::string write_error(const std::string& message, const std::string& path) {
     std::string report =
-        "{\n  \"schema\": \"a840-ondevice-vulkan-lab-v2\",\n  \"status\": \"error\",\n  \"error\": " + json_quote(message) + "\n}\n";
+        "{\n  \"schema\": \"a840-ondevice-vulkan-lab-v3\",\n  \"status\": \"error\",\n  \"error\": " + json_quote(message) + "\n}\n";
     if (!path.empty()) {
         std::ofstream file(path);
         if (file) file << report;

@@ -26,18 +26,24 @@ def make_report(*, driver_name="Turnip", turnip=True, thermal=0, thermal_end=Non
     )
     for shader, stride in specs:
         base = 0.20 + stride * 0.002
+        input_elements = 65536 * stride if shader == "memory_stride_probe" else 65536
+        output_elements = 1024 if shader == "shared_reduce_probe" else 65536
         results.append({
             "shader": shader,
             "workgroup_size": [64, 1, 1],
             "workgroups": 1024,
             "stride": stride,
+            "input_elements": input_elements,
+            "output_elements": output_elements,
+            "input_bytes": input_elements * 4,
+            "output_bytes": output_elements * 4,
             "pipeline_build_ms": 1.1 * scale,
             "gpu_time_ms": {"min": base * 0.8 * scale, "p50": base * scale, "p95": base * 1.1 * scale},
             "host_submit_wait_p50_ms": base * 1.5 * scale,
             "correctness": "pass",
         })
     return {
-        "schema": "a840-ondevice-vulkan-lab-v2",
+        "schema": "a840-ondevice-vulkan-lab-v3",
         "target": {
             "expected_gpu": "Adreno 840",
             "device_name": "Adreno (TM) 840",
@@ -173,6 +179,27 @@ class A840AndroidABTests(unittest.TestCase):
             with self.assertRaisesRegex(MODULE.AndroidABError, "device mismatch"):
                 MODULE.evaluate(base, cand, candidate_id="other-device", workload_id="shader-lab")
 
+
+    def test_a840_android_ab_rejects_buffer_shape_mismatch(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            base = self._write_group(root, "base", [make_report() for _ in range(3)])
+            changed = make_report()
+            memory_stride_four = changed["results"][3]
+            memory_stride_four["input_elements"] = 65536
+            memory_stride_four["input_bytes"] = 65536 * 4
+            candidate = self._write_group(root, "candidate", [changed for _ in range(3)])
+            with self.assertRaisesRegex(MODULE.AndroidABError, "buffer layout differs"):
+                MODULE.evaluate(base, candidate, candidate_id="bad-stride-buffer", workload_id="shader-lab")
+
+    def test_android_lab_allocates_full_input_span_for_strided_reads(self):
+        native = (
+            ROOT / "performance/a840-forge/android-lab/app/src/main/cpp/a840_vulkan_lab.cpp"
+        ).read_text(encoding="utf-8")
+        self.assertIn("static_cast<uint64_t>(kElementCount) * stride", native)
+        self.assertIn("source < input_elements", native)
+        self.assertIn('"input_elements"', native)
+        self.assertIn('"input_bytes"', native)
 
     def test_android_lab_cmake_links_resolved_native_libraries(self):
         cmake_path = ROOT / "performance/a840-forge/android-lab/app/src/main/cpp/CMakeLists.txt"

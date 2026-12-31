@@ -11,8 +11,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
-SCHEMA = "a840-ondevice-vulkan-lab-v2"
-OUTPUT_SCHEMA = "a840-android-lab-ab-v2"
+SCHEMA = "a840-ondevice-vulkan-lab-v3"
+OUTPUT_SCHEMA = "a840-android-lab-ab-v3"
 MIN_RUNS = 3
 BOOTSTRAP_SAMPLES = 10000
 
@@ -70,6 +70,14 @@ def _load(path: Path) -> dict[str, Any]:
             raise AndroidABError(f"{path}: results[{index}].stride is invalid")
         if result.get("correctness") != "pass":
             raise AndroidABError(f"{path}: {name} stride={stride} did not pass CPU correctness")
+        for field in ("input_elements", "output_elements", "input_bytes", "output_bytes"):
+            value = result.get(field)
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise AndroidABError(f"{path}: {name} stride={stride} has invalid {field}")
+        if result["input_bytes"] != result["input_elements"] * 4:
+            raise AndroidABError(f"{path}: {name} stride={stride} input byte size does not match element count")
+        if result["output_bytes"] != result["output_elements"] * 4:
+            raise AndroidABError(f"{path}: {name} stride={stride} output byte size does not match element count")
         workgroup_size = result.get("workgroup_size")
         workgroups = result.get("workgroups")
         if not isinstance(workgroup_size, list) or len(workgroup_size) != 3 or any(not isinstance(v, int) or v <= 0 for v in workgroup_size):
@@ -179,11 +187,20 @@ def _check_capture_compatibility(
             raise AndroidABError("shader/stride set differs between repeated runs")
     for key in baseline_results:
         signatures = {
-            (tuple(run["results"][key]["workgroup_size"]), run["results"][key]["workgroups"])
+            (
+                tuple(run["results"][key]["workgroup_size"]),
+                run["results"][key]["workgroups"],
+                run["results"][key]["input_elements"],
+                run["results"][key]["output_elements"],
+                run["results"][key]["input_bytes"],
+                run["results"][key]["output_bytes"],
+            )
             for run in all_runs
         }
         if len(signatures) != 1:
-            raise AndroidABError(f"dispatch geometry differs for shader={key[0]} stride={key[1]}")
+            raise AndroidABError(
+                f"dispatch geometry or buffer layout differs for shader={key[0]} stride={key[1]}"
+            )
 
     for b, c in zip(baseline, candidate):
         for phase in ("start", "end"):
