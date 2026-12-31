@@ -47,11 +47,15 @@ if [[ "${A840V2_SAFE_PIPELINE:-0}" == "1" ]]; then
         if [[ "$A840_EXPERIMENT_PROFILE" == "graphics" || "$A840_EXPERIMENT_PROFILE" == "full" ]]; then
             python3 "$FORGE_DIR/apply_a840_graphics_state.py" --mesa-dir "$MESA_DIR"
             python3 "$FORGE_DIR/apply_a840_workload_genome.py" --mesa-dir "$MESA_DIR"
-            python3 "$FORGE_DIR/apply_a840_sage_policy.py" --mesa-dir "$MESA_DIR"
         fi
 
         # Identical opt-in telemetry is present in every profile for fair comparison.
         python3 "$FORGE_DIR/apply_a840_telemetry.py" --mesa-dir "$MESA_DIR"
+
+        # SAGE consumes the existing timestamp history; install it after telemetry.
+        if [[ "$A840_EXPERIMENT_PROFILE" == "graphics" || "$A840_EXPERIMENT_PROFILE" == "full" ]]; then
+            python3 "$FORGE_DIR/apply_a840_sage_policy.py" --mesa-dir "$MESA_DIR"
+        fi
         REQUIRE_A840_OPTIN=(--require-a840-optin)
     else
         REQUIRE_A840_OPTIN=()
