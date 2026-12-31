@@ -33,6 +33,9 @@ void test_cfg_rejects_wrong_phi_input_type();
 void test_cfg_accepts_loop_carried_phi_value();
 void test_cfg_rejects_missing_branch_target();
 void test_cfg_rejects_unreachable_block();
+void test_cfg_accepts_f32_scalar_instructions();
+void test_cfg_rejects_invalid_phi_type();
+void test_cfg_rejects_unexpected_instruction_immediate();
 
 int main() {
  RIFT_RUN(test_cfg_accepts_diamond_with_typed_phi);
@@ -42,6 +45,9 @@ int main() {
  RIFT_RUN(test_cfg_accepts_loop_carried_phi_value);
  RIFT_RUN(test_cfg_rejects_missing_branch_target);
  RIFT_RUN(test_cfg_rejects_unreachable_block);
+ RIFT_RUN(test_cfg_accepts_f32_scalar_instructions);
+ RIFT_RUN(test_cfg_rejects_invalid_phi_type);
+ RIFT_RUN(test_cfg_rejects_unexpected_instruction_immediate);
  RIFT_RUN(test_ir_accepts_valid_ssa);
  RIFT_RUN(test_ir_rejects_use_before_definition);
  RIFT_RUN(test_ir_rejects_duplicate_definition);

@@ -109,6 +109,34 @@ RIFT_TEST(test_cfg_rejects_missing_branch_target) {
     RIFT_CHECK(!rift::ir::verify_cfg(function).empty());
 }
 
+RIFT_TEST(test_cfg_accepts_f32_scalar_instructions) {
+    BasicBlock entry{
+        1U, {},
+        {{1U, Opcode::parameter_f32, kInvalidValue, kInvalidValue, 0U},
+         {2U, Opcode::parameter_f32, kInvalidValue, kInvalidValue, 1U},
+         {3U, Opcode::add_f32, 1U, 2U, 0U},
+         {4U, Opcode::negate_f32, 3U, kInvalidValue, 0U}},
+        {TerminatorKind::return_value, kInvalidBlock, kInvalidBlock,
+         kInvalidBlock, kInvalidValue, 4U},
+        kInvalidBlock, kInvalidBlock};
+    GraphFunction function{
+        "f32_graph", {ValueType::f32, ValueType::f32}, false,
+        ValueType::f32, {std::move(entry)}};
+    RIFT_CHECK(rift::ir::verify_cfg(function).empty());
+}
+
+RIFT_TEST(test_cfg_rejects_invalid_phi_type) {
+    GraphFunction function = make_diamond();
+    function.blocks[3].phis[0].type = static_cast<ValueType>(0xffU);
+    RIFT_CHECK(!rift::ir::verify_cfg(function).empty());
+}
+
+RIFT_TEST(test_cfg_rejects_unexpected_instruction_immediate) {
+    GraphFunction function = make_diamond();
+    function.blocks[3].instructions[0].immediate = 7U;
+    RIFT_CHECK(!rift::ir::verify_cfg(function).empty());
+}
+
 RIFT_TEST(test_cfg_rejects_unreachable_block) {
     GraphFunction function = make_diamond();
     function.blocks.push_back(BasicBlock{

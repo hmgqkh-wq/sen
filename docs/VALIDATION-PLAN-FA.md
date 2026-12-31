@@ -5,6 +5,7 @@
 2. Static checks: هشدارهای Clang به‌صورت خطا، clang-tidy در مرحلهٔ بعد.
 3. Memory/UB: ASan و UBSan در Host؛ libFuzzer seeded برای validator و lowering.
 4. IR semantics: تست واحد برای verifier، folding، DCE و موارد مرزی overflow؛ برای f32 حفظ signed-zero و عدم تغییر توالی عملیات.
+5. CFG semantics: diamond، loop-carried phi، predecessor consistency، dominance، reachability و branch target/type validation.
 5. Lowering correctness: تست fixtureهای u32/bool/f32 SPIR-V، evaluator مستقل و verifier روی خروجی RIFT؛ مقایسهٔ before/after optimizer روی ۱۰٬۰۰۰ ورودی f32.
 6. Parser robustness: fuzz corpus شامل حداقل یک ماژول Vulkan compute معتبر با helper scalar؛ mutation روی ورودی معتبر و نامعتبر. Header ID bound پیش از validator محدود می‌شود و آزمون regression مقدار بزرگ را رد می‌کند.
 7. Vulkan conformance: آزمون‌های Vulkan CTS به‌صورت تدریجی با گسترش Frontend؛ اجرای همهٔ CTS شرط نسخهٔ کامل است.

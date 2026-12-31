@@ -32,6 +32,9 @@ IR از نوع SSA با نوع‌های u32، bool و f32 است. عملیات �
 
 **محدودیت عمدی:** signed/64-bit integer، float غیر از f32 scalar محدود، vector، pointer، memory, atomic, barrier, subgroup و CFG چندبخشی هنوز پشتیبانی نمی‌شوند. اضافه‌کردن این‌ها به‌ویژه memory/control flow نیازمند effect model و semantics دقیق است؛ CSE/DCE فعلی فقط برای دستورهای pure صحیح است.
 
+## مدل CFG و SSA چندبخشی
+ساختار جداگانهٔ GraphFunction شامل basic blockها، phi nodeها و terminatorهای branch/conditional-branch/return است. `verify_cfg` predecessorها، reachability، تطابق دقیق ورودی‌های phi با predecessorها، یکتایی SSA ID، نوع operand و dominance را بررسی می‌کند؛ loop-carried phi نیز در تست پوشش دارد. این مدل هنوز از مسیر SPIR-V importer جداست و هیچ optimizer خطی روی آن اجرا نمی‌شود.
+
 ## قرارداد شناور f32
 فقط binary32 scalar وارد IR می‌شود و بیت‌های مقدار بدون reinterpretation عددی در Immediate ذخیره می‌شوند. `OpFAdd`، `OpFSub`، `OpFMul` و `OpFNegate` به opcodeهای مستقل نگاشت می‌شوند. تا زمان مدل‌کردن Float Controls، denormal، NaN، rounding و precision decorations، هیچ تبدیل جبری روی این دستورها مجاز نیست.
 

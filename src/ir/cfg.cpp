@@ -18,6 +18,16 @@ struct Definition final {
     bool is_phi{false};
 };
 
+bool valid_value_type(const ValueType type) noexcept {
+    switch (type) {
+    case ValueType::u32:
+    case ValueType::boolean:
+    case ValueType::f32:
+        return true;
+    }
+    return false;
+}
+
 bool instruction_type(const Opcode opcode, ValueType& type) noexcept {
     switch (opcode) {
     case Opcode::parameter_u32:
@@ -76,6 +86,14 @@ std::vector<CfgDiagnostic> verify_cfg(const GraphFunction& function) {
 
     if (function.name.empty()) {
         report(kInvalidBlock, 0U, "function name is empty");
+    }
+    for (std::size_t index = 0U; index < function.parameters.size(); ++index) {
+        if (!valid_value_type(function.parameters[index])) {
+            report(kInvalidBlock, index, "function signature contains an invalid parameter type");
+        }
+    }
+    if (!function.returns_void && !valid_value_type(function.return_type)) {
+        report(kInvalidBlock, 0U, "function signature contains an invalid return type");
     }
     if (function.blocks.empty()) {
         report(kInvalidBlock, 0U, "CFG has no entry block");
@@ -317,6 +335,9 @@ std::vector<CfgDiagnostic> verify_cfg(const GraphFunction& function) {
         for (std::size_t phi_index = 0U;
              phi_index < block.phis.size(); ++phi_index) {
             const PhiNode& phi = block.phis[phi_index];
+            if (!valid_value_type(phi.type)) {
+                report(block.id, phi_index, "phi node has an invalid value type");
+            }
             define_value(phi.result, phi.type, block_index, phi_index, true);
         }
 
@@ -465,6 +486,13 @@ std::vector<CfgDiagnostic> verify_cfg(const GraphFunction& function) {
             ValueType ignored_result{};
             if (!instruction_type(instruction.opcode, ignored_result)) {
                 continue;
+            }
+
+            if (!is_parameter(instruction.opcode) &&
+                !is_constant(instruction.opcode) &&
+                instruction.immediate != 0U) {
+                report(block.id, instruction_index,
+                       "unexpected immediate value for this opcode");
             }
 
             const auto use = [&](const ValueId value,
