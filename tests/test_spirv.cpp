@@ -54,7 +54,7 @@ RIFT_TEST(test_spirv_validates_and_summarizes_minimal_compute_module) {
  RIFT_CHECK(entry.name=="main");
  RIFT_CHECK(entry.interface_ids.empty());
  RIFT_CHECK(entry.workgroup_size.present);
- RIFT_CHECK(!entry.workgroup_size.uses_specialization_ids);
+ RIFT_CHECK(!entry.workgroup_size.uses_id_operands);
  RIFT_CHECK(entry.workgroup_size.x==1U);
  RIFT_CHECK(entry.workgroup_size.y==1U);
  RIFT_CHECK(entry.workgroup_size.z==1U);
