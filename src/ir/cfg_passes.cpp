@@ -27,6 +27,12 @@ bool is_parameter(const Opcode opcode) noexcept {
            opcode == Opcode::parameter_f32;
 }
 
+bool is_constant(const Opcode opcode) noexcept {
+    return opcode == Opcode::constant_u32 ||
+           opcode == Opcode::constant_bool ||
+           opcode == Opcode::constant_f32;
+}
+
 struct ConstantValue final {
     ValueType type{ValueType::u32};
     std::uint32_t bits{0U};
