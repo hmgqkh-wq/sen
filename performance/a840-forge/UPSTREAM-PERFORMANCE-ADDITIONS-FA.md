@@ -48,3 +48,8 @@ Device-level A/B is still required for game-specific performance conclusions.
   0xffff44050A31. The upstream A840 tiled-GEMM result (101 to 285 GFLOPS) is
   not a measurement of this driver; shader size, register pressure and compile
   latency must be checked on actual games.
+
+- Enables linear work-item dispatch only for exact A840 compute shaders that
+  use shared memory and do not require quad derivative groups. This is distinct
+  from linearizing workgroup raster order. The upstream A840 GEMM timing is
+  external research, not a measurement of this Turnip build or the phone.

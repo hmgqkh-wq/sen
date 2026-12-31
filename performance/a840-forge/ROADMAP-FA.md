@@ -89,3 +89,10 @@
 - این گزینه فقط در حلقه‌هایی اثر دارد که NIR آن‌ها را واجد شرایط aggressive unroll بداند؛ هدف، بازکردن حلقه‌های با trip-count معلوم و بارهای load غیرمستقیم است تا latency بارگذاری‌ها هم‌پوشانی پیدا کند.
 - پچ پژوهشی A8xx برای GEMM تایل‌شدهٔ 2304×1024×1024 روی A840، ۱۰۱ به ۲۸۵ GFLOPS با خروجی یکسان گزارش می‌کند. این عدد متعلق به بنچمارک نویسنده است، نه OnePlus 15 یا بازی Vulkan.
 - ریسک اصلی افزایش اندازهٔ shader، فشار رجیستر، هزینهٔ کامپایل و عبور از instruction-cache است؛ باید روی shaderهای واقعی و صحنه‌های ثابت بررسی شود و در صورت افزایش stutter یا shader compile latency حذف گردد.
+
+### 1.13 A840 shared-memory compute work-item ordering
+
+- برای شناسهٔ دقیق 0xffff44050A31، shaderهای Compute دارای shared memory که derivative group آن‌ها QUADS نیست، به ترتیب work-item خطی منتقل می‌شوند؛ مسیرهای LINEAR موجود حفظ می‌شوند و shaderهای بدون shared memory یا با QUADS دست‌نخورده می‌مانند.
+- این تغییر ترتیب invocationها درون Workgroup را عوض می‌کند؛ با linear کردن raster order خود Workgroupها متفاوت است و می‌تواند با آن candidate مستقل باشد.
+- پچ پژوهشی A8xx برای یک GEMM تایل‌شدهٔ 1024×1024 با local size برابر 16×16، زمان 20.48 به 18.11 ms را گزارش کرده است. این benchmark از محیط نویسنده است، نه اندازه‌گیری Turnip یا OnePlus 15.
+- محافظت QUADS برای حفظ semantics مشتق‌گیری لازم است. اثر روی بازی‌ها باید جداگانه با صحنه‌های compute-heavy و مقایسهٔ frame-time سنجیده شود.
