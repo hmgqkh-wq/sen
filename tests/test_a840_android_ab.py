@@ -198,7 +198,7 @@ class A840AndroidABTests(unittest.TestCase):
             ROOT / "performance/a840-forge/android-lab/app/src/main/cpp/a840_vulkan_lab.cpp"
         ).read_text(encoding="utf-8")
         self.assertIn("static_cast<uint64_t>(kElementCount) * stride", native)
-        self.assertIn("source < input_elements", native)
+        self.assertIn("if (source >= input_elements) return false;", native)
         self.assertIn('"input_elements"', native)
         self.assertIn('"input_bytes"', native)
 

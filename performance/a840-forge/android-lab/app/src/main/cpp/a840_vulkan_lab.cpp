@@ -739,7 +739,7 @@ std::string make_report(const Context& ctx, int thermal_status,
                    : "Non-Turnip system driver detected; these timings are not evidence of FORGE Turnip performance"
            ) << ",\n"
         << "    \"timing_note\": \"GPU timestamps measure the single compute dispatch; host submit/wait time is reported separately.\",\n"
-        << "    \"correctness_note\": \"Selected output elements are checked against CPU reference calculations.\",\n"
+        << "    \"correctness_note\": \"Every output element is checked against CPU reference calculations.\",\n"
         << "    \"thermal_note\": \"Compare captures only at similar thermal status and ambient/device state.\"\n"
         << "  }\n"
         << "}\n";
