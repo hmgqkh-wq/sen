@@ -36,6 +36,7 @@ add_library(rift_core STATIC
  src/ir/ir.cpp
  src/ir/passes.cpp
  src/ir/cfg.cpp
+ src/ir/cfg_passes.cpp
  src/platform/kgsl_probe.cpp
 )
 add_library(RIFT::Core ALIAS rift_core)

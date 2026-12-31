@@ -36,6 +36,8 @@ void test_cfg_rejects_unreachable_block();
 void test_cfg_accepts_f32_scalar_instructions();
 void test_cfg_rejects_invalid_phi_type();
 void test_cfg_rejects_unexpected_instruction_immediate();
+void test_cfg_dce_removes_dead_instructions_and_unused_phi();
+void test_cfg_dce_preserves_signature_and_rejects_invalid_input_atomically();
 
 
 void test_spirv_cfg_lowers_diamond_and_typed_phi();
@@ -58,6 +60,8 @@ int main() {
  RIFT_RUN(test_cfg_accepts_f32_scalar_instructions);
  RIFT_RUN(test_cfg_rejects_invalid_phi_type);
  RIFT_RUN(test_cfg_rejects_unexpected_instruction_immediate);
+ RIFT_RUN(test_cfg_dce_removes_dead_instructions_and_unused_phi);
+ RIFT_RUN(test_cfg_dce_preserves_signature_and_rejects_invalid_input_atomically);
  RIFT_RUN(test_ir_accepts_valid_ssa);
  RIFT_RUN(test_ir_rejects_use_before_definition);
  RIFT_RUN(test_ir_rejects_duplicate_definition);

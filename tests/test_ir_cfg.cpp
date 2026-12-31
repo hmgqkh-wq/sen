@@ -1,6 +1,7 @@
 #include "test_support.hpp"
 
 #include "rift/ir/cfg.hpp"
+#include "rift/ir/cfg_passes.hpp"
 
 #include <utility>
 #include <vector>
@@ -135,6 +136,54 @@ RIFT_TEST(test_cfg_rejects_unexpected_instruction_immediate) {
     GraphFunction function = make_diamond();
     function.blocks[3].instructions[0].immediate = 7U;
     RIFT_CHECK(!rift::ir::verify_cfg(function).empty());
+}
+
+RIFT_TEST(test_cfg_dce_removes_dead_instructions_and_unused_phi) {
+    GraphFunction function = make_diamond();
+    function.blocks[1].instructions.push_back(
+        {17U, Opcode::add_u32, 10U, 13U, 0U});
+    function.blocks[3].phis.push_back(
+        {18U, ValueType::u32, {{2U, 13U}, {3U, 14U}}});
+    function.blocks[3].instructions.push_back(
+        {19U, Opcode::multiply_u32, 10U, 15U, 0U});
+
+    RIFT_CHECK(rift::ir::verify_cfg(function).empty());
+    rift::ir::CfgOptimizationStats stats;
+    std::vector<rift::ir::CfgDiagnostic> diagnostics;
+    RIFT_CHECK(rift::ir::eliminate_dead_values(function, stats, diagnostics));
+    RIFT_CHECK(diagnostics.empty());
+    RIFT_CHECK(stats.instructions_removed == 2U);
+    RIFT_CHECK(stats.phis_removed == 1U);
+    RIFT_CHECK(function.blocks[1].instructions.size() == 1U);
+    RIFT_CHECK(function.blocks[3].phis.size() == 1U);
+    RIFT_CHECK(function.blocks[3].instructions.size() == 1U);
+    RIFT_CHECK(rift::ir::verify_cfg(function).empty());
+}
+
+RIFT_TEST(test_cfg_dce_preserves_signature_and_rejects_invalid_input_atomically) {
+    GraphFunction function = make_diamond();
+    function.blocks[1].instructions.push_back(
+        {17U, Opcode::add_u32, 10U, 13U, 0U});
+    const std::size_t original_parameters = function.parameters.size();
+    const std::size_t original_left_instructions =
+        function.blocks[1].instructions.size();
+
+    rift::ir::CfgOptimizationStats stats;
+    std::vector<rift::ir::CfgDiagnostic> diagnostics;
+    RIFT_CHECK(rift::ir::eliminate_dead_values(function, stats, diagnostics));
+    RIFT_CHECK(function.parameters.size() == original_parameters);
+    RIFT_CHECK(function.blocks[0].instructions.size() == 2U);
+
+    GraphFunction invalid = make_diamond();
+    invalid.blocks[3].phis[0].incoming.pop_back();
+    const GraphFunction before = invalid;
+    diagnostics.clear();
+    RIFT_CHECK(!rift::ir::eliminate_dead_values(invalid, stats, diagnostics));
+    RIFT_CHECK(!diagnostics.empty());
+    RIFT_CHECK(invalid.blocks[3].phis[0].incoming.size() ==
+               before.blocks[3].phis[0].incoming.size());
+    RIFT_CHECK(invalid.blocks[1].instructions.size() ==
+               original_left_instructions);
 }
 
 RIFT_TEST(test_cfg_rejects_unreachable_block) {
