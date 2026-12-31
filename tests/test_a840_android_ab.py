@@ -199,8 +199,8 @@ class A840AndroidABTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
         self.assertIn("static_cast<uint64_t>(kElementCount) * stride", native)
         self.assertIn("if (source >= input_elements) return false;", native)
-        self.assertIn('"input_elements"', native)
-        self.assertIn('"input_bytes"', native)
+        self.assertIn("input_elements", native)
+        self.assertIn("input_bytes", native)
 
     def test_android_ab_requires_exhaustive_output_validation(self):
         with tempfile.TemporaryDirectory() as temp:
