@@ -25,7 +25,7 @@ IR از نوع SSA با نوع‌های u32، bool و f32 است. عملیات �
 - validate_module ماژول را با target environment برابر Vulkan 1.4 اعتبارسنجی و capabilities، entry points، interface IDs و workgroup size را reflect می‌کند.
 - lower_scalar_function یک تابع نام‌دار را انتخاب می‌کند و زیرمجموعهٔ pure scalar روی u32/bool/f32 را از یک basic block به IR پایین می‌آورد.
 - پشتیبانی: function parameters، constants، OpIAdd، OpISub، OpIMul، bitwise ops، OpIEqual، OpULessThan، boolean ops، OpSelect، OpFAdd، OpFSub، OpFMul، OpFNegate و terminatorهای ساده.
-- IDهای SPIR-V به‌عنوان IDهای SSA نگه‌داری می‌شوند. Constants فقط در محل اولین استفاده materialize می‌شوند.
+- IDهای SPIR-V به‌عنوان IDهای SSA نگه‌داری می‌شوند. Constants به entry block منتقل می‌شوند تا dominance برای تمام استفاده‌ها برقرار باشد؛ incomingهای phi پس از parse کامل resolve می‌شوند تا تعریف‌های back-edge هم پوشش داده شوند.
 - IR خروجی با rift::ir::verify اعتبارسنجی می‌شود.
 - هر دستور پشتیبانی‌نشده با diagnostic رد می‌شود و خروجی ناقص برگردانده نمی‌شود.
 - ID bound هدر پیش از validator به سقف ایمنی سیاستی ۱٬۰۴۸٬۵۷۶ محدود است تا ماژول با IDهای پراکنده و بسیار بزرگ باعث تخصیص حافظهٔ نامتناسب نشود.
@@ -33,7 +33,9 @@ IR از نوع SSA با نوع‌های u32، bool و f32 است. عملیات �
 **محدودیت عمدی:** signed/64-bit integer، float غیر از f32 scalar محدود، vector، pointer، memory, atomic, barrier, subgroup و CFG چندبخشی هنوز پشتیبانی نمی‌شوند. اضافه‌کردن این‌ها به‌ویژه memory/control flow نیازمند effect model و semantics دقیق است؛ CSE/DCE فعلی فقط برای دستورهای pure صحیح است.
 
 ## مدل CFG و SSA چندبخشی
-ساختار جداگانهٔ GraphFunction شامل basic blockها، phi nodeها و terminatorهای branch/conditional-branch/return است. `verify_cfg` predecessorها، reachability، تطابق دقیق ورودی‌های phi با predecessorها، یکتایی SSA ID، نوع operand و dominance را بررسی می‌کند؛ loop-carried phi نیز در تست پوشش دارد. این مدل هنوز از مسیر SPIR-V importer جداست و هیچ optimizer خطی روی آن اجرا نمی‌شود.
+`GraphFunction` شامل basic blockها، phi nodeها و terminatorهای branch/conditional-branch/return است. `verify_cfg` predecessorها، reachability، تطابق دقیق ورودی‌های phi با predecessorها، یکتایی SSA ID، نوع operand و dominance را بررسی می‌کند؛ loop-carried phi هم در importer و evaluator پوشش تست دارد.
+
+`eliminate_dead_values` یک pass گرافی مستقل است: از شرط شاخه‌ها و مقادیر بازگشتی به عقب حرکت می‌کند، dependencies را دنبال می‌کند و incomingهای phi را روی predecessor edge مربوطه علامت می‌زند. پارامترهای تابع را برای حفظ signature نگه می‌دارد. pass قبل و بعد از تغییر verifier را اجرا و روی شکست، ورودی را بدون mutation نگه می‌دارد. این pass فقط به‌دلیل pure بودن تمام opcodeهای فعلی مجاز است؛ با اضافه‌شدن memory/effect باید effect model تعریف شود. optimizer خطی `Function` روی `GraphFunction` اجرا نمی‌شود.
 
 ## قرارداد شناور f32
 فقط binary32 scalar وارد IR می‌شود و بیت‌های مقدار بدون reinterpretation عددی در Immediate ذخیره می‌شوند. `OpFAdd`، `OpFSub`، `OpFMul` و `OpFNegate` به opcodeهای مستقل نگاشت می‌شوند. تا زمان مدل‌کردن Float Controls، denormal، NaN، rounding و precision decorations، هیچ تبدیل جبری روی این دستورها مجاز نیست.

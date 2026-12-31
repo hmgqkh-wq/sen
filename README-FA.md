@@ -7,17 +7,17 @@ RIFT با هدف ساخت یک پیاده‌سازی مستقل Vulkan برای 
 ## وضعیت فعلی
 
 - [x] شاخهٔ مستقل با درخت فایل پاک از A8xx ایجاد شد.
-- [x] هستهٔ IR از نوع SSA با نوع‌های u32 و bool و پارامترهای تابع اضافه شد.
+- [x] هستهٔ IR از نوع SSA با نوع‌های u32، bool و f32 و پارامترهای تابع اضافه شد.
 - [x] Verifier نوعی و بهینه‌ساز scalar شامل constant folding، algebraic simplification، CSE و DCE اضافه شد.
 - [x] آزمون‌های تفاضلی با seed ثابت برای هم‌ارزی optimizer اضافه شدند: ۲۰٬۰۰۰ ورودی u32 و ۱۰٬۰۰۰ ورودی f32.
 - [x] صف رخداد SPSC کم‌هزینه و آزمون هم‌زمانی اضافه شد.
 - [x] SPIRV-Tools و SPIRV-Headers با commitهای دقیق برای Host و Android اضافه شدند.
 - [x] اعتبارسنجی SPIR-V با قواعد Vulkan 1.4 و reflection برای capability، entry point و workgroup size.
-- [x] SPIR-V-to-SSA importer محدود: توابع تک-basic-block و pure scalar روی u32/bool و subset محدود f32؛ دستورهای پشتیبانی‌نشده fail-closed می‌شوند.
-- [x] CI میزبان با Clang، ASan/UBSan، ۲۶ سناریوی تست و fuzzing seeded برای validator و lowering.
+- [x] دو مسیر مستقل SPIR-V lowering: مسیر خطی تک-basic-block و مسیر CFG برای branch/selection/loop/phi در scalar subset.
+- [x] CFG verifier با reachability، dominance و بررسی edge-useهای phi؛ CFG DCE با حفظ signature و fail-atomic.
 - [x] ساخت کتابخانه‌های استاتیک ARM64 برای Android از طریق NDK.
 - [x] اپ امکان‌سنجی اولیهٔ بازکردن /dev/kgsl-3d0 ساخته شده است.
-- [ ] lowering برای float/vector/pointer، memory effects و control flow؛ نیازمند گسترش semantics و IR پیش از بهینه‌سازی.
+- [ ] lowering برای vector/pointer، memory effects، OpSwitch، function calls و control flowهای پیچیده‌تر؛ نیازمند گسترش semantics و IR.
 - [ ] دسترسی واقعی ioctlهای KGSL و ارسال فرمان روی OnePlus 15؛ هنوز روی گوشی تأیید نشده است.
 - [ ] Vulkan Frontend/ICD، command/resource/sync runtime و Backend اختصاصی A840؛ هنوز پیاده‌سازی نشده‌اند.
 
@@ -26,7 +26,7 @@ RIFT با هدف ساخت یک پیاده‌سازی مستقل Vulkan برای 
 - include/rift و src: هستهٔ C++20 مستقل.
 - include/rift/spirv و src/spirv: اعتبارسنجی، reflection و lowering محدود SPIR-V.
 - app/kgsl-probe: اپ Android/ARM64 برای سنجش بازشدن پایه‌ای node دستگاه KGSL؛ بدون Vulkan Device و بدون GPU submission.
-- tests/fuzz-corpus: ماژول‌های compute معتبر u32 و f32 به‌عنوان seed برای fuzzing ورودی‌های معتبر.
+- tests/fuzz-corpus: چهار seed معتبر برای scalar integer، scalar binary32، CFG diamond و CFG loop؛ Fuzzer هم validator و هم lowering خطی/گرافی را صدا می‌زند.
 - tests: تست‌های IR، optimizer، SPIR-V، lowering، SPSC و امکان‌سنجی پلتفرم.
 - docs: معماری، محدودیت‌های Android و معیارهای پذیرش.
 - .github/workflows/rift-ci.yml: ساخت و آزمون Host و ARM64 در GitHub Actions.
@@ -62,13 +62,13 @@ SPIRV-Tools برای parser/validator و API رسمی استفاده می‌شو
 
 تابع rift::spirv::validate_module ماژول را در محیط Vulkan 1.4 اعتبارسنجی می‌کند و header، capabilityها، entry pointها، interface IDها و workgroup size را گزارش می‌دهد.
 
-تابع rift::spirv::lower_scalar_function(words, name) پس از اعتبارسنجی کامل ماژول، تابعی را با نام OpName یا OpEntryPoint پیدا می‌کند و زیرمجموعهٔ محدود pure scalar را به rift::ir::Function تبدیل می‌کند. در نسخهٔ فعلی: پارامتر و ثابت u32/bool/f32، OpIAdd، OpISub، OpIMul، bitwise ops، OpIEqual، OpULessThan، boolean logic، OpSelect و عملیات scalar محدود OpFAdd/OpFSub/OpFMul/OpFNegate روی binary32 در یک basic block پشتیبانی می‌شوند. IDهای SPIR-V به‌عنوان SSA ID حفظ می‌شوند و IR خروجی از verifier داخلی عبور می‌کند.
+تابع `rift::spirv::lower_scalar_function(words, name)` پس از اعتبارسنجی کامل ماژول، تابعی را با نام OpName یا OpEntryPoint پیدا می‌کند و زیرمجموعهٔ pure scalar را در یک basic block به `rift::ir::Function` تبدیل می‌کند. تابع `rift::spirv::lower_scalar_cfg_function(words, name)` همان subset scalar را به `GraphFunction` با branch، conditional branch، selection/loop merge، `OpPhi` و return terminatorها تبدیل می‌کند. هر دو مسیر IDهای SPIR-V را حفظ می‌کنند و verifier مربوط به IR را اجرا می‌کنند.
 
-هر opcode خارج از این subset، چند basic block، حافظه، pointer، vector و float غیر از binary32 scalar رد می‌شود و هیچ IR ناقصی برگردانده نمی‌شود. مقادیر f32 به‌صورت raw IEEE-754 binary32 نگه‌داری می‌شوند؛ بهینه‌ساز فعلاً آن‌ها را fold، reassociate، contract یا CSE نمی‌کند و فقط DCE مجاز است. برای جلوگیری از مصرف غیرعادی حافظه، ID bound هدر SPIR-V پیش از ورود به validator به سقف سیاستی ۱٬۰۴۸٬۵۷۶ محدود شده است. این importer هنوز shader compiler کامل نیست و بهینه‌سازی تصویر یا GPU code generation انجام نمی‌دهد.
+هر opcode خارج از subset پشتیبانی‌شده، OpSwitch، حافظه، pointer، vector، call و float غیر از binary32 scalar رد می‌شود و هیچ IR ناقصی برگردانده نمی‌شود. CFG فعلی تمام بلوک‌های تابع را reachable می‌خواهد. مقادیر f32 به‌صورت raw IEEE-754 binary32 نگه‌داری می‌شوند؛ optimization شناور فقط DCE است و folding/reassociation/contraction/CSE انجام نمی‌شود. CFG DCE فقط روی دستورهای pure فعلی اجرا می‌شود و به‌صورت edge-aware مصرف‌کننده‌های phi را دنبال می‌کند. برای جلوگیری از مصرف غیرعادی حافظه، ID bound هدر SPIR-V پیش از validator به سقف سیاستی ۱٬۰۴۸٬۵۷۶ محدود شده است. این هنوز shader compiler کامل یا GPU code generator نیست.
 
 ## معنای IR فعلی
 
-IR تک‌تعریفی SSA است. محاسبات u32 با wrap پیمانه‌ای 2^32 تعریف شده‌اند. Booleanهای پارامتر در مرز تابع باید canonical و برابر صفر یا یک باشند. همهٔ Opcodeهای فعلی pure هستند؛ Load/Store، atomic، barrier و اثرات حافظه هنوز مدل نشده‌اند. برای f32 scalar، ترتیب عملیات حفظ می‌شود و بهینه‌ساز فقط دستورهای بلااستفاده را حذف می‌کند. تا زمان تعریف alias/effect ordering، اجرای CSE و DCE روی دستورهای دارای side-effect ممنوع است.
+IR تک‌تعریفی SSA است. `Function` برای یک basic block و `GraphFunction` برای چند basic block، edge و phi node استفاده می‌شود. محاسبات u32 با wrap پیمانه‌ای 2^32 تعریف شده‌اند. Booleanهای پارامتر در مرز تابع باید canonical و برابر صفر یا یک باشند. همهٔ opcodeهای فعلی pure هستند؛ Load/Store، atomic، barrier و اثرات حافظه هنوز مدل نشده‌اند. `eliminate_dead_values(GraphFunction&)` حذف کد مردهٔ گرافی را با دنبال‌کردن phi edgeها انجام می‌دهد؛ بهینه‌ساز خطی روی GraphFunction اجرا نمی‌شود.
 
 ## آزمون دسترسی KGSL روی گوشی
 

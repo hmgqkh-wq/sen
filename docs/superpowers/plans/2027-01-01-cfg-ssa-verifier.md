@@ -1,6 +1,6 @@
 # RIFT CFG / SSA verifier implementation plan
 
-**Goal:** Add a typed, dominance-checked graph IR for branches, loops and phi nodes without changing the existing linear scalar optimizer.
+**Goal:** Add a typed, dominance-checked graph IR for branches, loops and phi nodes, a dedicated SPIR-V CFG lowering path, and a first edge-aware DCE pass without changing the existing linear scalar optimizer.
 
 **Architecture:** Keep the existing linear Function unchanged. Add GraphFunction, BasicBlock, PhiNode and Terminator in a separate cfg.hpp; verify_cfg computes predecessors, reachability and dominator sets and validates each SSA use.
 
@@ -23,4 +23,6 @@
 3. Implement iterative dominator computation.
 4. Add SSA definition collection, type checks, phi-edge availability and terminator operand checks.
 5. Run Host CI with ASan/UBSan and seeded SPIR-V fuzzing; fix all failures before marking the milestone complete.
-6. Only after verifier success, add SPIR-V branch/phi lowering in a separate follow-up.
+6. Add SPIR-V branch/phi lowering in a separate API, preserving loop back-edge values by resolving phi operands after full parse.
+7. Add edge-aware CFG DCE; keep function parameter nodes for ABI stability and trace phi operands only when the phi result is live.
+8. Validate semantics with an independent test evaluator executing diamond and loop CFGs before/after DCE.
