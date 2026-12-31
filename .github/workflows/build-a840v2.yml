@@ -73,7 +73,7 @@ jobs:
       WORK_ROOT: ${{ github.workspace }}/turnip_workdir
       MESA_SOURCE_DIR: ${{ github.workspace }}/turnip_workdir/mesa
       ANDROID_NDK_ROOT: ${{ github.workspace }}/turnip_workdir/android-ndk-r29
-A840_BUILD_DIR: ${{ github.workspace }}/turnip_workdir/build-a840v2-${{ github.event_name == 'push' && 'gen8-universal-plus' || inputs.variant }}-${{ github.event_name == 'push' && 'full' || inputs.a840_experiment_profile }}-${{ github.event_name == 'push' && 'false' || inputs.a840_ubo_coalesce_64 }}-${{ github.event_name == 'push' && 'true' || inputs.a840_gmem_maximize }}-${{ github.event_name == 'push' && 'true' || inputs.a840_gmem_lifetime_alias }}
+      A840_BUILD_DIR: ${{ github.workspace }}/turnip_workdir/build-a840v2-${{ github.event_name == 'push' && 'gen8-universal-plus' || inputs.variant }}-${{ github.event_name == 'push' && 'full' || inputs.a840_experiment_profile }}-${{ github.event_name == 'push' && 'false' || inputs.a840_ubo_coalesce_64 }}-${{ github.event_name == 'push' && 'true' || inputs.a840_gmem_maximize }}-${{ github.event_name == 'push' && 'true' || inputs.a840_gmem_lifetime_alias }}
       A840_OUTPUT_DIR: ${{ github.workspace }}/turnip_workdir/out
 
     steps:
