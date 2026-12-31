@@ -17,7 +17,7 @@ RIFT با هدف ساخت یک پیاده‌سازی مستقل Vulkan برای 
 - [x] SPIR-V emitter برای بازتولید ماژول Vulkan 1.4 از GraphFunction و اعتبارسنجی مجدد خروجی.
 - [x] CFG verifier با reachability، dominance و بررسی edge-useهای phi؛ CFG DCE با حفظ signature و fail-atomic.
 - [x] ساخت کتابخانه‌های استاتیک ARM64 برای Android از طریق NDK.
-- [x] APK امکان‌سنجی KGSL v2: بازکردن /dev/kgsl-3d0 و یک ioctl خواندنی برای دریافت DEVICE_INFO.
+- [x] APK امکان‌سنجی KGSL v3: خواندن DEVICE_INFO، تلاش context خالی Vulkan با flagهای لازم و lifecycle تخصیص/آزادسازی buffer چهارکیلوبایتی.
 - [ ] lowering برای vector/pointer، memory effects، function calls و control flowهای پیچیده‌تر؛ نیازمند گسترش semantics و IR.
 - [ ] دسترسی واقعی ioctlهای KGSL و ارسال فرمان روی OnePlus 15؛ هنوز روی گوشی تأیید نشده است.
 - [ ] Vulkan Frontend/ICD، command/resource/sync runtime و Backend اختصاصی A840؛ هنوز پیاده‌سازی نشده‌اند.

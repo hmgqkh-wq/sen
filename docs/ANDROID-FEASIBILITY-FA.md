@@ -3,30 +3,30 @@
 ## واقعیت‌های عملیاتی
 
 - APK عادی نمی‌تواند درایور Vulkan سراسری سیستم را جایگزین کند.
-- بارگذاری درایور سفارشی فقط در صورتی ممکن است که خود میزبان/لانچر مسیر بارگذاری آن را فراهم کند.
-- یک APK مستقل نمی‌تواند به‌طور عمومی کد خود را در فرایند GameHub یا بازی دیگری تزریق کند.
-- دسترسی اپ عادی به `/dev/kgsl-3d0` وابسته به مالکیت، mode bits و SELinux policy همان Firmware است؛ از روی مدل گوشی قابل استنتاج نیست.
-- باز شدن node به معنی مجاز بودن تمام ioctlها یا امکان ارسال کار GPU نیست.
+- بارگذاری درایور سفارشی فقط وقتی ممکن است که میزبان/لانچر مسیر بارگذاری را فراهم کند.
+- دسترسی اپ عادی به /dev/kgsl-3d0 وابسته به permission و SELinux همان firmware است.
+- بازشدن node یا خواندن DEVICE_INFO به معنی اجازهٔ context creation، تخصیص حافظه یا ارسال فرمان نیست.
 
-## Probe v0.1
+## Probe v3
 
-`RIFT KGSL Feasibility Probe` فقط یک `open(O_RDWR | O_CLOEXEC)` و سپس `close()` انجام می‌دهد. نتیجه به وضعیت‌های زیر طبقه‌بندی می‌شود:
+APK فعلی روی arm64-v8a این مراحل محدود را انجام می‌دهد:
 
-- `accessible`: فایل دستگاه باز شد.
-- `permission_denied`: سیستم `EACCES` یا `EPERM` برگرداند.
-- `not_found`: node وجود ندارد.
-- `io_error`: خطای دیگری رخ داد.
-- `unsupported_platform`: این نسخه روی Android اجرا نمی‌شود.
+1. بازکردن /dev/kgsl-3d0.
+2. خواندن KGSL_PROP_DEVICE_INFO و تلاش اختیاری برای خواندن نسخهٔ درایور.
+3. تلاش برای ساخت یک context خالی از نوع Vulkan با flagهای KGSL_CONTEXT_PREAMBLE و KGSL_CONTEXT_NO_GMEM_ALLOC و بلافاصله destroy کردن آن.
+4. تخصیص یک buffer با اندازهٔ ۴ KiB از طریق allocation ID و آزادسازی همان ID.
+5. بستن file descriptor.
 
-این Probe هیچ ioctl، `mmap`، context creation، GPU submission یا Vulkan call انجام نمی‌دهد. این طراحی عمداً محدود است تا دسترسی پایه بدون ریسک تغییر وضعیت GPU معلوم شود.
+دو flag context مطابق قرارداد UAPI در KGSLهای جدید Adreno هستند. برخی پیاده‌سازی‌ها ساخت context را بدون PREAMBLE و NO_GMEM_ALLOC رد می‌کنند؛ موفقیت این مرحله همچنان باید روی firmware واقعی اندازه‌گیری شود. این context هیچ command buffer دریافت نمی‌کند.
 
-## تفسیر نتایج
+## محدودهٔ ایمنی و تفسیر
 
-- اگر `accessible` باشد، فقط امکان دسترسی فایل از UID برنامه ثابت شده است. مرحلهٔ بعد بررسی UAPI و ioctlهای غیرمخرب/مستند است.
-- اگر `permission_denied` باشد، مسیر اجرای مستقیم KGSL در همان UID عادی مسدود است. این نتیجه نباید با امکان استفاده از Vulkan Driver سفارشی توسط سازوکار لانچر اشتباه گرفته شود.
-- اگر `not_found` باشد، مسیر node در Firmware مورد انتظار در دسترس نیست یا نام آن متفاوت است؛ قبل از هر پیاده‌سازی باید مسیر واقعی و مستند پیدا شود.
-- اگر `io_error` باشد، errno خام برای تشخیص لازم است.
+- هیچ mmap، نوشتن در حافظه، ارسال command buffer یا Vulkan Instance/Device creation انجام نمی‌شود.
+- نتیجهٔ context و حافظه به‌صورت مستقل ثبت می‌شود؛ lifecycle_complete فقط وقتی true است که هر دو مرحلهٔ create/destroy یا alloc/free متناظر موفق باشند.
+- اگر destroy یا free شکست بخورد، errno و ID مرتبط در JSON حفظ می‌شود. بستن descriptor پایان عملیات است، اما failure در مرحلهٔ destroy/free همچنان در گزارش شکست lifecycle باقی می‌ماند.
+- موفقیت هر دو lifecycle فقط اجازهٔ همین عملیات محدود را برای UID اپ ثابت می‌کند؛ command submission، Vulkan ICD loading یا اجرای بازی را ثابت نمی‌کند.
+- GMEM base/size صرفاً metadata برگشتی از KGSL است و معادل Vulkan heap قابل تخصیص یا tile-memory heap نیست.
 
-## عدم وابستگی
+## وابستگی
 
-Probe و ابزارهای گزارش‌گیری به Root، Shizuku، ADB یا لاگ‌گیری خارجی نیاز ندارند. گزارش داخل اپ ساخته و از Android Sharesheet قابل ارسال/ذخیره است.
+Probe به Root، Shizuku، ADB یا لاگ‌گیری خارجی نیاز ندارد. گزارش JSON داخل اپ تولید و از Android Sharesheet قابل اشتراک است. ساخت موفق APK در CI، جایگزین اجرای آن روی OnePlus 15 نیست.

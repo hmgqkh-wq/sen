@@ -1,42 +1,37 @@
 # RIFT KGSL Feasibility Probe
 
-The Android probe is a diagnostic app for the RIFT A840 development project.
-It is not a Vulkan driver, Vulkan ICD, renderer, or performance benchmark.
+This arm64-v8a Android app performs a bounded KGSL resource-lifecycle check.
+It is a diagnostic only, not a Vulkan ICD, renderer, or performance benchmark.
 
-## Version 0.2.0
+## Probe v3 operations
 
-On arm64-v8a Android, the native probe:
+1. Open /dev/kgsl-3d0 with O_RDWR | O_CLOEXEC.
+2. Read KGSL_PROP_DEVICE_INFO and optionally query the KGSL version.
+3. Create one empty context tagged as Vulkan, with KGSL_CONTEXT_PREAMBLE
+   and KGSL_CONTEXT_NO_GMEM_ALLOC, then destroy it immediately.
+4. Allocate one 4 KiB GPU-memory object using the allocation-ID UAPI, capture
+   the returned metadata, and free it by allocation ID.
+5. Close the device descriptor.
 
-1. Opens `/dev/kgsl-3d0` with `O_RDWR | O_CLOEXEC`.
-2. Issues the read-only `IOCTL_KGSL_DEVICE_GETPROPERTY` request for
-   `KGSL_PROP_DEVICE_INFO`.
-3. Closes the file descriptor and returns a small JSON report.
+The report separates context creation/destruction from memory allocation/free.
+The context flags reflect the KGSL UAPI contract used by current Adreno kernels;
+they do not request GPU command execution. Kernel implementations and firmware
+branches can differ, so actual operation success must be measured on-device.
 
-The report includes device ID, chip ID, GPU ID, MMU state, and GMEM metadata
-when the kernel driver allows the query. It distinguishes node-open failures
-from unsupported ioctls and other query errors.
+## Strict limits
 
-## Safety and scope
+The probe does not mmap or write the allocation, submit command buffers, create
+a Vulkan instance/device, or load a graphics driver. A successful context and
+memory lifecycle proves only that these bounded KGSL operations are allowed to
+this app process. It does not prove command submission, synchronization,
+Vulkan ICD loading, or in-game performance.
 
-The probe does not create a KGSL GPU context, allocate GPU memory, submit
-command buffers, create a Vulkan instance/device, or load a graphics driver.
-A successful device-info query establishes only that this diagnostic ioctl
-is available to the app process. It does not establish that RIFT can execute
-GPU work or that a custom driver can be loaded by a target game host.
+CI success means only that the APK compiled. The phone must run the probe to
+provide hardware evidence.
 
-The APK is arm64-v8a only. Its device-side result must be collected from the
-target phone; a successful CI build is not hardware validation.
+## JSON schema
 
-## Report schema
-
-The JSON schema is `rift-kgsl-feasibility-v2`.
-
-- `node_opened`: whether the KGSL device node was opened.
-- `device_info_available`: whether the device-info ioctl succeeded.
-- `device_id`, `chip_id`, `gpu_id`: fields returned by the kernel UAPI.
-- `mmu_enabled`: the kernel-reported MMU flag.
-- `gmem_gpu_baseaddr`, `gmem_size_bytes`: kernel-reported GMEM metadata.
-- `status`, `errno`: outcome and OS error information.
-
-No FPS, rendering correctness, GPU command execution, or Vulkan support is
-measured by this probe.
+rift-kgsl-feasibility-v3 includes node/device info, an optional driver version,
+context flags and context lifecycle status, and the 4 KiB allocation lifecycle.
+GPU command submission, memory mapping/writes, Vulkan instance creation, and
+Vulkan device creation are explicitly reported as false.

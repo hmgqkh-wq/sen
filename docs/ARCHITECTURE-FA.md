@@ -44,7 +44,7 @@ IR از نوع SSA با نوع‌های u32، bool و f32 است. عملیات �
 فقط binary32 scalar وارد IR می‌شود و بیت‌های مقدار بدون reinterpretation عددی در Immediate ذخیره می‌شوند. `OpFAdd`، `OpFSub`، `OpFMul` و `OpFNegate` به opcodeهای مستقل نگاشت می‌شوند. تا زمان مدل‌کردن Float Controls، denormal، NaN، rounding و precision decorations، هیچ تبدیل جبری روی این دستورها مجاز نیست.
 
 ## مسیر سخت‌افزار
-KGSL یک Backend هدف است، نه فرض قطعی. Probe v2 بازکردن node و یک ioctl خواندنی DEVICE_INFO را بررسی می‌کند و شناسه‌ها و اندازهٔ گزارش‌شدهٔ GMEM را برمی‌گرداند. این query نه حافظه تخصیص می‌دهد و نه command می‌فرستد؛ موفقیت آن هیچ‌یک از قابلیت‌های context creation، mmap، synchronization یا submission را ثابت نمی‌کند. هر مرحلهٔ بعدی نیازمند تأیید جداگانهٔ UAPI، SELinux و permissionهای همان firmware است.
+KGSL یک Backend هدف است، نه فرض قطعی. Probe v3 بازکردن node، query مشخصات، ساخت/حذف یک context خالی Vulkan با flagهای PREAMBLE و NO_GMEM_ALLOC و تخصیص/آزادسازی buffer ۴ KiB را می‌سنجد. هیچ mmap، write، submission یا Vulkan Instance/Device انجام نمی‌شود. نتیجهٔ هر مرحله مستقل ثبت می‌شود و موفقیت این مراحل به معنی پشتیبانی از command submission یا اجرای workload نیست. هر مرحلهٔ بعدی نیازمند تأیید جداگانهٔ UAPI، SELinux و permissionهای همان firmware است.
 
 ## حافظه Tile/HPM
 قابل تخصیص بودن حافظهٔ داخلی باید از خود Runtime/Driver کشف شود. ظرفیت، alignment، extension و محدودهٔ اعتبار داده به‌صورت ثابت فرض نمی‌شود.
