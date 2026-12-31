@@ -1,0 +1,126 @@
+from __future__ import annotations
+
+import importlib.util
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "performance/a840-forge/a840_android_ab.py"
+SPEC = importlib.util.spec_from_file_location("a840_android_ab", SCRIPT)
+MODULE = importlib.util.module_from_spec(SPEC)
+assert SPEC and SPEC.loader
+SPEC.loader.exec_module(MODULE)
+
+
+def make_report(*, driver_name="Turnip", turnip=True, thermal=0, scale=1.0):
+    results = []
+    specs = (
+        ("affine_lsr_probe", 1),
+        ("divergent_loop_probe", 1),
+        ("memory_stride_probe", 1),
+        ("memory_stride_probe", 4),
+        ("memory_stride_probe", 16),
+        ("shared_reduce_probe", 1),
+    )
+    for shader, stride in specs:
+        base = 0.20 + stride * 0.002
+        results.append({
+            "shader": shader,
+            "workgroup_size": [64, 1, 1],
+            "workgroups": 1024,
+            "stride": stride,
+            "pipeline_build_ms": 1.1 * scale,
+            "gpu_time_ms": {"min": base * 0.8 * scale, "p50": base * scale, "p95": base * 1.1 * scale},
+            "host_submit_wait_p50_ms": base * 1.5 * scale,
+            "correctness": "pass",
+        })
+    return {
+        "schema": "a840-ondevice-vulkan-lab-v1",
+        "target": {
+            "expected_gpu": "Adreno 840",
+            "device_name": "Adreno (TM) 840",
+            "vendor_id": 20803,
+            "vulkan_device_id": 1234,
+            "vulkan_api": "1.4.370",
+            "driver_name": driver_name,
+            "driver_info": "Mesa test build",
+            "driver_id": 13 if turnip else 0,
+            "turnip_detected": turnip,
+        },
+        "capture": {
+            "warmup_runs": 5,
+            "measured_runs": 40,
+            "global_invocations": 65536,
+            "workgroup_size": 64,
+            "timestamp_valid_bits": 64,
+            "timestamp_period_ns": 1.0,
+            "thermal_status_start": thermal,
+        },
+        "results": results,
+        "interpretation": {"status": "device_measured"},
+    }
+
+
+class A840AndroidABTests(unittest.TestCase):
+    def _write_group(self, root: Path, prefix: str, reports: list[dict]):
+        paths = []
+        for i, report in enumerate(reports):
+            path = root / f"{prefix}-{i}.json"
+            path.write_text(json.dumps(report), encoding="utf-8")
+            paths.append(path)
+        return paths
+
+    def test_repeated_turnip_candidate_gain_is_validated(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            base = self._write_group(root, "base", [make_report(scale=1.0) for _ in range(3)])
+            cand = self._write_group(root, "cand", [make_report(scale=0.8) for _ in range(3)])
+            result = MODULE.evaluate(base, cand, candidate_id="compute-v2", workload_id="shader-lab")
+            self.assertEqual(result["decision"]["status"], "validated_turnip_gpu_gain")
+            self.assertTrue(result["turnip_provenance"]["candidate_may_be_attributed_to_turnip"])
+            self.assertGreater(result["aggregate"]["median_of_shader_p95_speedups"], 1.2)
+            metric = result["metrics_by_shader"]["affine_lsr_probe:stride=1"]
+            self.assertIn("baseline_pipeline_build_median_ms", metric)
+            self.assertIn("candidate_host_submit_wait_median_ms", metric)
+
+    def test_non_turnip_system_driver_is_never_attributed_to_forge(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            base = self._write_group(root, "base", [make_report(driver_name="Turnip") for _ in range(3)])
+            cand = self._write_group(root, "cand", [make_report(driver_name="Qualcomm", turnip=False, scale=0.5) for _ in range(3)])
+            result = MODULE.evaluate(base, cand, candidate_id="system", workload_id="shader-lab")
+            self.assertEqual(result["decision"]["status"], "system_driver_only")
+            self.assertFalse(result["turnip_provenance"]["candidate_may_be_attributed_to_turnip"])
+
+    def test_rejects_incorrect_output_and_thermal_mismatch(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            base_reports = [make_report() for _ in range(3)]
+            bad = make_report()
+            bad["results"][0]["correctness"] = "fail"
+            cand_reports = [make_report(), bad, make_report()]
+            base = self._write_group(root, "base", base_reports)
+            cand = self._write_group(root, "cand", cand_reports)
+            with self.assertRaisesRegex(MODULE.AndroidABError, "did not pass CPU correctness"):
+                MODULE.evaluate(base, cand, candidate_id="bad", workload_id="shader-lab")
+
+            cand_reports = [make_report(thermal=4) for _ in range(3)]
+            cand = self._write_group(root, "hot", cand_reports)
+            with self.assertRaisesRegex(MODULE.AndroidABError, "thermal states differ"):
+                MODULE.evaluate(base, cand, candidate_id="hot", workload_id="shader-lab")
+
+    def test_rejects_device_and_capture_configuration_mismatch(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            base = self._write_group(root, "base", [make_report() for _ in range(3)])
+            changed = make_report()
+            changed["target"]["vulkan_device_id"] = 5678
+            cand = self._write_group(root, "cand", [changed for _ in range(3)])
+            with self.assertRaisesRegex(MODULE.AndroidABError, "device mismatch"):
+                MODULE.evaluate(base, cand, candidate_id="other-device", workload_id="shader-lab")
+
+
+if __name__ == "__main__":
+    unittest.main()

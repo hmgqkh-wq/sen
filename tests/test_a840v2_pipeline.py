@@ -284,5 +284,16 @@ class A840v2PipelineTests(unittest.TestCase):
         self.assertIn("gradle --no-daemon --stacktrace", workflow)
         self.assertIn("REQUIRED_ENTRY_POINTS", assets)
 
+
+    def test_android_lab_ab_evaluator_guards_turnip_provenance(self):
+        evaluator = (ROOT / "performance/a840-forge/a840_android_ab.py").read_text()
+        tests = (ROOT / "tests/test_a840_android_ab.py").read_text()
+        self.assertIn("validated_turnip_gpu_gain", evaluator)
+        self.assertIn("system_driver_only", evaluator)
+        self.assertIn("thermal states differ", evaluator)
+        self.assertIn("baseline_pipeline_build_median_ms", evaluator)
+        self.assertIn("candidate_host_submit_wait_median_ms", evaluator)
+        self.assertIn("test_non_turnip_system_driver_is_never_attributed_to_forge", tests)
+
 if __name__ == "__main__":
     unittest.main()

@@ -110,3 +110,18 @@ python3 performance/a840-forge/a840_autotune.py evaluate \
   --candidate-id compute --workload-id ctr-nitro-track-01 \
   --output compute-result.json
 ```
+
+
+## مقایسهٔ A/B داده‌های آزمایشگاه Android
+
+خروجی JSON برنامهٔ Android را با ابزار `a840_android_ab.py` مقایسه کن. حداقل سه گزارش مستقل برای baseline و سه گزارش برای candidate لازم است. ابزار شناسهٔ دستگاه، پیکربندی Dispatch، وضعیت حرارتی، صحت خروجی و نام درایور را کنترل می‌کند:
+
+```bash
+python3 performance/a840-forge/a840_android_ab.py evaluate \
+  --baseline baseline-1.json --baseline baseline-2.json --baseline baseline-3.json \
+  --candidate candidate-1.json --candidate candidate-2.json --candidate candidate-3.json \
+  --candidate-id compute-profile --workload-id adreno840-shaderlab \
+  --output android-ab-result.json
+```
+
+نتیجه فقط وقتی به Turnip نسبت داده می‌شود که Vulkan در گروه candidate نام درایور Turnip را گزارش کند. نتایج درایور سیستم جداگانه علامت می‌خورند.

@@ -8,6 +8,8 @@ on:
       - ".github/workflows/a840-shader-lab.yml"
       - "performance/a840-forge/spirv_profile.py"
       - "performance/a840-forge/prepare_a840_shader_assets.py"
+      - "performance/a840-forge/a840_android_ab.py"
+      - "tests/test_a840_android_ab.py"
       - "performance/a840-forge/android-lab/**"
       - "tests/test_a840_spirv_profile.py"
       - "tests/test_prepare_a840_shader_assets.py"

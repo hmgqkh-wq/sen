@@ -26,3 +26,16 @@ workflow با نام A840 Shader Laboratory ابتدا Rust-GPU را کامپا�
 GPU timestamp از query pool و timestampPeriod همان دستگاه به میلی‌ثانیه تبدیل می‌شود. queue family بدون timestamp support رد می‌شود. زمان host submit/wait معیار زمان GPU نیست. این benchmarkهای محاسباتی نیز معادل FPS بازی یا تمام workloadهای گرافیکی نیستند.
 
 برای مقایسهٔ نسخه‌های درایور، اجراها را در وضعیت حرارتی مشابه، با تنظیمات یکسان و به ترتیب متناوب انجام بده. فقط وقتی driver_name واقعاً Turnip را نشان می‌دهد می‌توان نتیجه را به‌عنوان دادهٔ اجرای Turnip علامت زد.
+
+
+## مقایسهٔ A/B روی گزارش‌های APK
+
+سه اجرای baseline و سه اجرای candidate را در وضعیت حرارتی مشابه ذخیره کن. سپس اجرا کن:
+
+    python3 performance/a840-forge/a840_android_ab.py evaluate \
+      --baseline baseline-1.json --baseline baseline-2.json --baseline baseline-3.json \
+      --candidate candidate-1.json --candidate candidate-2.json --candidate candidate-3.json \
+      --candidate-id candidate-name --workload-id adreno840-lab \
+      --output android-ab-result.json
+
+این ابزار فقط گزارش‌هایی را می‌پذیرد که صحت محاسباتشان pass شده باشد، دستگاه و تنظیمات workload یکسان باشند و وضعیت حرارتی جفت‌ها نزدیک بماند. زمان ساخت Pipeline و زمان host submit/wait نیز جداگانه گزارش می‌شود، اما معیار پذیرش سود GPU فقط GPU timestamp است. اگر driver_name خروجی Vulkan شامل Turnip نباشد، نتیجه به‌عنوان system-driver-only مشخص می‌شود و به FORGE نسبت داده نمی‌شود.
