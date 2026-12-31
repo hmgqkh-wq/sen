@@ -925,7 +925,7 @@ std::string make_report(const Context& ctx, int thermal_status,
     std::ostringstream out;
     out << std::fixed << std::setprecision(6);
     out << "{\n"
-        << "  \"schema\": \"a840-ondevice-vulkan-lab-v4\",\n"
+        << "  \"schema\": \"a840-ondevice-vulkan-lab-v5\",\n"
         << "  \"target\": {\n"
         << "    \"expected_gpu\": \"Adreno 840\",\n"
         << "    \"device_name\": " << json_quote(p.deviceName) << ",\n"
@@ -994,7 +994,7 @@ std::string make_report(const Context& ctx, int thermal_status,
 
 std::string write_error(const std::string& message, const std::string& path) {
     std::string report =
-        "{\n  \"schema\": \"a840-ondevice-vulkan-lab-v4\",\n  \"status\": \"error\",\n  \"error\": " + json_quote(message) + "\n}\n";
+        "{\n  \"schema\": \"a840-ondevice-vulkan-lab-v5\",\n  \"status\": \"error\",\n  \"error\": " + json_quote(message) + "\n}\n";
     if (!path.empty()) {
         std::ofstream file(path);
         if (file) file << report;

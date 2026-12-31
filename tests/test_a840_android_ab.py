@@ -44,7 +44,7 @@ def make_report(*, driver_name="Turnip", turnip=True, thermal=0, thermal_end=Non
             "correctness": "pass",
         })
     return {
-        "schema": "a840-ondevice-vulkan-lab-v4",
+        "schema": "a840-ondevice-vulkan-lab-v5",
         "target": {
             "expected_gpu": "Adreno 840",
             "device_name": "Adreno (TM) 840",
@@ -55,6 +55,9 @@ def make_report(*, driver_name="Turnip", turnip=True, thermal=0, thermal_end=Non
             "driver_info": "Mesa test build",
             "driver_id": 13 if turnip else 0,
             "turnip_detected": turnip,
+            "loader_source": "adrenotools_custom_driver" if turnip else "android_system_loader",
+            "requested_driver": "Mesa Turnip (custom)" if turnip else "Android system driver",
+            "custom_driver_sha256": ("a" * 64) if turnip else "",
         },
         "capture": {
             "warmup_runs": 5,
@@ -93,6 +96,42 @@ class A840AndroidABTests(unittest.TestCase):
             metric = result["metrics_by_shader"]["affine_lsr_probe:stride=1"]
             self.assertIn("baseline_pipeline_build_median_ms", metric)
             self.assertIn("candidate_host_submit_wait_median_ms", metric)
+
+    def test_v5_rejects_turnip_without_custom_loader_provenance(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            baseline_reports = [make_report() for _ in range(3)]
+            baseline_reports[1]["target"]["loader_source"] = "android_system_loader"
+            baseline = self._write_group(root, "base", baseline_reports)
+            candidate = self._write_group(root, "candidate", [make_report(scale=0.9) for _ in range(3)])
+            with self.assertRaisesRegex(MODULE.AndroidABError, "AdrenoTools custom loader"):
+                MODULE.evaluate(baseline, candidate, candidate_id="bad-loader", workload_id="shader-lab")
+
+    def test_v5_rejects_malformed_custom_driver_hash(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            malformed = make_report()
+            malformed["target"]["custom_driver_sha256"] = "not-a-hash"
+            baseline = self._write_group(root, "base", [malformed for _ in range(3)])
+            candidate = self._write_group(root, "candidate", [make_report(scale=0.9) for _ in range(3)])
+            with self.assertRaisesRegex(MODULE.AndroidABError, "SHA-256"):
+                MODULE.evaluate(baseline, candidate, candidate_id="bad-sha", workload_id="shader-lab")
+
+    def test_legacy_v4_reports_remain_readable(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            legacy = make_report()
+            legacy["schema"] = "a840-ondevice-vulkan-lab-v4"
+            for key in ("loader_source", "requested_driver", "custom_driver_sha256"):
+                legacy["target"].pop(key)
+            baseline = self._write_group(root, "base", [legacy for _ in range(3)])
+            candidate_reports = [dict(legacy) for _ in range(3)]
+            for report in candidate_reports:
+                report["target"] = dict(legacy["target"])
+            candidate = self._write_group(root, "candidate", candidate_reports)
+            result = MODULE.evaluate(baseline, candidate, candidate_id="legacy-v4", workload_id="shader-lab")
+            self.assertEqual(result["decision"]["status"], "turnip_inconclusive")
+            self.assertEqual(result["schema"], "a840-android-lab-ab-v5")
 
     def test_non_turnip_system_driver_is_never_attributed_to_forge(self):
         with tempfile.TemporaryDirectory() as temp:

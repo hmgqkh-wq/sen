@@ -6,13 +6,16 @@ import argparse
 import json
 import math
 import random
+import re
 import statistics
 import sys
 from pathlib import Path
 from typing import Any
 
-SCHEMA = "a840-ondevice-vulkan-lab-v4"
-OUTPUT_SCHEMA = "a840-android-lab-ab-v4"
+SCHEMA = "a840-ondevice-vulkan-lab-v5"
+LEGACY_SCHEMAS = frozenset({"a840-ondevice-vulkan-lab-v4"})
+SUPPORTED_SCHEMAS = LEGACY_SCHEMAS | {SCHEMA}
+OUTPUT_SCHEMA = "a840-android-lab-ab-v5"
 MIN_RUNS = 3
 BOOTSTRAP_SAMPLES = 10000
 
@@ -28,8 +31,10 @@ def _load(path: Path) -> dict[str, Any]:
     except (OSError, json.JSONDecodeError) as exc:
         raise AndroidABError(f"{path}: cannot read JSON report: {exc}") from exc
 
-    if not isinstance(report, dict) or report.get("schema") != SCHEMA:
-        raise AndroidABError(f"{path}: expected schema {SCHEMA!r}")
+    if not isinstance(report, dict) or report.get("schema") not in SUPPORTED_SCHEMAS:
+        raise AndroidABError(
+            f"{path}: expected one of {sorted(SUPPORTED_SCHEMAS)!r}"
+        )
     if report.get("status") == "error" or report.get("interpretation", {}).get("status") != "device_measured":
         raise AndroidABError(f"{path}: report is not a successful device measurement")
 
@@ -45,6 +50,25 @@ def _load(path: Path) -> dict[str, Any]:
     for key in ("device_name", "vendor_id", "vulkan_device_id", "vulkan_api", "driver_name", "driver_info", "driver_id", "turnip_detected"):
         if key not in target:
             raise AndroidABError(f"{path}: target.{key} is missing")
+
+    if report.get("schema") == SCHEMA:
+        for key in ("loader_source", "requested_driver", "custom_driver_sha256"):
+            if key not in target:
+                raise AndroidABError(f"{path}: v5 target.{key} is missing")
+        if target["turnip_detected"] is True:
+            if target["loader_source"] != "adrenotools_custom_driver":
+                raise AndroidABError(f"{path}: Turnip must come from the AdrenoTools custom loader")
+            if target["requested_driver"] != "Mesa Turnip (custom)":
+                raise AndroidABError(f"{path}: Turnip request provenance is inconsistent")
+            if not isinstance(target["custom_driver_sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", target["custom_driver_sha256"]):
+                raise AndroidABError(f"{path}: custom Turnip SHA-256 is missing or malformed")
+        else:
+            if target["loader_source"] != "android_system_loader":
+                raise AndroidABError(f"{path}: non-Turnip report must identify the Android system loader")
+            if target["requested_driver"] != "Android system driver":
+                raise AndroidABError(f"{path}: system-driver request provenance is inconsistent")
+            if target["custom_driver_sha256"] not in ("", None):
+                raise AndroidABError(f"{path}: system-driver report must not claim a custom driver SHA-256")
     for key in ("warmup_runs", "measured_runs", "global_invocations", "workgroup_size", "timestamp_valid_bits", "timestamp_period_ns", "timestamp_compute_graphics_supported", "thermal_status_start", "thermal_status_end"):
         if key not in capture:
             raise AndroidABError(f"{path}: capture.{key} is missing")
@@ -202,7 +226,10 @@ def _same_target(runs: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _same_group_driver(runs: list[dict[str, Any]], label: str) -> dict[str, Any]:
-    keys = ("driver_name", "driver_info", "driver_id", "turnip_detected")
+    keys = (
+        "driver_name", "driver_info", "driver_id", "turnip_detected",
+        "loader_source", "requested_driver", "custom_driver_sha256",
+    )
     first = runs[0]["target"]
     for run in runs[1:]:
         for key in keys:

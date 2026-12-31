@@ -34,6 +34,7 @@ class A840AndroidLabLoaderTests(unittest.TestCase):
         self.assertIn("ctx.turnip_detected=ctx.use_turnip",cpp)
         self.assertIn("custom_driver_sha256",cpp)
         self.assertIn("adrenotools_custom_driver",cpp)
+        self.assertIn("a840-ondevice-vulkan-lab-v5",cpp)
         self.assertIn("Use imported Turnip",java)
         self.assertIn("Use Qualcomm system driver",java)
 
