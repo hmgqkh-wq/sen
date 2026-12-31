@@ -64,7 +64,7 @@ SPIRV-Tools برای parser/validator و API رسمی استفاده می‌شو
 
 تابع rift::spirv::lower_scalar_function(words, name) پس از اعتبارسنجی کامل ماژول، تابعی را با نام OpName یا OpEntryPoint پیدا می‌کند و زیرمجموعهٔ محدود pure scalar را به rift::ir::Function تبدیل می‌کند. در نسخهٔ فعلی: پارامتر و ثابت u32/bool، OpIAdd، OpISub، OpIMul، bitwise ops، OpIEqual، OpULessThan، boolean logic و OpSelect در یک basic block پشتیبانی می‌شوند. IDهای SPIR-V به‌عنوان SSA ID حفظ می‌شوند و IR خروجی از verifier داخلی عبور می‌کند.
 
-هر opcode خارج از این subset، چند basic block، حافظه، pointer، vector و floating-point رد می‌شود و هیچ IR ناقصی برگردانده نمی‌شود. این importer هنوز shader compiler کامل نیست و بهینه‌سازی تصویر یا GPU code generation انجام نمی‌دهد.
+هر opcode خارج از این subset، چند basic block، حافظه، pointer، vector و floating-point رد می‌شود و هیچ IR ناقصی برگردانده نمی‌شود. برای جلوگیری از مصرف غیرعادی حافظه، ID bound هدر SPIR-V پیش از ورود به validator به سقف سیاستی ۱٬۰۴۸٬۵۷۶ محدود شده است. این importer هنوز shader compiler کامل نیست و بهینه‌سازی تصویر یا GPU code generation انجام نمی‌دهد.
 
 ## معنای IR فعلی
 

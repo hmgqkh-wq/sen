@@ -6,7 +6,7 @@
 3. Memory/UB: ASan و UBSan در Host؛ libFuzzer seeded برای validator و lowering.
 4. IR semantics: تست واحد برای verifier، folding، DCE و موارد مرزی overflow.
 5. Lowering correctness: تست scalar SPIR-V fixture، evaluator مستقل و verifier روی خروجی RIFT.
-6. Parser robustness: fuzz corpus شامل حداقل یک ماژول Vulkan compute معتبر با helper scalar؛ mutation روی ورودی معتبر و نامعتبر.
+6. Parser robustness: fuzz corpus شامل حداقل یک ماژول Vulkan compute معتبر با helper scalar؛ mutation روی ورودی معتبر و نامعتبر. Header ID bound پیش از validator محدود می‌شود و آزمون regression مقدار بزرگ را رد می‌کند.
 7. Vulkan conformance: آزمون‌های Vulkan CTS به‌صورت تدریجی با گسترش Frontend؛ اجرای همهٔ CTS شرط نسخهٔ کامل است.
 8. Device: تست روی OnePlus 15 واقعی؛ گزارش خودکار داخل اپ/درایور.
 9. Performance: A/B در صحنهٔ یکسان، تکرار کافی، اندازه‌گیری پایداری حرارتی و صحت تصویر.

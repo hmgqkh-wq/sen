@@ -1,5 +1,7 @@
 #include "rift/spirv/module.hpp"
 
+#include "limits.hpp"
+
 #include <spirv-tools/libspirv.hpp>
 #include <spirv/unified1/spirv.h>
 
@@ -92,6 +94,20 @@ ModuleReport validate_module(const std::span<const std::uint32_t> words) {
         report.diagnostics.push_back(
             {2U, 0U, "SPIR-V module is empty"});
         return report;
+    }
+
+    // Reject pathological IDs before SPIRV-Tools grows its definition table.
+    // The limit allows up to one million IDs (roughly an 8 MiB pointer table
+    // on a 64-bit host) and is applied equally to normal and byte-swapped input.
+    const detail::HeaderInfo header = detail::inspect_header(words);
+    if (header.recognized) {
+        report.version = header.version;
+        report.id_bound = header.id_bound;
+        if (header.id_bound > detail::kMaxSpirvIdBound) {
+            report.diagnostics.push_back(
+                {2U, 3U, detail::kSpirvIdBoundSafetyMessage});
+            return report;
+        }
     }
 
     const std::vector<std::uint32_t> binary(words.begin(), words.end());

@@ -28,6 +28,7 @@ IR از نوع SSA با نوع‌های u32 و bool است. عملیات فعل�
 - IDهای SPIR-V به‌عنوان IDهای SSA نگه‌داری می‌شوند. Constants فقط در محل اولین استفاده materialize می‌شوند.
 - IR خروجی با rift::ir::verify اعتبارسنجی می‌شود.
 - هر دستور پشتیبانی‌نشده با diagnostic رد می‌شود و خروجی ناقص برگردانده نمی‌شود.
+- ID bound هدر پیش از validator به سقف ایمنی سیاستی ۱٬۰۴۸٬۵۷۶ محدود است تا ماژول با IDهای پراکنده و بسیار بزرگ باعث تخصیص حافظهٔ نامتناسب نشود.
 
 **محدودیت عمدی:** signed/64-bit integer، float، vector، pointer، memory, atomic, barrier, subgroup و CFG چندبخشی هنوز پشتیبانی نمی‌شوند. اضافه‌کردن این‌ها به‌ویژه memory/control flow نیازمند effect model و semantics دقیق است؛ CSE/DCE فعلی فقط برای دستورهای pure صحیح است.
 

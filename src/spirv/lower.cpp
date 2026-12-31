@@ -1,6 +1,7 @@
 #include "rift/spirv/lower.hpp"
 
 #include "rift/ir/passes.hpp"
+#include "limits.hpp"
 
 #include <spirv-tools/libspirv.hpp>
 #include <spirv/unified1/spirv.h>
@@ -92,6 +93,13 @@ LoweringResult lower_scalar_function(
     }
     if (words.empty()) {
         add_diagnostic(result, 0U, "SPIR-V module is empty");
+        return result;
+    }
+
+    const detail::HeaderInfo header = detail::inspect_header(words);
+    if (header.recognized &&
+        header.id_bound > detail::kMaxSpirvIdBound) {
+        add_diagnostic(result, 0U, detail::kSpirvIdBoundSafetyMessage);
         return result;
     }
 
