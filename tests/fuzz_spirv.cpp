@@ -1,5 +1,6 @@
 #include "rift/spirv/module.hpp"
 #include "rift/spirv/lower.hpp"
+#include "rift/spirv/lower_cfg.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -30,6 +31,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
         static_cast<void>(rift::spirv::lower_scalar_function(words, "main"));
         static_cast<void>(rift::spirv::lower_scalar_function(words, "calc"));
         static_cast<void>(rift::spirv::lower_scalar_function(words, "float_calc"));
+        static_cast<void>(rift::spirv::lower_scalar_cfg_function(words, "choose"));
+        static_cast<void>(rift::spirv::lower_scalar_cfg_function(words, "loop"));
     }
     return 0;
 }
