@@ -343,7 +343,7 @@ void initialize(Context& ctx,bool use_turnip,const std::string& native_library_d
     app.applicationVersion = VK_MAKE_VERSION(0, 1, 0);
     app.pEngineName = "A840 FORGE";
     app.engineVersion = VK_MAKE_VERSION(0, 1, 0);
-    app.apiVersion = VK_API_VERSION_1_2;
+    app.apiVersion = VK_API_VERSION_1_3;
 
     VkInstanceCreateInfo instance_info{};
     instance_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
@@ -396,6 +396,15 @@ void initialize(Context& ctx,bool use_turnip,const std::string& native_library_d
         throw std::runtime_error(
             "Adreno 840 with a compute queue supporting Vulkan timestamps was not found. "
             "The app will not benchmark a different GPU as an A840 result."
+        );
+    }
+
+    if (VK_VERSION_MAJOR(ctx.properties.apiVersion) < 1 ||
+        (VK_VERSION_MAJOR(ctx.properties.apiVersion) == 1 &&
+         VK_VERSION_MINOR(ctx.properties.apiVersion) < 3)) {
+        throw std::runtime_error(
+            "The selected Adreno 840 driver reports Vulkan below 1.3. "
+            "This APK uses SPIR-V 1.6 probes and requires Vulkan 1.3 or newer."
         );
     }
 

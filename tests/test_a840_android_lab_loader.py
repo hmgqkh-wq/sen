@@ -7,6 +7,15 @@ APP = ROOT / "performance/a840-forge/android-lab/app"
 
 
 class A840AndroidLabLoaderTests(unittest.TestCase):
+
+    def test_spirv_16_probes_require_vulkan_13(self):
+        cpp=(APP/"src/main/cpp/a840_vulkan_lab.cpp").read_text()
+        workflow=(ROOT/".github/workflows/a840-shader-lab.yml").read_text()
+        self.assertIn("app.apiVersion = VK_API_VERSION_1_3;",cpp)
+        self.assertIn("VK_VERSION_MINOR(ctx.properties.apiVersion) < 3",cpp)
+        self.assertIn("--target spirv-unknown-vulkan1.3",workflow)
+        self.assertIn("spirv-val --target-env vulkan1.3",workflow)
+
     def test_native_loader_is_not_linked_to_system_vulkan(self):
         cmake=(APP/"src/main/cpp/CMakeLists.txt").read_text()
         cpp=(APP/"src/main/cpp/a840_vulkan_lab.cpp").read_text()
