@@ -391,16 +391,6 @@ CfgLoweringResult lower_scalar_cfg_function(
                     return SPV_ERROR_INVALID_DATA;
                 }
 
-                BasicBlock& entry = result.function.blocks.front();
-                if (entry_parameter_count > entry.instructions.size()) {
-                    fail("entry parameter placement is inconsistent");
-                    return SPV_ERROR_INVALID_DATA;
-                }
-                entry.instructions.insert(
-                    entry.instructions.begin() +
-                        static_cast<std::ptrdiff_t>(entry_parameter_count),
-                    pending_constants.begin(), pending_constants.end());
-
                 in_target_function = false;
                 target_completed = !target_failed;
                 return target_failed ? SPV_ERROR_INVALID_DATA : SPV_SUCCESS;
@@ -495,10 +485,12 @@ CfgLoweringResult lower_scalar_cfg_function(
                     ValueId value = 0U;
                     ValueId predecessor = 0U;
                     if (!read_id_operand(instruction, operand, value) ||
-                        !read_id_operand(instruction, operand + 1U, predecessor) ||
-                        !materialize(value) || !lowered_type_is(value, type)) {
+                        !read_id_operand(instruction, operand + 1U, predecessor)) {
                         return SPV_ERROR_INVALID_DATA;
                     }
+                    // Phi operands are edge uses. A back-edge value can be
+                    // defined textually after this header block, so resolve
+                    // its type only after the entire function has been parsed.
                     phi.incoming.push_back(
                         PhiIncoming{static_cast<BlockId>(predecessor), value});
                 }
@@ -747,6 +739,39 @@ CfgLoweringResult lower_scalar_cfg_function(
         result.function = GraphFunction{};
         return result;
     }
+
+    // Resolve phi edge operands only after every block has been parsed.
+    // This is required for loop-carried values whose definitions occur in
+    // later blocks in the module's textual order.
+    for (const BasicBlock& block : result.function.blocks) {
+        for (const PhiNode& phi : block.phis) {
+            for (const PhiIncoming& incoming : phi.incoming) {
+                if (!lowered_types.contains(incoming.value) &&
+                    constants.contains(incoming.value)) {
+                    static_cast<void>(materialize(incoming.value));
+                }
+                if (!lowered_type_is(incoming.value, phi.type)) {
+                    target_failed = true;
+                }
+            }
+        }
+    }
+    if (target_failed) {
+        result.function = GraphFunction{};
+        return result;
+    }
+
+    BasicBlock& entry = result.function.blocks.front();
+    if (entry_parameter_count > entry.instructions.size()) {
+        add_diagnostic(result, instruction_index,
+                       "entry parameter placement is inconsistent");
+        result.function = GraphFunction{};
+        return result;
+    }
+    entry.instructions.insert(
+        entry.instructions.begin() +
+            static_cast<std::ptrdiff_t>(entry_parameter_count),
+        pending_constants.begin(), pending_constants.end());
 
     const std::vector<rift::ir::CfgDiagnostic> verification =
         rift::ir::verify_cfg(result.function);
