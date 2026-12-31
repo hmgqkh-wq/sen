@@ -10,7 +10,7 @@ inline constexpr std::uint32_t kVulkanProbeExpectedValue = 0x0000a840U;
 // Minimal Vulkan 1.1 compute module:
 // one invocation writes kVulkanProbeExpectedValue into a StorageBuffer at
 // descriptor set 0, binding 0. No user shader or application data is executed.
-inline constexpr std::array<std::uint32_t, 87U> kVulkanProbeComputeShader{{
+inline constexpr std::array<std::uint32_t, 86U> kVulkanProbeComputeShader{{
     0x07230203U,
     0x00010300U,
     0x00000000U,
@@ -21,12 +21,11 @@ inline constexpr std::array<std::uint32_t, 87U> kVulkanProbeComputeShader{{
     0x0003000eU,
     0x00000000U,
     0x00000001U,
-    0x0006000fU,
+    0x0005000fU,
     0x00000005U,
     0x00000001U,
     0x6e69616dU,
     0x00000000U,
-    0x00000002U,
     0x00060010U,
     0x00000001U,
     0x00000011U,
