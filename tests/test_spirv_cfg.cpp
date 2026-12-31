@@ -121,7 +121,7 @@ RIFT_TEST(test_spirv_cfg_lowers_diamond_and_typed_phi) {
     if (!lowered.success) {
         for (const auto& diagnostic : lowered.diagnostics) {
             std::cerr << "diamond CFG lowering diagnostic: "
-                      << diagnostic.message << '\\n';
+                      << diagnostic.message << '\n';
         }
     }
     RIFT_CHECK(lowered.success);
@@ -149,7 +149,7 @@ RIFT_TEST(test_spirv_cfg_lowers_loop_carried_phi_and_merges) {
     if (!lowered.success) {
         for (const auto& diagnostic : lowered.diagnostics) {
             std::cerr << "loop CFG lowering diagnostic: "
-                      << diagnostic.message << '\\n';
+                      << diagnostic.message << '\n';
         }
     }
     RIFT_CHECK(lowered.success);
