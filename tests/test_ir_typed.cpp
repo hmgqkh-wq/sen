@@ -1,5 +1,6 @@
 #include "test_support.hpp"
 #include "rift/ir/passes.hpp"
+#include <bit>
 #include <cstdint>
 #include <random>
 #include <unordered_map>
@@ -12,7 +13,9 @@ std::vector<std::uint32_t> run(const Function& f,const std::vector<std::uint32_t
   const auto get=[&values](ValueId id){return values.at(id);};std::uint32_t v=0U;
   switch(i.opcode) {
   case Opcode::parameter_u32:case Opcode::parameter_bool:v=args.at(i.immediate);break;
+  case Opcode::parameter_f32:v=args.at(i.immediate);break;
   case Opcode::constant_u32:case Opcode::constant_bool:v=i.immediate;break;
+  case Opcode::constant_f32:v=i.immediate;break;
   case Opcode::add_u32:v=get(i.src0)+get(i.src1);break;
   case Opcode::subtract_u32:v=get(i.src0)-get(i.src1);break;
   case Opcode::multiply_u32:v=get(i.src0)*get(i.src1);break;
@@ -25,6 +28,10 @@ std::vector<std::uint32_t> run(const Function& f,const std::vector<std::uint32_t
   case Opcode::logical_and:v=(get(i.src0)!=0U&&get(i.src1)!=0U)?1U:0U;break;
   case Opcode::logical_or:v=(get(i.src0)!=0U||get(i.src1)!=0U)?1U:0U;break;
   case Opcode::select_u32:v=get(i.src0)!=0U?get(i.src1):get(i.src2);break;
+  case Opcode::add_f32:v=std::bit_cast<std::uint32_t>(std::bit_cast<float>(get(i.src0))+std::bit_cast<float>(get(i.src1)));break;
+  case Opcode::subtract_f32:v=std::bit_cast<std::uint32_t>(std::bit_cast<float>(get(i.src0))-std::bit_cast<float>(get(i.src1)));break;
+  case Opcode::multiply_f32:v=std::bit_cast<std::uint32_t>(std::bit_cast<float>(get(i.src0))*std::bit_cast<float>(get(i.src1)));break;
+  case Opcode::negate_f32:v=std::bit_cast<std::uint32_t>(-std::bit_cast<float>(get(i.src0)));break;
   }
   values.emplace(i.result,v);
  }
