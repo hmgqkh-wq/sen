@@ -242,16 +242,24 @@ class A840AndroidABTests(unittest.TestCase):
         self.assertIn("for (uint32_t group = 0; group < groups; ++group)", native)
         self.assertIn("correctness_checks", native)
 
-    def test_android_lab_cmake_links_resolved_native_libraries(self):
+    def test_android_lab_uses_selected_dynamic_vulkan_loader(self):
         cmake_path = ROOT / "performance/a840-forge/android-lab/app/src/main/cpp/CMakeLists.txt"
+        cpp_path = ROOT / "performance/a840-forge/android-lab/app/src/main/cpp/a840_vulkan_lab.cpp"
         cmake = cmake_path.read_text(encoding="utf-8")
-        self.assertIn("find_library(VULKAN_LIB vulkan REQUIRED)", cmake)
+        native = cpp_path.read_text(encoding="utf-8")
+        self.assertNotIn("find_library(VULKAN_LIB vulkan REQUIRED)", cmake)
         self.assertIn("find_library(LOG_LIB log REQUIRED)", cmake)
         self.assertIn("find_library(ANDROID_LIB android REQUIRED)", cmake)
         self.assertIn(
-            "target_link_libraries(a840lab PRIVATE ${VULKAN_LIB} ${LOG_LIB} ${ANDROID_LIB})",
+            "target_link_libraries(a840lab PRIVATE adrenotools ${LOG_LIB} ${ANDROID_LIB} ${CMAKE_DL_LIBS})",
             cmake,
         )
+        self.assertIn("VK_NO_PROTOTYPES", native)
+        self.assertIn("adrenotools_open_libvulkan", native)
+        self.assertIn("ADRENOTOOLS_DRIVER_CUSTOM", native)
+        self.assertIn("vkGetInstanceProcAddr", native)
+        self.assertIn("vkGetDeviceProcAddr", native)
+        self.assertIn("A840_JNI_LIBS_DIR", cmake)
         self.assertNotIn("\\${", cmake)
 
     def test_shader_lab_android_sdk_setup_skips_removed_legacy_tools_package(self):
