@@ -18,10 +18,26 @@ RIFT_TEST(test_kgsl_errno_classification) {
                KgslProbeStatus::io_error);
 }
 
+RIFT_TEST(test_kgsl_ioctl_errno_classification) {
+    using rift::platform::KgslProbeStatus;
+    RIFT_CHECK(rift::platform::classify_kgsl_ioctl_errno(ENOTTY) ==
+               KgslProbeStatus::ioctl_unsupported);
+    RIFT_CHECK(rift::platform::classify_kgsl_ioctl_errno(EINVAL) ==
+               KgslProbeStatus::ioctl_unsupported);
+    RIFT_CHECK(rift::platform::classify_kgsl_ioctl_errno(EOPNOTSUPP) ==
+               KgslProbeStatus::ioctl_unsupported);
+    RIFT_CHECK(rift::platform::classify_kgsl_ioctl_errno(EACCES) ==
+               KgslProbeStatus::permission_denied);
+    RIFT_CHECK(rift::platform::classify_kgsl_ioctl_errno(EIO) ==
+               KgslProbeStatus::query_failed);
+}
+
 RIFT_TEST(test_host_probe_does_not_claim_android_access) {
 #if !defined(__ANDROID__)
     const auto result = rift::platform::probe_kgsl_device();
     RIFT_CHECK(result.status ==
                rift::platform::KgslProbeStatus::unsupported_platform);
+    RIFT_CHECK(!result.node_opened);
+    RIFT_CHECK(!result.device_info_valid);
 #endif
 }
