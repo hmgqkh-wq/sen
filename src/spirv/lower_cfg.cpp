@@ -402,11 +402,6 @@ CfgLoweringResult lower_scalar_cfg_function(
                 return SPV_SUCCESS;
             }
 
-            if (saw_label && current_terminated) {
-                fail("instruction appears after the basic block terminator");
-                return SPV_ERROR_INVALID_DATA;
-            }
-
             if (instruction.opcode == SpvOpFunctionParameter) {
                 if (saw_label) {
                     fail("function parameter appears after the first label");
@@ -455,6 +450,11 @@ CfgLoweringResult lower_scalar_cfg_function(
                 current_terminated = false;
                 current_saw_non_phi = false;
                 return SPV_SUCCESS;
+            }
+
+            if (current_terminated) {
+                fail("instruction appears after the basic block terminator");
+                return SPV_ERROR_INVALID_DATA;
             }
 
             if (!saw_label) {
