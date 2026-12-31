@@ -534,7 +534,14 @@ CfgLoweringResult lower_scalar_cfg_function(
                     return SPV_ERROR_INVALID_DATA;
                 }
                 return set_terminator(rift::ir::Terminator{
-                    TerminatorKind::branch, static_cast<BlockId>(target)})
+                    TerminatorKind::branch,
+                    static_cast<BlockId>(target),
+                    rift::ir::kInvalidBlock,
+                    rift::ir::kInvalidBlock,
+                    rift::ir::kInvalidValue,
+                    rift::ir::kInvalidValue,
+                    {},
+                    rift::ir::kInvalidValue})
                     ? SPV_SUCCESS : SPV_ERROR_INVALID_DATA;
             }
 
@@ -555,7 +562,10 @@ CfgLoweringResult lower_scalar_cfg_function(
                     rift::ir::kInvalidBlock,
                     static_cast<BlockId>(true_target),
                     static_cast<BlockId>(false_target),
-                    condition})
+                    condition,
+                    rift::ir::kInvalidValue,
+                    {},
+                    rift::ir::kInvalidValue})
                     ? SPV_SUCCESS : SPV_ERROR_INVALID_DATA;
             }
 
@@ -600,7 +610,14 @@ CfgLoweringResult lower_scalar_cfg_function(
                     return SPV_ERROR_INVALID_DATA;
                 }
                 return set_terminator(rift::ir::Terminator{
-                    TerminatorKind::return_void})
+                    TerminatorKind::return_void,
+                    rift::ir::kInvalidBlock,
+                    rift::ir::kInvalidBlock,
+                    rift::ir::kInvalidBlock,
+                    rift::ir::kInvalidValue,
+                    rift::ir::kInvalidValue,
+                    {},
+                    rift::ir::kInvalidValue})
                     ? SPV_SUCCESS : SPV_ERROR_INVALID_DATA;
             }
 
@@ -621,13 +638,22 @@ CfgLoweringResult lower_scalar_cfg_function(
                     rift::ir::kInvalidBlock,
                     rift::ir::kInvalidBlock,
                     rift::ir::kInvalidValue,
-                    value})
+                    value,
+                    {},
+                    rift::ir::kInvalidValue})
                     ? SPV_SUCCESS : SPV_ERROR_INVALID_DATA;
             }
 
             if (instruction.opcode == SpvOpUnreachable) {
                 return set_terminator(rift::ir::Terminator{
-                    TerminatorKind::unreachable})
+                    TerminatorKind::unreachable,
+                    rift::ir::kInvalidBlock,
+                    rift::ir::kInvalidBlock,
+                    rift::ir::kInvalidBlock,
+                    rift::ir::kInvalidValue,
+                    rift::ir::kInvalidValue,
+                    {},
+                    rift::ir::kInvalidValue})
                     ? SPV_SUCCESS : SPV_ERROR_INVALID_DATA;
             }
 
