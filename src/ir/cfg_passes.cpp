@@ -34,6 +34,7 @@ bool eliminate_dead_values(
     CfgOptimizationStats& stats,
     std::vector<CfgDiagnostic>& diagnostics) {
     diagnostics.clear();
+    stats = CfgOptimizationStats{};
     const std::vector<CfgDiagnostic> initial_diagnostics = verify_cfg(function);
     if (!initial_diagnostics.empty()) {
         diagnostics = initial_diagnostics;
@@ -185,8 +186,7 @@ bool eliminate_dead_values(
     }
 
     function = std::move(candidate);
-    stats.instructions_removed += updated_stats.instructions_removed;
-    stats.phis_removed += updated_stats.phis_removed;
+    stats = updated_stats;
     return true;
 }
 
