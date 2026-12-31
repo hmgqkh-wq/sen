@@ -16,6 +16,7 @@ void test_optimizer_identities_and_randomized_equivalence();
 void test_optimizer_folds_boolean_and_select();
 void test_bool_parameter_zero_one_semantics();
 void test_spirv_validates_and_summarizes_minimal_compute_module();
+void test_spirv_reflects_id_based_local_size_without_resolving_it();
 void test_spirv_rejects_empty_and_malformed_modules();
 int main() {
  RIFT_RUN(test_ir_accepts_valid_ssa);
@@ -35,6 +36,7 @@ int main() {
  RIFT_RUN(test_optimizer_folds_boolean_and_select);
  RIFT_RUN(test_bool_parameter_zero_one_semantics);
  RIFT_RUN(test_spirv_validates_and_summarizes_minimal_compute_module);
+ RIFT_RUN(test_spirv_reflects_id_based_local_size_without_resolving_it);
  RIFT_RUN(test_spirv_rejects_empty_and_malformed_modules);
  std::cout<<"RIFT tests: "<<g_passed_tests<<" passed, "<<g_failed_tests<<" failed\n";
  return g_failed_tests==0?EXIT_SUCCESS:EXIT_FAILURE;

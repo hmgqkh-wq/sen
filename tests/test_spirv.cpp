@@ -6,6 +6,22 @@
 #include <vector>
 
 namespace {
+constexpr std::string_view kComputeShaderWithIdLocalSize = R"(
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %main "main"
+OpExecutionModeId %main LocalSizeId %one %two %three
+%void = OpTypeVoid
+%function = OpTypeFunction %void
+%u32 = OpTypeInt 32 0
+%one = OpConstant %u32 1
+%two = OpConstant %u32 2
+%three = OpConstant %u32 3
+%main = OpFunction %void None %function
+%label = OpLabel
+OpReturn
+OpFunctionEnd
+)";
 constexpr std::string_view kMinimalComputeShader = R"(
 OpCapability Shader
 OpMemoryModel Logical GLSL450
@@ -45,6 +61,25 @@ RIFT_TEST(test_spirv_validates_and_summarizes_minimal_compute_module) {
  RIFT_CHECK(report.capabilities.size()==1U);
  RIFT_CHECK(report.capabilities.front()==1U);
  RIFT_CHECK(report.diagnostics.empty());
+}
+
+RIFT_TEST(test_spirv_reflects_id_based_local_size_without_resolving_it) {
+ spvtools::SpirvTools assembler(SPV_ENV_VULKAN_1_4);
+ std::vector<std::uint32_t> binary;
+ RIFT_CHECK(assembler.Assemble(kComputeShaderWithIdLocalSize.data(),
+                               kComputeShaderWithIdLocalSize.size(), &binary));
+ const auto report=rift::spirv::validate_module(binary);
+ RIFT_CHECK(report.valid);
+ RIFT_CHECK(report.entry_points.size()==1U);
+ const auto& workgroup=report.entry_points.front().workgroup_size;
+ RIFT_CHECK(workgroup.present);
+ RIFT_CHECK(workgroup.uses_id_operands);
+ RIFT_CHECK(workgroup.x_id>0U);
+ RIFT_CHECK(workgroup.y_id>0U);
+ RIFT_CHECK(workgroup.z_id>0U);
+ RIFT_CHECK(workgroup.x==0U);
+ RIFT_CHECK(workgroup.y==0U);
+ RIFT_CHECK(workgroup.z==0U);
 }
 
 RIFT_TEST(test_spirv_rejects_empty_and_malformed_modules) {
