@@ -1,29 +1,88 @@
 cmake_minimum_required(VERSION 3.22)
-project(RIFT_A840 VERSION 0.1.0 LANGUAGES CXX)
+project(RIFT_A840 VERSION 0.2.0 LANGUAGES CXX)
+
+include(FetchContent)
+
 option(RIFT_BUILD_TESTS "Build RIFT host tests" ON)
 option(RIFT_BUILD_TOOLS "Build RIFT host tools" ON)
-add_library(rift_core STATIC src/ir/ir.cpp src/ir/passes.cpp src/platform/kgsl_probe.cpp)
+
+set(SPIRV_HEADERS_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
+set(SPIRV_HEADERS_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(
+ spirv_headers
+ GIT_REPOSITORY https://github.com/KhronosGroup/SPIRV-Headers.git
+ GIT_TAG ce4f29cd5a7b810166292fcf2bb0f7fb9918c60e
+ GIT_SHALLOW FALSE
+)
+FetchContent_MakeAvailable(spirv_headers)
+
+set(SPIRV-Headers_SOURCE_DIR "${spirv_headers_SOURCE_DIR}")
+set(SPIRV_TOOLS_BUILD_STATIC ON CACHE BOOL "" FORCE)
+set(SPIRV_SKIP_EXECUTABLES ON CACHE BOOL "" FORCE)
+set(SPIRV_SKIP_TESTS ON CACHE BOOL "" FORCE)
+set(SPIRV_WERROR OFF CACHE BOOL "" FORCE)
+set(SPIRV_CHECK_CONTEXT OFF CACHE BOOL "" FORCE)
+set(SKIP_SPIRV_TOOLS_INSTALL ON CACHE BOOL "" FORCE)
+FetchContent_Declare(
+ spirv_tools
+ GIT_REPOSITORY https://github.com/KhronosGroup/SPIRV-Tools.git
+ GIT_TAG 4276f839c27e956aa71fe0e509b149070c3bfcfa
+ GIT_SHALLOW FALSE
+)
+FetchContent_MakeAvailable(spirv_tools)
+
+add_library(rift_core STATIC
+ src/ir/ir.cpp
+ src/ir/passes.cpp
+ src/platform/kgsl_probe.cpp
+)
 add_library(RIFT::Core ALIAS rift_core)
-target_include_directories(rift_core PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+target_include_directories(rift_core PUBLIC
+ $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
 target_compile_features(rift_core PUBLIC cxx_std_20)
-set_target_properties(rift_core PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES
- CXX_EXTENSIONS NO POSITION_INDEPENDENT_CODE YES)
+set_target_properties(rift_core PROPERTIES
+ CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES
+ CXX_EXTENSIONS NO POSITION_INDEPENDENT_CODE YES
+)
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
  target_compile_options(rift_core PRIVATE -Wall -Wextra -Wpedantic -Werror
   -Wshadow -Wconversion -Wsign-conversion)
 endif()
+
+add_library(rift_spirv STATIC src/spirv/module.cpp)
+add_library(RIFT::Spirv ALIAS rift_spirv)
+target_include_directories(rift_spirv PUBLIC
+ $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+target_compile_features(rift_spirv PUBLIC cxx_std_20)
+target_link_libraries(rift_spirv PUBLIC RIFT::Core SPIRV-Tools-static)
+set_target_properties(rift_spirv PROPERTIES
+ CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES
+ CXX_EXTENSIONS NO POSITION_INDEPENDENT_CODE YES
+)
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+ target_compile_options(rift_spirv PRIVATE -Wall -Wextra -Wpedantic -Werror
+  -Wshadow -Wconversion -Wsign-conversion)
+endif()
+
 if(RIFT_BUILD_TOOLS AND NOT ANDROID)
  add_executable(rift-inspect tools/rift-inspect/main.cpp)
  target_link_libraries(rift-inspect PRIVATE RIFT::Core)
  target_compile_features(rift-inspect PRIVATE cxx_std_20)
 endif()
+
 if(RIFT_BUILD_TESTS AND NOT ANDROID)
  include(CTest)
  find_package(Threads REQUIRED)
- add_executable(rift-tests tests/main.cpp tests/test_ir.cpp tests/test_optimizer.cpp
-  tests/test_ir_typed.cpp tests/test_ring_buffer.cpp tests/test_kgsl_probe.cpp
-  tests/test_spirv.cpp)
- target_link_libraries(rift-tests PRIVATE RIFT::Core Threads::Threads)
+ add_executable(rift-tests
+  tests/main.cpp
+  tests/test_ir.cpp
+  tests/test_optimizer.cpp
+  tests/test_ir_typed.cpp
+  tests/test_ring_buffer.cpp
+  tests/test_kgsl_probe.cpp
+  tests/test_spirv.cpp
+ )
+ target_link_libraries(rift-tests PRIVATE RIFT::Core RIFT::Spirv Threads::Threads)
  target_include_directories(rift-tests PRIVATE tests)
  target_compile_features(rift-tests PRIVATE cxx_std_20)
  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
