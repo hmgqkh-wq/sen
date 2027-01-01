@@ -727,7 +727,7 @@ RIFT_TEST(test_spirv_cfg_emits_executable_vulkan11_compute_wrapper) {
     if (!dynamic_emitted.success) {
         for (const std::string& diagnostic : dynamic_emitted.diagnostics) {
             std::cerr << "dynamic-input CFG emission diagnostic: "
-                      << diagnostic << '\\n';
+                      << diagnostic << '\n';
         }
     }
     RIFT_CHECK(dynamic_emitted.success);
