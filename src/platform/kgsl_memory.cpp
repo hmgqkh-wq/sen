@@ -300,7 +300,7 @@ KgslMemoryResult KgslDevice::allocate_buffer(
         return {KgslMemoryStatus::invalid_argument, 0};
     }
 #if defined(__ANDROID__)
-    if (descriptor_ < 0) {
+    if (!is_open()) {
         return {KgslMemoryStatus::device_not_open, 0};
     }
 
