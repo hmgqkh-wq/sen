@@ -1,6 +1,9 @@
 #include "rift/ir/cfg_passes.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cstdint>
+#include <functional>
 
 #include <unordered_map>
 #include <unordered_set>
@@ -486,6 +489,386 @@ bool eliminate_dead_values(
     return true;
 }
 
+
+namespace {
+
+struct CfgExpressionKey final {
+    Opcode opcode{Opcode::constant_u32};
+    std::array<ValueId, 3U> operands{
+        kInvalidValue, kInvalidValue, kInvalidValue};
+    std::uint32_t immediate{0U};
+
+    bool operator==(const CfgExpressionKey&) const noexcept = default;
+};
+
+struct CfgExpressionKeyHash final {
+    std::size_t operator()(const CfgExpressionKey& key) const noexcept {
+        std::size_t hash = std::hash<std::uint32_t>{}(
+            static_cast<std::uint32_t>(key.opcode));
+        const auto combine = [&hash](const std::uint32_t value) {
+            const std::size_t next = std::hash<std::uint32_t>{}(value);
+            hash ^= next + static_cast<std::size_t>(0x9e3779b9U) +
+                    (hash << 6U) + (hash >> 2U);
+        };
+        for (const ValueId operand : key.operands) {
+            combine(operand);
+        }
+        combine(key.immediate);
+        return hash;
+    }
+};
+
+bool is_cse_candidate(const Opcode opcode) noexcept {
+    switch (opcode) {
+    case Opcode::add_u32:
+    case Opcode::subtract_u32:
+    case Opcode::multiply_u32:
+    case Opcode::xor_u32:
+    case Opcode::and_u32:
+    case Opcode::or_u32:
+    case Opcode::dot_u8x4_unsigned:
+    case Opcode::dot_u8x4_unsigned_scalar:
+    case Opcode::equal_u32:
+    case Opcode::unsigned_less_than_u32:
+    case Opcode::logical_not:
+    case Opcode::logical_and:
+    case Opcode::logical_or:
+    case Opcode::select_u32:
+        return true;
+    case Opcode::parameter_u32:
+    case Opcode::parameter_bool:
+    case Opcode::constant_u32:
+    case Opcode::constant_bool:
+    case Opcode::parameter_f32:
+    case Opcode::constant_f32:
+    case Opcode::add_f32:
+    case Opcode::subtract_f32:
+    case Opcode::multiply_f32:
+    case Opcode::negate_f32:
+        return false;
+    }
+    return false;
+}
+
+bool is_commutative_cse_candidate(const Opcode opcode) noexcept {
+    switch (opcode) {
+    case Opcode::add_u32:
+    case Opcode::multiply_u32:
+    case Opcode::xor_u32:
+    case Opcode::and_u32:
+    case Opcode::or_u32:
+    case Opcode::dot_u8x4_unsigned:
+    case Opcode::dot_u8x4_unsigned_scalar:
+    case Opcode::equal_u32:
+    case Opcode::logical_and:
+    case Opcode::logical_or:
+        return true;
+    case Opcode::subtract_u32:
+    case Opcode::unsigned_less_than_u32:
+    case Opcode::logical_not:
+    case Opcode::select_u32:
+    case Opcode::parameter_u32:
+    case Opcode::parameter_bool:
+    case Opcode::constant_u32:
+    case Opcode::constant_bool:
+    case Opcode::parameter_f32:
+    case Opcode::constant_f32:
+    case Opcode::add_f32:
+    case Opcode::subtract_f32:
+    case Opcode::multiply_f32:
+    case Opcode::negate_f32:
+        return false;
+    }
+    return false;
+}
+
+// Dominator-scoped global value numbering. An expression is reusable only
+// in blocks dominated by its first definition; sibling branches never share
+// availability. Floating-point expressions are deliberately excluded until
+// RIFT models all relevant FP execution modes and contraction semantics.
+bool eliminate_dominated_common_subexpressions(
+    GraphFunction& function,
+    std::size_t& removed,
+    std::vector<CfgDiagnostic>& diagnostics) {
+    removed = 0U;
+    diagnostics.clear();
+
+    const std::vector<CfgDiagnostic> initial = verify_cfg(function);
+    if (!initial.empty()) {
+        diagnostics = initial;
+        return false;
+    }
+
+    GraphFunction candidate = function;
+    const std::size_t block_count = candidate.blocks.size();
+    if (block_count == 0U) {
+        diagnostics.push_back(
+            {kInvalidBlock, 0U, "CSE received an empty verified CFG"});
+        return false;
+    }
+
+    const std::size_t undefined = block_count;
+    std::unordered_map<BlockId, std::size_t> block_indices;
+    block_indices.reserve(block_count);
+    for (std::size_t index = 0U; index < block_count; ++index) {
+        block_indices.emplace(candidate.blocks[index].id, index);
+    }
+
+    std::vector<std::vector<std::size_t>> predecessors(block_count);
+    std::vector<std::vector<std::size_t>> successors(block_count);
+    const auto add_edge = [&](const std::size_t from,
+                              const BlockId target) {
+        const auto found = block_indices.find(target);
+        if (found == block_indices.end()) {
+            diagnostics.push_back(
+                {candidate.blocks[from].id, 0U,
+                 "CSE could not resolve a verified CFG edge"});
+            return false;
+        }
+        const std::size_t to = found->second;
+        if (std::find(successors[from].begin(), successors[from].end(), to) ==
+            successors[from].end()) {
+            successors[from].push_back(to);
+            predecessors[to].push_back(from);
+        }
+        return true;
+    };
+
+    for (std::size_t index = 0U; index < block_count; ++index) {
+        const Terminator& terminator = candidate.blocks[index].terminator;
+        switch (terminator.kind) {
+        case TerminatorKind::branch:
+            if (!add_edge(index, terminator.target)) return false;
+            break;
+        case TerminatorKind::conditional_branch:
+            if (!add_edge(index, terminator.true_target) ||
+                !add_edge(index, terminator.false_target)) {
+                return false;
+            }
+            break;
+        case TerminatorKind::switch_branch:
+            if (!add_edge(index, terminator.target)) return false;
+            for (const SwitchCase& switch_case : terminator.switch_cases) {
+                if (!add_edge(index, switch_case.target)) return false;
+            }
+            break;
+        case TerminatorKind::return_value:
+        case TerminatorKind::return_void:
+        case TerminatorKind::unreachable:
+            break;
+        }
+    }
+
+    // Iterative DFS avoids consuming the native stack for large shader CFGs.
+    struct DfsFrame final {
+        std::size_t block{0U};
+        std::size_t next_successor{0U};
+    };
+    std::vector<bool> visited(block_count, false);
+    std::vector<std::size_t> postorder;
+    std::vector<DfsFrame> dfs;
+    postorder.reserve(block_count);
+    dfs.reserve(block_count);
+    visited[0U] = true;
+    dfs.push_back({0U, 0U});
+    while (!dfs.empty()) {
+        DfsFrame& frame = dfs.back();
+        if (frame.next_successor < successors[frame.block].size()) {
+            const std::size_t next =
+                successors[frame.block][frame.next_successor];
+            ++frame.next_successor;
+            if (!visited[next]) {
+                visited[next] = true;
+                dfs.push_back({next, 0U});
+            }
+        } else {
+            postorder.push_back(frame.block);
+            dfs.pop_back();
+        }
+    }
+
+    if (postorder.size() != block_count) {
+        diagnostics.push_back(
+            {candidate.blocks[0U].id, 0U,
+             "CSE could not construct a complete reverse-postorder CFG"});
+        return false;
+    }
+
+    std::vector<std::size_t> reverse_postorder(
+        postorder.rbegin(), postorder.rend());
+    std::vector<std::size_t> rpo_position(block_count, undefined);
+    for (std::size_t position = 0U;
+         position < reverse_postorder.size(); ++position) {
+        rpo_position[reverse_postorder[position]] = position;
+    }
+
+    // Cooper-Harvey-Kennedy immediate-dominator iteration. It converges on
+    // reducible and irreducible reachable CFGs and uses only linear storage.
+    std::vector<std::size_t> immediate_dominator(block_count, undefined);
+    immediate_dominator[0U] = 0U;
+    const auto intersect = [&immediate_dominator, &rpo_position](
+        std::size_t first, std::size_t second) {
+        while (first != second) {
+            while (rpo_position[first] > rpo_position[second]) {
+                first = immediate_dominator[first];
+            }
+            while (rpo_position[second] > rpo_position[first]) {
+                second = immediate_dominator[second];
+            }
+        }
+        return first;
+    };
+
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (std::size_t position = 1U;
+             position < reverse_postorder.size(); ++position) {
+            const std::size_t block = reverse_postorder[position];
+            std::size_t new_idom = undefined;
+            for (const std::size_t predecessor : predecessors[block]) {
+                if (immediate_dominator[predecessor] == undefined) continue;
+                new_idom = new_idom == undefined
+                    ? predecessor
+                    : intersect(predecessor, new_idom);
+            }
+            if (new_idom != undefined &&
+                immediate_dominator[block] != new_idom) {
+                immediate_dominator[block] = new_idom;
+                changed = true;
+            }
+        }
+    }
+
+    std::vector<std::vector<std::size_t>> dominator_children(block_count);
+    for (std::size_t block = 1U; block < block_count; ++block) {
+        const std::size_t parent = immediate_dominator[block];
+        if (parent == undefined || parent >= block_count) {
+            diagnostics.push_back(
+                {candidate.blocks[block].id, 0U,
+                 "CSE failed to compute an immediate dominator"});
+            return false;
+        }
+        dominator_children[parent].push_back(block);
+    }
+
+    std::unordered_map<CfgExpressionKey, ValueId, CfgExpressionKeyHash>
+        available_expressions;
+    std::unordered_map<ValueId, ValueId> aliases;
+    std::unordered_set<ValueId> redundant_values;
+    std::vector<CfgExpressionKey> undo_log;
+    std::size_t instruction_count = 0U;
+    for (const BasicBlock& block : candidate.blocks) {
+        instruction_count += block.instructions.size();
+    }
+    available_expressions.reserve(instruction_count);
+    aliases.reserve(instruction_count);
+    redundant_values.reserve(instruction_count);
+    undo_log.reserve(instruction_count);
+
+    const auto enter_block = [&](const std::size_t block_index) {
+        const std::size_t undo_start = undo_log.size();
+        BasicBlock& block = candidate.blocks[block_index];
+        for (Instruction& instruction : block.instructions) {
+            instruction.src0 = resolve_alias(instruction.src0, aliases);
+            instruction.src1 = resolve_alias(instruction.src1, aliases);
+            instruction.src2 = resolve_alias(instruction.src2, aliases);
+            if (!is_cse_candidate(instruction.opcode)) continue;
+
+            CfgExpressionKey key{
+                instruction.opcode,
+                {instruction.src0, instruction.src1, instruction.src2},
+                instruction.immediate};
+            if (is_commutative_cse_candidate(instruction.opcode) &&
+                key.operands[1U] < key.operands[0U]) {
+                std::swap(key.operands[0U], key.operands[1U]);
+            }
+
+            const auto found = available_expressions.find(key);
+            if (found != available_expressions.end()) {
+                const ValueId replacement =
+                    resolve_alias(found->second, aliases);
+                aliases.emplace(instruction.result, replacement);
+                redundant_values.insert(instruction.result);
+            } else {
+                available_expressions.emplace(key, instruction.result);
+                undo_log.push_back(key);
+            }
+        }
+        return undo_start;
+    };
+
+    struct DominatorFrame final {
+        std::size_t block{0U};
+        std::size_t next_child{0U};
+        std::size_t undo_start{0U};
+    };
+    std::vector<DominatorFrame> traversal;
+    traversal.reserve(block_count);
+    traversal.push_back({0U, 0U, enter_block(0U)});
+    while (!traversal.empty()) {
+        DominatorFrame& frame = traversal.back();
+        if (frame.next_child < dominator_children[frame.block].size()) {
+            const std::size_t child =
+                dominator_children[frame.block][frame.next_child];
+            ++frame.next_child;
+            const std::size_t child_undo_start = enter_block(child);
+            traversal.push_back({child, 0U, child_undo_start});
+        } else {
+            while (undo_log.size() > frame.undo_start) {
+                available_expressions.erase(undo_log.back());
+                undo_log.pop_back();
+            }
+            traversal.pop_back();
+        }
+    }
+
+    if (redundant_values.empty()) {
+        return true;
+    }
+
+    const auto rewrite = [&aliases](ValueId& value) {
+        if (value != kInvalidValue) {
+            value = resolve_alias(value, aliases);
+        }
+    };
+    for (BasicBlock& block : candidate.blocks) {
+        for (PhiNode& phi : block.phis) {
+            for (PhiIncoming& incoming : phi.incoming) {
+                rewrite(incoming.value);
+            }
+        }
+        for (Instruction& instruction : block.instructions) {
+            rewrite(instruction.src0);
+            rewrite(instruction.src1);
+            rewrite(instruction.src2);
+        }
+        rewrite(block.terminator.condition);
+        rewrite(block.terminator.selector);
+        rewrite(block.terminator.return_value);
+
+        block.instructions.erase(
+            std::remove_if(
+                block.instructions.begin(), block.instructions.end(),
+                [&redundant_values](const Instruction& instruction) {
+                    return redundant_values.contains(instruction.result);
+                }),
+            block.instructions.end());
+    }
+
+    const std::vector<CfgDiagnostic> final_diagnostics = verify_cfg(candidate);
+    if (!final_diagnostics.empty()) {
+        diagnostics = final_diagnostics;
+        return false;
+    }
+
+    removed = redundant_values.size();
+    function = std::move(candidate);
+    return true;
+}
+
+} // namespace
+
 bool optimize_cfg(
     GraphFunction& function,
     CfgOptimizationStats& stats,
@@ -667,6 +1050,13 @@ bool optimize_cfg(
         }
     }
 
+    std::size_t common_subexpressions_removed = 0U;
+    if (!eliminate_dominated_common_subexpressions(
+            candidate, common_subexpressions_removed, diagnostics)) {
+        stats = CfgOptimizationStats{};
+        return false;
+    }
+
     CfgOptimizationStats dce_stats{};
     if (!eliminate_dead_values(candidate, dce_stats, diagnostics)) {
         stats = CfgOptimizationStats{};
@@ -682,6 +1072,7 @@ bool optimize_cfg(
 
     function = std::move(candidate);
     stats.instructions_folded = folded_count;
+    stats.common_subexpressions_removed = common_subexpressions_removed;
     stats.instructions_removed = dce_stats.instructions_removed;
     stats.phis_removed = dce_stats.phis_removed;
     return true;
