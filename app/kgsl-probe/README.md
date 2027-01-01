@@ -342,3 +342,25 @@ dispatches and their seven internal compute dependencies; they exclude pipeline
 creation, sample-boundary dependencies, host readback, and host fence-wait time.
 This remains a compute microbenchmark, not game FPS or native instruction
 throughput.
+
+
+## RIFT v0.21.0 — direct KGSL command-processor smoke test
+
+The KGSL action is gated to the exact Adreno 840 chip ID. It builds a
+seven-dword Gen8 Type-7 stream containing exactly three packets in order:
+`CP_NOP`, `CP_MEM_WRITE`, and `CP_WAIT_MEM_WRITES`. The output address is
+taken from a RIFT-owned KGSL allocation; the strict validator rejects other
+packet sequences and writes that fall outside that allocation.
+
+The runtime submits the command buffer through `KGSL_SUBMIT_COMMANDS`, with
+the output allocation declared in the KGSL memory list. It retains the command
+and output allocations until the returned context timestamp retires, then
+invalidates the output range and checks the value against the sentinel.
+The JSON separates packet construction, validation, submission acceptance,
+context-faulted acceptance, timestamp retirement, cache invalidation, and
+readback match.
+
+This is only a command-processor and GPU-memory write/readback smoke test. It
+does not compile or execute a shader, create a Vulkan device, issue a draw or
+dispatch, or measure game performance. CI success proves compilation and
+host-side checks, not hardware execution on the phone.

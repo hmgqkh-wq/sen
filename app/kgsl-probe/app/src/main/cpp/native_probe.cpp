@@ -235,7 +235,7 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
             : rift::platform::KgslContextResult{
                   rift::platform::KgslContextStatus::not_created, 0};
 
-    char report[6144]{};
+    char report[8192]{};
     const int written = std::snprintf(
         report, sizeof(report),
         "{\"schema\":\"rift-kgsl-feasibility-v11\","
