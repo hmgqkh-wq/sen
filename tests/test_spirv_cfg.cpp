@@ -16,7 +16,6 @@
 #include <vector>
 
 #include <spirv-tools/libspirv.hpp>
-#include <spirv/unified1/spirv.h>
 
 namespace {
 
@@ -989,22 +988,21 @@ RIFT_TEST(test_emit_cfg_compute_array_module_emits_packed_u8x4_dot_product) {
         const std::uint32_t opcode = header & 0xffffU;
         RIFT_CHECK(word_count > 0U);
         RIFT_CHECK(word_count <= emitted.words.size() - offset);
-        if (opcode == static_cast<std::uint32_t>(SpvOpExtension) &&
+        if (opcode == 10U &&
             word_count >= 2U) {
             has_integer_dot_extension = true;
         }
-        if (opcode == static_cast<std::uint32_t>(SpvOpCapability) &&
+        if (opcode == 17U &&
             word_count == 2U) {
             const std::uint32_t capability = emitted.words[offset + 1U];
             has_dot_product_capability =
                 has_dot_product_capability ||
-                capability == static_cast<std::uint32_t>(SpvCapabilityDotProductKHR);
+                capability == 6019U;
             has_packed_input_capability =
                 has_packed_input_capability ||
-                capability == static_cast<std::uint32_t>(
-                    SpvCapabilityDotProductInput4x8BitPackedKHR);
+                capability == 6018U;
         }
-        if (opcode == static_cast<std::uint32_t>(SpvOpUDotKHR)) {
+        if (opcode == 4451U) {
             has_unsigned_dot_instruction = true;
         }
         offset += word_count;

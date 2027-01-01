@@ -179,6 +179,15 @@ std::vector<std::uint32_t> evaluate(
         case Opcode::or_u32:
             value = get(instruction.src0) | get(instruction.src1);
             break;
+        case Opcode::dot_u8x4_unsigned: {
+            const std::uint32_t lhs = get(instruction.src0);
+            const std::uint32_t rhs = get(instruction.src1);
+            value = (lhs & 0xffU) * (rhs & 0xffU) +
+                    ((lhs >> 8U) & 0xffU) * ((rhs >> 8U) & 0xffU) +
+                    ((lhs >> 16U) & 0xffU) * ((rhs >> 16U) & 0xffU) +
+                    ((lhs >> 24U) & 0xffU) * ((rhs >> 24U) & 0xffU);
+            break;
+        }
         case Opcode::equal_u32:
             value = get(instruction.src0) == get(instruction.src1) ? 1U : 0U;
             break;
