@@ -53,6 +53,39 @@ struct BuiltinPointerOrigin final {
     std::optional<std::uint32_t> component_index;
 };
 
+struct ArrayTypeInfo final {
+    ValueId element_type{kInvalidValue};
+    ValueId length_id{kInvalidValue};
+    bool runtime_sized{false};
+};
+
+struct DescriptorDecorations final {
+    std::uint32_t descriptor_set{UINT32_MAX};
+    std::uint32_t binding{UINT32_MAX};
+    std::uint32_t array_stride{0U};
+    bool non_readable{false};
+    bool non_writable{false};
+};
+
+struct BufferPointerOrigin final {
+    std::uint32_t descriptor_set{0U};
+    std::uint32_t binding{0U};
+    std::uint32_t storage_class{0U};
+    ValueId current_type{kInvalidValue};
+    std::uint64_t base_offset_bytes{0U};
+    ValueId dynamic_index{kInvalidValue};
+    std::uint32_t array_stride_bytes{0U};
+    std::uint32_t array_length{0U};
+    bool descriptor_non_writable{false};
+};
+
+std::uint64_t member_offset_key(
+    const ValueId type_id,
+    const std::uint32_t member_index) noexcept {
+    return (static_cast<std::uint64_t>(type_id) << 32U) |
+           static_cast<std::uint64_t>(member_index);
+}
+
 rift::ir::Uniformity builtin_uniformity(
     const std::uint32_t builtin) noexcept {
     switch (builtin) {
@@ -173,8 +206,12 @@ CfgLoweringResult lower_scalar_cfg_function(
     std::unordered_set<ValueId> void_types;
     std::unordered_map<ValueId, VectorTypeInfo> vector_types;
     std::unordered_map<ValueId, PointerTypeInfo> pointer_types;
-    std::unordered_map<ValueId, std::uint32_t> builtin_decorations;
+    std::unordered_map<ValueId, std::vector<ValueId>> struct_members;
+    std::unordered_map<ValueId, ArrayTypeInfo> array_types;
+    std::unordered_map<ValueId, DescriptorDecorations> id_decorations;
+    std::unordered_map<std::uint64_t, std::uint32_t> member_offsets;
     std::unordered_map<ValueId, BuiltinPointerOrigin> builtin_pointer_origins;
+    std::unordered_map<ValueId, BufferPointerOrigin> buffer_pointer_origins;
     std::unordered_map<ValueId, ConstantValue> constants;
     std::unordered_map<ValueId, std::string> debug_names;
     std::unordered_map<ValueId, std::string> entry_point_names;
@@ -335,13 +372,70 @@ CfgLoweringResult lower_scalar_cfg_function(
                     fail("malformed OpDecorate");
                     return SPV_ERROR_INVALID_DATA;
                 }
-                if (decoration == SpvDecorationBuiltIn) {
-                    std::uint32_t builtin = 0U;
-                    if (!read_operand_word(instruction, 2U, builtin)) {
+                DescriptorDecorations& target_decorations = id_decorations[target];
+                std::uint32_t value = 0U;
+                switch (decoration) {
+                case SpvDecorationBuiltIn:
+                    if (!read_operand_word(instruction, 2U, value)) {
                         fail("BuiltIn decoration is missing its enumerant");
                         return SPV_ERROR_INVALID_DATA;
                     }
-                    builtin_decorations.insert_or_assign(target, builtin);
+                    // Store the raw BuiltIn value in the dedicated field-less
+                    // map only when this target is later classified.
+                    target_decorations.array_stride = target_decorations.array_stride;
+                    builtin_decorations.insert_or_assign(target, value);
+                    break;
+                case SpvDecorationDescriptorSet:
+                    if (!read_operand_word(instruction, 2U, value)) {
+                        fail("DescriptorSet decoration is missing its value");
+                        return SPV_ERROR_INVALID_DATA;
+                    }
+                    target_decorations.descriptor_set = value;
+                    break;
+                case SpvDecorationBinding:
+                    if (!read_operand_word(instruction, 2U, value)) {
+                        fail("Binding decoration is missing its value");
+                        return SPV_ERROR_INVALID_DATA;
+                    }
+                    target_decorations.binding = value;
+                    break;
+                case SpvDecorationArrayStride:
+                    if (!read_operand_word(instruction, 2U, value) || value == 0U) {
+                        fail("ArrayStride decoration is missing a nonzero value");
+                        return SPV_ERROR_INVALID_DATA;
+                    }
+                    target_decorations.array_stride = value;
+                    break;
+                case SpvDecorationNonReadable:
+                    target_decorations.non_readable = true;
+                    break;
+                case SpvDecorationNonWritable:
+                    target_decorations.non_writable = true;
+                    break;
+                default:
+                    break;
+                }
+                return SPV_SUCCESS;
+            }
+
+            if (instruction.opcode == SpvOpMemberDecorate) {
+                std::uint32_t structure_type = 0U;
+                std::uint32_t member_index = 0U;
+                std::uint32_t decoration = 0U;
+                if (!read_operand_word(instruction, 0U, structure_type) ||
+                    !read_operand_word(instruction, 1U, member_index) ||
+                    !read_operand_word(instruction, 2U, decoration)) {
+                    fail("malformed OpMemberDecorate");
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                if (decoration == SpvDecorationOffset) {
+                    std::uint32_t offset = 0U;
+                    if (!read_operand_word(instruction, 3U, offset)) {
+                        fail("Offset member decoration is missing its value");
+                        return SPV_ERROR_INVALID_DATA;
+                    }
+                    member_offsets.insert_or_assign(
+                        member_offset_key(structure_type, member_index), offset);
                 }
                 return SPV_SUCCESS;
             }
@@ -409,6 +503,43 @@ CfgLoweringResult lower_scalar_cfg_function(
                 return SPV_SUCCESS;
             }
 
+            if (instruction.opcode == SpvOpTypeStruct) {
+                std::vector<ValueId> members;
+                members.reserve(instruction.num_operands > 0U
+                    ? static_cast<std::size_t>(instruction.num_operands - 1U) : 0U);
+                for (std::size_t operand = 1U;
+                     operand < static_cast<std::size_t>(instruction.num_operands);
+                     ++operand) {
+                    ValueId member_type = 0U;
+                    if (!read_operand_word(instruction, operand, member_type)) {
+                        fail("malformed OpTypeStruct member list");
+                        return SPV_ERROR_INVALID_DATA;
+                    }
+                    members.push_back(member_type);
+                }
+                struct_members.insert_or_assign(instruction.result_id, std::move(members));
+                return SPV_SUCCESS;
+            }
+            if (instruction.opcode == SpvOpTypeArray ||
+                instruction.opcode == SpvOpTypeRuntimeArray) {
+                ValueId element_type = 0U;
+                if (!read_operand_word(instruction, 1U, element_type)) {
+                    fail("malformed OpTypeArray element type");
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                ArrayTypeInfo array;
+                array.element_type = element_type;
+                array.runtime_sized =
+                    instruction.opcode == SpvOpTypeRuntimeArray;
+                if (!array.runtime_sized &&
+                    !read_operand_word(instruction, 2U, array.length_id)) {
+                    fail("malformed OpTypeArray length");
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                array_types.insert_or_assign(instruction.result_id, array);
+                return SPV_SUCCESS;
+            }
+
             if (instruction.opcode == SpvOpConstant) {
                 ValueType type{};
                 std::uint32_t bits = 0U;
@@ -433,28 +564,48 @@ CfgLoweringResult lower_scalar_cfg_function(
             }
 
             if (instruction.opcode == SpvOpVariable && !in_target_function) {
-                const auto decoration = builtin_decorations.find(instruction.result_id);
-                if (decoration != builtin_decorations.end()) {
-                    std::uint32_t pointer_type_id = 0U;
-                    std::uint32_t storage_class = 0U;
-                    if (!read_operand_word(instruction, 0U, pointer_type_id) ||
-                        !read_operand_word(instruction, 2U, storage_class)) {
-                        fail("malformed BuiltIn OpVariable");
-                        return SPV_ERROR_INVALID_DATA;
-                    }
-                    if (storage_class == SpvStorageClassInput) {
-                        const auto pointer_type = pointer_types.find(pointer_type_id);
-                        if (pointer_type == pointer_types.end() ||
-                            pointer_type->second.storage_class != storage_class) {
-                            fail("BuiltIn input variable has an unknown or mismatched pointer type");
-                            return SPV_ERROR_INVALID_DATA;
-                        }
-                        builtin_pointer_origins.insert_or_assign(
-                            instruction.result_id,
-                            BuiltinPointerOrigin{
-                                decoration->second,
-                                pointer_type->second.pointee_type,
-                                std::nullopt});
+                std::uint32_t pointer_type_id = 0U;
+                std::uint32_t storage_class = 0U;
+                if (!read_operand_word(instruction, 0U, pointer_type_id) ||
+                    !read_operand_word(instruction, 2U, storage_class)) {
+                    fail("malformed global OpVariable");
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                const auto pointer_type = pointer_types.find(pointer_type_id);
+                if (pointer_type == pointer_types.end() ||
+                    pointer_type->second.storage_class != storage_class) {
+                    return SPV_SUCCESS;
+                }
+
+                const auto builtin = builtin_decorations.find(instruction.result_id);
+                if (builtin != builtin_decorations.end() &&
+                    storage_class == SpvStorageClassInput) {
+                    builtin_pointer_origins.insert_or_assign(
+                        instruction.result_id,
+                        BuiltinPointerOrigin{
+                            builtin->second,
+                            pointer_type->second.pointee_type,
+                            std::nullopt});
+                }
+
+                const auto decorations = id_decorations.find(instruction.result_id);
+                if (decorations != id_decorations.end() &&
+                    decorations->second.descriptor_set != UINT32_MAX &&
+                    decorations->second.binding != UINT32_MAX &&
+                    (storage_class == SpvStorageClassStorageBuffer ||
+                     storage_class == SpvStorageClassUniform)) {
+                    const ValueId pointee_type = pointer_type->second.pointee_type;
+                    // Current first memory milestone deliberately supports one
+                    // directly bound block, not arrays of descriptors.
+                    if (struct_members.contains(pointee_type)) {
+                        BufferPointerOrigin origin;
+                        origin.descriptor_set = decorations->second.descriptor_set;
+                        origin.binding = decorations->second.binding;
+                        origin.storage_class = storage_class;
+                        origin.current_type = pointee_type;
+                        origin.descriptor_non_writable = decorations->second.non_writable;
+                        buffer_pointer_origins.insert_or_assign(
+                            instruction.result_id, origin);
                     }
                 }
                 return SPV_SUCCESS;
@@ -622,49 +773,174 @@ CfgLoweringResult lower_scalar_cfg_function(
             if (instruction.opcode == SpvOpAccessChain ||
                 instruction.opcode == SpvOpInBoundsAccessChain) {
                 ValueId base_pointer = 0U;
-                ValueId index_id = 0U;
                 std::uint32_t result_pointer_type_id = 0U;
-                if (instruction.num_operands != 4U ||
+                if (instruction.num_operands < 4U ||
                     !read_operand_word(instruction, 0U, result_pointer_type_id) ||
-                    !read_id_operand(instruction, 2U, base_pointer) ||
-                    !read_id_operand(instruction, 3U, index_id)) {
-                    fail("only a single-index BuiltIn OpAccessChain is supported");
+                    !read_id_operand(instruction, 2U, base_pointer)) {
+                    fail("malformed or unsupported OpAccessChain");
                     return SPV_ERROR_INVALID_DATA;
                 }
-                const auto base = builtin_pointer_origins.find(base_pointer);
-                const auto index = constants.find(index_id);
+
+                const auto builtin_base = builtin_pointer_origins.find(base_pointer);
+                if (builtin_base != builtin_pointer_origins.end()) {
+                    ValueId index_id = 0U;
+                    if (instruction.num_operands != 4U ||
+                        !read_id_operand(instruction, 3U, index_id)) {
+                        fail("BuiltIn vector access requires one constant component index");
+                        return SPV_ERROR_INVALID_DATA;
+                    }
+                    const auto index = constants.find(index_id);
+                    const auto result_pointer_type = pointer_types.find(result_pointer_type_id);
+                    if (builtin_base->second.component_index.has_value() ||
+                        index == constants.end() ||
+                        index->second.type != ValueType::u32 ||
+                        result_pointer_type == pointer_types.end() ||
+                        result_pointer_type->second.storage_class != SpvStorageClassInput) {
+                        fail("unsupported BuiltIn OpAccessChain form");
+                        return SPV_ERROR_INVALID_DATA;
+                    }
+                    const auto vector_type = vector_types.find(builtin_base->second.pointee_type);
+                    if (vector_type == vector_types.end() ||
+                        vector_type->second.component_count != 3U ||
+                        index->second.bits >= vector_type->second.component_count ||
+                        result_pointer_type->second.pointee_type !=
+                            vector_type->second.component_type) {
+                        fail("BuiltIn vector access must select one in-range u32 component");
+                        return SPV_ERROR_INVALID_DATA;
+                    }
+                    const auto component_type =
+                        scalar_types.find(vector_type->second.component_type);
+                    if (component_type == scalar_types.end() ||
+                        component_type->second != ValueType::u32) {
+                        fail("only u32 BuiltIn vector components are supported");
+                        return SPV_ERROR_INVALID_DATA;
+                    }
+                    builtin_pointer_origins.insert_or_assign(
+                        instruction.result_id,
+                        BuiltinPointerOrigin{
+                            builtin_base->second.builtin_raw,
+                            vector_type->second.component_type,
+                            index->second.bits});
+                    current_saw_non_phi = true;
+                    return SPV_SUCCESS;
+                }
+
+                const auto buffer_base = buffer_pointer_origins.find(base_pointer);
+                if (buffer_base == buffer_pointer_origins.end()) {
+                    fail("OpAccessChain base is neither a supported BuiltIn nor a bound buffer");
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                BufferPointerOrigin origin = buffer_base->second;
+                for (std::size_t operand = 3U;
+                     operand < static_cast<std::size_t>(instruction.num_operands);
+                     ++operand) {
+                    ValueId index_id = 0U;
+                    if (!read_id_operand(instruction, operand, index_id) ||
+                        !materialize(index_id) ||
+                        !lowered_type_is(index_id, ValueType::u32)) {
+                        fail("buffer access-chain index must be a scalar u32 value");
+                        return SPV_ERROR_INVALID_DATA;
+                    }
+
+                    const auto structure = struct_members.find(origin.current_type);
+                    if (structure != struct_members.end()) {
+                        const auto constant = constants.find(index_id);
+                        if (constant == constants.end() ||
+                            constant->second.type != ValueType::u32 ||
+                            constant->second.bits >= structure->second.size()) {
+                            fail("buffer structure member index must be an in-range constant");
+                            return SPV_ERROR_INVALID_DATA;
+                        }
+                        const auto member_index =
+                            static_cast<std::uint32_t>(constant->second.bits);
+                        const auto offset = member_offsets.find(
+                            member_offset_key(origin.current_type, member_index));
+                        if (offset == member_offsets.end()) {
+                            fail("buffer structure member is missing an explicit Offset decoration");
+                            return SPV_ERROR_INVALID_DATA;
+                        }
+                        if (origin.base_offset_bytes >
+                            UINT64_MAX - static_cast<std::uint64_t>(offset->second)) {
+                            fail("buffer member byte offset overflows");
+                            return SPV_ERROR_INVALID_DATA;
+                        }
+                        origin.base_offset_bytes +=
+                            static_cast<std::uint64_t>(offset->second);
+                        origin.current_type = structure->second[member_index];
+                        continue;
+                    }
+
+                    const auto array = array_types.find(origin.current_type);
+                    if (array != array_types.end()) {
+                        const auto decoration = id_decorations.find(origin.current_type);
+                        if (decoration == id_decorations.end() ||
+                            decoration->second.array_stride == 0U) {
+                            fail("buffer array type is missing an explicit ArrayStride decoration");
+                            return SPV_ERROR_INVALID_DATA;
+                        }
+                        const std::uint32_t stride = decoration->second.array_stride;
+                        if (origin.dynamic_index != kInvalidValue) {
+                            fail("only one dynamic array index per buffer access is currently supported");
+                            return SPV_ERROR_INVALID_DATA;
+                        }
+                        const auto constant = constants.find(index_id);
+                        if (constant != constants.end()) {
+                            if (constant->second.type != ValueType::u32) {
+                                fail("buffer array index constant is not u32");
+                                return SPV_ERROR_INVALID_DATA;
+                            }
+                            if (!array->second.runtime_sized) {
+                                const auto length = constants.find(array->second.length_id);
+                                if (length == constants.end() ||
+                                    length->second.type != ValueType::u32 ||
+                                    constant->second.bits >= length->second.bits) {
+                                    fail("constant buffer array index exceeds its declared length");
+                                    return SPV_ERROR_INVALID_DATA;
+                                }
+                            }
+                            const std::uint64_t element_offset =
+                                static_cast<std::uint64_t>(constant->second.bits) *
+                                static_cast<std::uint64_t>(stride);
+                            if (origin.base_offset_bytes >
+                                UINT64_MAX - element_offset) {
+                                fail("buffer array byte offset overflows");
+                                return SPV_ERROR_INVALID_DATA;
+                            }
+                            origin.base_offset_bytes += element_offset;
+                        } else {
+                            if (!lowered_types.contains(index_id)) {
+                                fail("dynamic buffer array index is not available in scalar SSA");
+                                return SPV_ERROR_INVALID_DATA;
+                            }
+                            origin.dynamic_index = index_id;
+                            origin.array_stride_bytes = stride;
+                            if (!array->second.runtime_sized) {
+                                const auto length = constants.find(array->second.length_id);
+                                if (length == constants.end() ||
+                                    length->second.type != ValueType::u32) {
+                                    fail("fixed buffer array length is not a supported u32 constant");
+                                    return SPV_ERROR_INVALID_DATA;
+                                }
+                                origin.array_length = length->second.bits;
+                            }
+                        }
+                        origin.current_type = array->second.element_type;
+                        continue;
+                    }
+
+                    fail("buffer access chain indexes a non-aggregate type");
+                    return SPV_ERROR_INVALID_DATA;
+                }
+
                 const auto result_pointer_type = pointer_types.find(result_pointer_type_id);
-                if (base == builtin_pointer_origins.end() ||
-                    base->second.component_index.has_value() ||
-                    index == constants.end() ||
-                    index->second.type != ValueType::u32 ||
-                    result_pointer_type == pointer_types.end() ||
-                    result_pointer_type->second.storage_class != SpvStorageClassInput) {
-                    fail("OpAccessChain is not a supported constant component access to a BuiltIn input");
+                if (result_pointer_type == pointer_types.end() ||
+                    result_pointer_type->second.storage_class != origin.storage_class ||
+                    result_pointer_type->second.pointee_type != origin.current_type) {
+                    fail("buffer access-chain result pointer type does not match its resolved pointee");
                     return SPV_ERROR_INVALID_DATA;
                 }
-                const auto vector_type = vector_types.find(base->second.pointee_type);
-                if (vector_type == vector_types.end() ||
-                    vector_type->second.component_count != 3U ||
-                    index->second.bits >= vector_type->second.component_count ||
-                    result_pointer_type->second.pointee_type !=
-                        vector_type->second.component_type) {
-                    fail("BuiltIn vector access must select one in-range u32 component");
-                    return SPV_ERROR_INVALID_DATA;
-                }
-                const auto component_type =
-                    scalar_types.find(vector_type->second.component_type);
-                if (component_type == scalar_types.end() ||
-                    component_type->second != ValueType::u32) {
-                    fail("only u32 BuiltIn vector components are supported");
-                    return SPV_ERROR_INVALID_DATA;
-                }
-                builtin_pointer_origins.insert_or_assign(
-                    instruction.result_id,
-                    BuiltinPointerOrigin{
-                        base->second.builtin_raw,
-                        vector_type->second.component_type,
-                        index->second.bits});
+                buffer_pointer_origins.insert_or_assign(
+                    instruction.result_id, origin);
                 current_saw_non_phi = true;
                 return SPV_SUCCESS;
             }
@@ -674,37 +950,92 @@ CfgLoweringResult lower_scalar_cfg_function(
                 if (instruction.num_operands != 3U ||
                     !result_type_is(instruction, ValueType::u32) ||
                     !read_id_operand(instruction, 2U, pointer)) {
-                    fail("only plain scalar u32 BuiltIn OpLoad is supported");
+                    fail("only plain scalar u32 BuiltIn/buffer OpLoad without extra memory operands is supported");
                     return SPV_ERROR_INVALID_DATA;
                 }
-                const auto origin = builtin_pointer_origins.find(pointer);
-                if (origin == builtin_pointer_origins.end()) {
-                    fail("OpLoad pointer is not a supported BuiltIn input");
-                    return SPV_ERROR_INVALID_DATA;
+
+                const auto builtin_origin = builtin_pointer_origins.find(pointer);
+                if (builtin_origin != builtin_pointer_origins.end()) {
+                    const auto pointee = scalar_types.find(builtin_origin->second.pointee_type);
+                    if (pointee == scalar_types.end() ||
+                        pointee->second != ValueType::u32) {
+                        fail("BuiltIn OpLoad must address a scalar u32 value or vector component");
+                        return SPV_ERROR_INVALID_DATA;
+                    }
+                    if (result.function.parameters.size() >=
+                        static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max())) {
+                        fail("target function has too many BuiltIn parameters");
+                        return SPV_ERROR_INVALID_DATA;
+                    }
+                    const auto parameter_index =
+                        static_cast<std::uint32_t>(result.function.parameters.size());
+                    result.function.parameters.push_back(ValueType::u32);
+                    result.parameter_uniformity.push_back(
+                        builtin_uniformity(builtin_origin->second.builtin_raw));
+                    parameter_instructions.emplace_back(
+                        instruction.result_id, Opcode::parameter_u32,
+                        rift::ir::kInvalidValue, rift::ir::kInvalidValue,
+                        parameter_index);
+                    lowered_types.emplace(instruction.result_id, ValueType::u32);
+                    current_saw_non_phi = true;
+                    return SPV_SUCCESS;
                 }
-                const auto pointee = scalar_types.find(origin->second.pointee_type);
-                if (pointee == scalar_types.end() ||
-                    pointee->second != ValueType::u32) {
-                    fail("BuiltIn OpLoad must address a scalar u32 value or vector component");
-                    return SPV_ERROR_INVALID_DATA;
+
+                const auto buffer_origin = buffer_pointer_origins.find(pointer);
+                if (buffer_origin != buffer_pointer_origins.end()) {
+                    const auto pointee = scalar_types.find(buffer_origin->second.current_type);
+                    if (pointee == scalar_types.end() ||
+                        pointee->second != ValueType::u32) {
+                        fail("buffer OpLoad currently supports scalar u32 elements only");
+                        return SPV_ERROR_INVALID_DATA;
+                    }
+                    const auto decorations =
+                        id_decorations.find(pointer);
+                    if (decorations != id_decorations.end() &&
+                        decorations->second.non_readable) {
+                        fail("cannot lower an OpLoad from a NonReadable buffer pointer");
+                        return SPV_ERROR_INVALID_DATA;
+                    }
+                    if (result.function.parameters.size() >=
+                        static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max())) {
+                        fail("target function has too many buffer-load parameters");
+                        return SPV_ERROR_INVALID_DATA;
+                    }
+                    const auto parameter_index =
+                        static_cast<std::uint32_t>(result.function.parameters.size());
+                    result.function.parameters.push_back(ValueType::u32);
+                    // Loaded memory is always unknown here. An identical address
+                    // is not enough to prove a uniform value in the presence of
+                    // aliases, shader writes, or external synchronization.
+                    result.parameter_uniformity.push_back(
+                        rift::ir::Uniformity::unknown);
+                    parameter_instructions.emplace_back(
+                        instruction.result_id, Opcode::parameter_u32,
+                        rift::ir::kInvalidValue, rift::ir::kInvalidValue,
+                        parameter_index);
+                    BufferLoadInfo load;
+                    load.result = instruction.result_id;
+                    load.parameter_index = parameter_index;
+                    load.descriptor_set = buffer_origin->second.descriptor_set;
+                    load.binding = buffer_origin->second.binding;
+                    load.resource_class =
+                        buffer_origin->second.storage_class == SpvStorageClassUniform
+                            ? BufferResourceClass::uniform_buffer
+                            : BufferResourceClass::storage_buffer;
+                    load.base_offset_bytes = buffer_origin->second.base_offset_bytes;
+                    load.dynamic_index = buffer_origin->second.dynamic_index;
+                    load.array_stride_bytes = buffer_origin->second.array_stride_bytes;
+                    load.array_length = buffer_origin->second.array_length;
+                    load.descriptor_non_writable =
+                        buffer_origin->second.descriptor_non_writable;
+                    result.buffer_loads.push_back(load);
+                    lowered_types.emplace(instruction.result_id, ValueType::u32);
+                    current_saw_non_phi = true;
+                    return SPV_SUCCESS;
                 }
-                if (result.function.parameters.size() >=
-                    static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max())) {
-                    fail("target function has too many BuiltIn parameters");
-                    return SPV_ERROR_INVALID_DATA;
-                }
-                const auto parameter_index =
-                    static_cast<std::uint32_t>(result.function.parameters.size());
-                result.function.parameters.push_back(ValueType::u32);
-                result.parameter_uniformity.push_back(
-                    builtin_uniformity(origin->second.builtin_raw));
-                parameter_instructions.emplace_back(
-                    instruction.result_id, Opcode::parameter_u32,
-                    rift::ir::kInvalidValue, rift::ir::kInvalidValue,
-                    parameter_index);
-                lowered_types.emplace(instruction.result_id, ValueType::u32);
-                current_saw_non_phi = true;
-                return SPV_SUCCESS;
+
+                fail("OpLoad pointer is not a supported BuiltIn or bound buffer input");
+                return SPV_ERROR_INVALID_DATA;
             }
 
             if (instruction.opcode == SpvOpSelectionMerge) {
@@ -1000,6 +1331,7 @@ CfgLoweringResult lower_scalar_cfg_function(
         }
         result.function = GraphFunction{};
         result.parameter_uniformity.clear();
+        result.buffer_loads.clear();
         return result;
     }
 
@@ -1056,6 +1388,20 @@ CfgLoweringResult lower_scalar_cfg_function(
         entry.instructions.begin() +
             static_cast<std::ptrdiff_t>(entry_parameter_count),
         pending_constants.begin(), pending_constants.end());
+
+    for (const BufferLoadInfo& load : result.buffer_loads) {
+        if (load.parameter_index >= result.parameter_uniformity.size() ||
+            load.result == kInvalidValue || load.access_size_bytes != 4U ||
+            (load.dynamic_index == kInvalidValue &&
+             load.array_stride_bytes != 0U)) {
+            add_diagnostic(result, instruction_index,
+                           "buffer-load provenance is inconsistent with lowered SSA parameters");
+            result.function = GraphFunction{};
+            result.parameter_uniformity.clear();
+            result.buffer_loads.clear();
+            return result;
+        }
+    }
 
     if (result.parameter_uniformity.size() != result.function.parameters.size()) {
         add_diagnostic(result, instruction_index,

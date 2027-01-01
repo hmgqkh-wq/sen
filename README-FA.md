@@ -23,7 +23,8 @@ RIFT با هدف ساخت یک پیاده‌سازی مستقل Vulkan برای 
 - [x] نسخهٔ 0.5: batch محدود ۶۴ dispatch و timestamp query سخت‌افزاری در صورت پشتیبانی صف.
 - [x] مسیر آزمایشی v0.6: ساخت GraphFunction، اجرای CFG optimizer، تولید SPIR-V اجرایی و اتصال آن به Vulkan Compute؛ تست میزبان موفق، تأیید واقعی روی گوشی هنوز در انتظار است.
 - [ ] بنچمارک‌های مستقل ALU، حافظه و الگوهای دسترسی همراه با کنترل صحت و تکرارپذیری.
-- [ ] lowering برای vector/pointer، memory effects، function calls و control flowهای پیچیده‌تر؛ نیازمند گسترش semantics و IR.
+- [x] استخراج محافظه‌کارانهٔ provenance برای خواندن u32 از یک Uniform/StorageBuffer block؛ شامل descriptor set/binding، Offset، ArrayStride و dynamic index. فعلاً مقدار load به‌صورت پارامتر opaque وارد SSA می‌شود و هنوز دستور حافظهٔ قابل‌اجرا نیست.
+- [ ] typed memory/effect IR، lowering کامل load/store/atomic، function calls و کنترل جریان پیچیده‌تر؛ نیازمند گسترش semantics و backend.
 - [ ] Vulkan Frontend/ICD، runtime و backend تولید کد اختصاصی A840؛ هنوز پیاده‌سازی نشده‌اند.
 
 ## ساختار

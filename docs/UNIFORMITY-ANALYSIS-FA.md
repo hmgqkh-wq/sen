@@ -80,3 +80,22 @@ or load BuiltIns from a Vulkan dispatch. Dynamic access chains, non-u32 values,
 non-BuiltIn pointers, and memory operands on OpLoad fail closed. SSBO/UBO
 loads, stores, alias analysis, atomics and Vulkan memory ordering remain a
 separate typed memory-IR milestone.
+
+## Descriptor-backed buffer-load provenance
+
+The scalar CFG importer now recognizes a conservative subset of descriptor
+backed buffer reads: one directly bound Uniform/StorageBuffer block, explicit
+struct member offsets, u32 scalar members or u32 arrays with ArrayStride, and
+at most one dynamic array index. It records descriptor set/binding, resource
+class, static byte offset, dynamic index SSA ID, stride, fixed array length
+when available, and load size in `CfgLoweringResult::buffer_loads`.
+
+For now each imported load is represented in the scalar helper as an opaque
+u32 function parameter. The sidecar record preserves the source memory
+operation without pretending that it has been emitted as a GPU memory load.
+All buffer-loaded values are seeded `unknown`; uniform addresses do not by
+themselves prove uniform loaded contents. Extra OpLoad memory operands,
+descriptor arrays, multiple dynamic array indices, unsupported types, missing
+Offset/ArrayStride decorations and non-u32 loads fail closed. The executable
+Vulkan wrapper does not yet bind or execute these descriptor-backed accesses.
+A typed memory/effect IR and descriptor-aware backend are still required.

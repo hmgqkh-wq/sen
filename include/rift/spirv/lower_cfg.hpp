@@ -11,11 +11,39 @@
 
 namespace rift::spirv {
 
+enum class BufferResourceClass : std::uint8_t {
+    uniform_buffer,
+    storage_buffer
+};
+
+struct BufferLoadInfo final {
+    // The SPIR-V result ID is represented as an opaque scalar SSA parameter
+    // until RIFT has an executable descriptor-backed memory instruction.
+    ir::ValueId result{kInvalidValue};
+    std::uint32_t parameter_index{0U};
+    std::uint32_t descriptor_set{0U};
+    std::uint32_t binding{0U};
+    BufferResourceClass resource_class{BufferResourceClass::storage_buffer};
+    // Byte offset is base_offset_bytes + dynamic_index * array_stride_bytes.
+    // dynamic_index == kInvalidValue denotes a fully static offset.
+    std::uint64_t base_offset_bytes{0U};
+    ir::ValueId dynamic_index{kInvalidValue};
+    std::uint32_t array_stride_bytes{0U};
+    // Zero denotes a runtime-sized array or a scalar/member access.
+    std::uint32_t array_length{0U};
+    std::uint32_t access_size_bytes{4U};
+    // Unknown alignment is zero. No alignment is inferred from an index.
+    std::uint32_t alignment_bytes{0U};
+    bool descriptor_non_writable{false};
+};
+
 struct CfgLoweringResult final {
     bool success{false};
     ir::GraphFunction function;
     // One conservative subgroup-uniformity seed per lowered function parameter.
     std::vector<ir::Uniformity> parameter_uniformity;
+    // Memory provenance is explicit; loads are not misrepresented as pure ops.
+    std::vector<BufferLoadInfo> buffer_loads;
     std::vector<LoweringDiagnostic> diagnostics;
 };
 
