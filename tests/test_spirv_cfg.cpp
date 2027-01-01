@@ -1439,7 +1439,7 @@ RIFT_TEST(test_spirv_cfg_builds_ordered_memory_effect_chain) {
     if (!lowered.success) {
         for (const auto& diagnostic : lowered.diagnostics) {
             std::cerr << "memory effect chain lowering diagnostic: "
-                      << diagnostic.message << '\\n';
+                      << diagnostic.message << '\n';
         }
     }
     RIFT_CHECK(lowered.success);
@@ -1475,7 +1475,7 @@ RIFT_TEST(test_spirv_cfg_merges_memory_effects_at_control_flow_join) {
     if (!lowered.success) {
         for (const auto& diagnostic : lowered.diagnostics) {
             std::cerr << "memory effect phi lowering diagnostic: "
-                      << diagnostic.message << '\\n';
+                      << diagnostic.message << '\n';
         }
     }
     RIFT_CHECK(lowered.success);
