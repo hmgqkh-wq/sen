@@ -855,11 +855,13 @@ std::string make_report(const State& s) {
       << ",\"timed_dispatches\":" << kBenchmarkDispatchCount
       << ",\"total_dispatches_including_warmup\":"
       << s.compiler_total_dispatch_count
-      << ",\"chain_operations_per_invocation\":"
+      << ",\"source_ir_integer_operations_per_invocation\":"
       << s.compiler_operation_count
-      << ",\"measured_integer_operations\":"
+      << ",\"source_ir_integer_operations_in_timed_batch\":"
       << s.compiler_measured_integer_ops
-      << ",\"timing_includes_inter_dispatch_barriers\":true}"
+      << ",\"single_invocation_per_dispatch\":true"
+      << ",\"one_storage_read_and_write_per_dispatch\":true"
+      << ",\"timing_includes_inter_dispatch_barriers\":true}
       << ",\"rift_compiler\":{\"requested\":" << b(s.compiler_requested)
       << ",\"optimized\":" << b(s.compiler_optimized)
       << ",\"emitted\":" << b(s.compiler_emitted)
