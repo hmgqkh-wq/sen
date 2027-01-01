@@ -148,6 +148,24 @@ def extract_report(report_path: Path, output_dir: Path) -> dict[str, Any]:
             )
         decoded_spirv.append((pointer, source_spirv, payload, byte_order))
 
+    # Pair each vendor representation with the exact source module emitted for
+    # the same pipeline-diagnostics object. A source module lives at
+    # .../pipeline_executable_diagnostics/source_spirv while its executable
+    # representations live below that same diagnostics object.
+    source_contexts = [
+        (pointer.rsplit("/", 1)[0], index)
+        for index, (pointer, _source, _payload, _order) in enumerate(decoded_spirv)
+    ]
+
+    def paired_source_module(representation_pointer: str) -> int | None:
+        candidates = [
+            (len(context), index)
+            for context, index in source_contexts
+            if representation_pointer == context
+            or representation_pointer.startswith(context + "/")
+        ]
+        return max(candidates)[1] if candidates else None
+
     if output_dir.exists():
         if not output_dir.is_dir():
             raise FileExistsError(f"output path is not a directory: {output_dir}")
@@ -167,9 +185,22 @@ def extract_report(report_path: Path, output_dir: Path) -> dict[str, Any]:
         output_path = output_dir / filename
         output_path.write_bytes(payload)
 
+        source_module_index = paired_source_module(pointer)
+        source_module_link = None
+        if source_module_index is not None:
+            source_pointer, _source_data, source_payload, _source_order = (
+                decoded_spirv[source_module_index]
+            )
+            source_module_link = {
+                "index": source_module_index,
+                "json_pointer": source_pointer,
+                "sha256": _sha256(source_payload),
+            }
+
         records.append(
             {
                 "json_pointer": pointer,
+                "source_spirv_module": source_module_link,
                 "name": representation.get("name", ""),
                 "description": representation.get("description", ""),
                 "is_text": is_text,
@@ -200,6 +231,7 @@ def extract_report(report_path: Path, output_dir: Path) -> dict[str, Any]:
                 "byte_count": len(payload),
                 "byte_order": byte_order,
                 "classification": "exact_rift_emitted_source_module",
+                "pipeline_scope_json_pointer": pointer.rsplit("/", 1)[0],
                 "file": filename,
                 "sha256": _sha256(payload),
             }
@@ -220,6 +252,9 @@ def extract_report(report_path: Path, output_dir: Path) -> dict[str, Any]:
         "source_spirv_module_count": len(source_modules),
         "source_spirv_total_bytes": source_total,
         "source_spirv_modules": source_modules,
+        "paired_representation_count": sum(
+            1 for record in records if record["source_spirv_module"] is not None
+        ),
         "records": records,
     }
     manifest_path = output_dir / "manifest.json"
