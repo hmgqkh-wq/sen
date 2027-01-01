@@ -25,6 +25,7 @@ struct CfgEmissionResult final {
 // This is an SPIR-V backend, not an A840 machine-code backend.
 [[nodiscard]] CfgEmissionResult emit_cfg_compute_module(
     const ir::GraphFunction& function,
-    std::uint32_t input_value);
+    std::uint32_t input_value,
+    bool input_from_storage_buffer = false);
 
 } // namespace rift::spirv
