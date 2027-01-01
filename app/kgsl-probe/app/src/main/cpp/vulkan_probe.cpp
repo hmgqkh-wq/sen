@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <iomanip>
 #include <limits>
 #include <sstream>
 #include <string>
@@ -26,8 +27,77 @@ constexpr std::uint32_t kParallelWorkgroupSize = 64U;
 constexpr std::uint32_t kParallelInvocationCount = 4096U;
 constexpr std::uint32_t kParallelTimedDispatchCount = 8U;
 constexpr std::uint32_t kParallelTimestampSamples = 5U;
+constexpr std::uint32_t kMaxExecutableRecords = 32U;
+constexpr std::uint32_t kMaxExecutableStatistics = 64U;
+constexpr std::uint32_t kMaxExecutableRepresentations = 32U;
+constexpr std::size_t kMaxRepresentationCaptureBytes = 512U * 1024U;
+constexpr std::size_t kMaxRepresentationPreviewBytes = 8192U;
+
+struct ExecutableStatisticRecord final {
+    std::string name{};
+    std::string description{};
+    std::string value{};
+};
+struct ExecutableRepresentationRecord final {
+    std::string name{};
+    std::string description{};
+    std::string text_preview{};
+    std::uint64_t data_size{0U};
+    bool is_text{false};
+    bool data_retrieved{false};
+    bool preview_truncated{false};
+};
+struct ExecutableRecord final {
+    std::string name{};
+    std::string description{};
+    std::uint32_t stages{0U};
+    std::uint32_t subgroup_size{0U};
+    std::vector<ExecutableStatisticRecord> statistics{};
+    std::vector<ExecutableRepresentationRecord> representations{};
+};
 
 const char* b(const bool value) noexcept { return value ? "true" : "false"; }
+
+std::string json_escape(const std::string& value) {
+    std::ostringstream escaped;
+    for (const unsigned char ch : value) {
+        switch (ch) {
+            case '"': escaped << "\\\""; break;
+            case '\\': escaped << "\\\\"; break;
+            case '\n': escaped << "\\n"; break;
+            case '\r': escaped << "\\r"; break;
+            case '\t': escaped << "\\t"; break;
+            default:
+                if (ch < 0x20U) {
+                    escaped << "\\u00" << std::hex << std::setw(2)
+                            << std::setfill('0') << static_cast<unsigned>(ch)
+                            << std::dec;
+                } else {
+                    escaped << static_cast<char>(ch);
+                }
+                break;
+        }
+    }
+    return escaped.str();
+}
+
+std::string statistic_value_string(
+    const VkPipelineExecutableStatisticKHR& statistic) {
+    std::ostringstream value;
+    switch (statistic.format) {
+        case VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_BOOL32_KHR:
+            return statistic.value.b32 == VK_TRUE ? "true" : "false";
+        case VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_INT64_KHR:
+            return std::to_string(statistic.value.i64);
+        case VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_UINT64_KHR:
+            return std::to_string(statistic.value.u64);
+        case VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_FLOAT64_KHR:
+            value << std::setprecision(17) << statistic.value.f64;
+            return value.str();
+        default:
+            return "unsupported_format";
+    }
+}
 
 struct State final {
     VkInstance instance{VK_NULL_HANDLE};
@@ -42,6 +112,7 @@ struct State final {
     VkShaderModule shader{VK_NULL_HANDLE};
     VkPipelineLayout pipeline_layout{VK_NULL_HANDLE};
     VkPipeline pipeline{VK_NULL_HANDLE};
+    VkPipeline executable_capture_pipeline{VK_NULL_HANDLE};
     VkCommandPool command_pool{VK_NULL_HANDLE};
     VkCommandBuffer command_buffer{VK_NULL_HANDLE};
     VkFence fence{VK_NULL_HANDLE};
@@ -85,6 +156,11 @@ struct State final {
     VkResult invalidate_result{VK_NOT_READY};
     VkResult timestamp_pool_result{VK_NOT_READY};
     VkResult timestamp_result{VK_NOT_READY};
+    VkResult executable_extension_enumeration_result{VK_NOT_READY};
+    VkResult executable_capture_pipeline_result{VK_NOT_READY};
+    VkResult executable_properties_result{VK_NOT_READY};
+    VkResult executable_statistics_result{VK_NOT_READY};
+    VkResult executable_representations_result{VK_NOT_READY};
 
     std::uint32_t physical_count{0U};
     std::uint32_t queue_family{UINT32_MAX};
@@ -93,6 +169,11 @@ struct State final {
     std::vector<std::uint64_t> timestamp_values{};
     std::vector<std::uint64_t> gpu_elapsed_ticks_samples{};
     std::vector<std::uint64_t> gpu_elapsed_ns_samples{};
+    std::vector<ExecutableRecord> executable_records{};
+    PFN_vkGetPipelineExecutablePropertiesKHR get_executable_properties{};
+    PFN_vkGetPipelineExecutableStatisticsKHR get_executable_statistics{};
+    PFN_vkGetPipelineExecutableInternalRepresentationsKHR
+        get_executable_representations{};
     std::uint64_t gpu_elapsed_ticks{0U};
     std::uint64_t gpu_elapsed_ns{0U};
     std::uint64_t gpu_elapsed_ns_min{0U};
@@ -122,6 +203,12 @@ struct State final {
     bool timestamps_supported{false};
     bool timestamp_query_pool_created{false};
     bool timestamp_result_available{false};
+    bool executable_extension_supported{false};
+    bool executable_feature_supported{false};
+    bool executable_extension_enabled{false};
+    bool executable_functions_loaded{false};
+    bool executable_capture_pipeline_created{false};
+    bool executable_properties_available{false};
     bool device_created{false};
     bool queue_retrieved{false};
     bool buffer_created{false};
@@ -462,6 +549,220 @@ bool prepare_rift_parallel_alu_shader(State& s) {
     return true;
 }
 
+
+void discover_pipeline_executable_support(State& s) {
+    s.stage = "query_pipeline_executable_support";
+    std::uint32_t extension_count = 0U;
+    s.executable_extension_enumeration_result =
+        vkEnumerateDeviceExtensionProperties(
+            s.physical, nullptr, &extension_count, nullptr);
+    if (s.executable_extension_enumeration_result != VK_SUCCESS ||
+        extension_count == 0U) return;
+
+    std::vector<VkExtensionProperties> extensions(extension_count);
+    s.executable_extension_enumeration_result =
+        vkEnumerateDeviceExtensionProperties(
+            s.physical, nullptr, &extension_count, extensions.data());
+    if (s.executable_extension_enumeration_result != VK_SUCCESS) return;
+
+    for (const VkExtensionProperties& extension : extensions) {
+        if (std::strcmp(extension.extensionName,
+                VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME) == 0) {
+            s.executable_extension_supported = true;
+            break;
+        }
+    }
+    if (!s.executable_extension_supported) return;
+
+    VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR executable_feature{};
+    executable_feature.sType =
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR;
+    VkPhysicalDeviceFeatures2 features{};
+    features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    features.pNext = &executable_feature;
+    vkGetPhysicalDeviceFeatures2(s.physical, &features);
+    s.executable_feature_supported =
+        executable_feature.pipelineExecutableInfo == VK_TRUE;
+}
+
+void load_pipeline_executable_functions(State& s) {
+    if (!s.executable_extension_enabled || s.device == VK_NULL_HANDLE) return;
+    s.get_executable_properties =
+        reinterpret_cast<PFN_vkGetPipelineExecutablePropertiesKHR>(
+            vkGetDeviceProcAddr(s.device, "vkGetPipelineExecutablePropertiesKHR"));
+    s.get_executable_statistics =
+        reinterpret_cast<PFN_vkGetPipelineExecutableStatisticsKHR>(
+            vkGetDeviceProcAddr(s.device, "vkGetPipelineExecutableStatisticsKHR"));
+    s.get_executable_representations =
+        reinterpret_cast<PFN_vkGetPipelineExecutableInternalRepresentationsKHR>(
+            vkGetDeviceProcAddr(
+                s.device, "vkGetPipelineExecutableInternalRepresentationsKHR"));
+    s.executable_functions_loaded =
+        s.get_executable_properties != nullptr &&
+        s.get_executable_statistics != nullptr &&
+        s.get_executable_representations != nullptr;
+}
+
+void collect_pipeline_executable_diagnostics(
+    State& s, const VkComputePipelineCreateInfo& base_pipeline_info) {
+    if (!s.executable_functions_loaded || s.device == VK_NULL_HANDLE) return;
+
+    VkComputePipelineCreateInfo capture_info = base_pipeline_info;
+    capture_info.flags |=
+        VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR |
+        VK_PIPELINE_CREATE_CAPTURE_INTERNAL_REPRESENTATIONS_BIT_KHR;
+    s.executable_capture_pipeline_result = vkCreateComputePipelines(
+        s.device, VK_NULL_HANDLE, 1U, &capture_info, nullptr,
+        &s.executable_capture_pipeline);
+    s.executable_capture_pipeline_created =
+        s.executable_capture_pipeline_result == VK_SUCCESS &&
+        s.executable_capture_pipeline != VK_NULL_HANDLE;
+    if (!s.executable_capture_pipeline_created) return;
+
+    VkPipelineInfoKHR pipeline_info{};
+    pipeline_info.sType = VK_STRUCTURE_TYPE_PIPELINE_INFO_KHR;
+    pipeline_info.pipeline = s.executable_capture_pipeline;
+
+    std::uint32_t executable_count = 0U;
+    s.executable_properties_result = s.get_executable_properties(
+        s.device, &pipeline_info, &executable_count, nullptr);
+    if (s.executable_properties_result != VK_SUCCESS ||
+        executable_count == 0U) return;
+    executable_count = std::min(executable_count, kMaxExecutableRecords);
+    std::vector<VkPipelineExecutablePropertiesKHR> properties(executable_count);
+    for (auto& property : properties) {
+        property.sType = VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_PROPERTIES_KHR;
+    }
+    s.executable_properties_result = s.get_executable_properties(
+        s.device, &pipeline_info, &executable_count, properties.data());
+    if (s.executable_properties_result != VK_SUCCESS &&
+        s.executable_properties_result != VK_INCOMPLETE) return;
+
+    s.executable_records.clear();
+    s.executable_records.reserve(executable_count);
+    s.executable_properties_available = true;
+    for (std::uint32_t executable_index = 0U;
+         executable_index < executable_count; ++executable_index) {
+        const auto& property = properties[executable_index];
+        ExecutableRecord record;
+        record.name = property.name;
+        record.description = property.description;
+        record.stages = static_cast<std::uint32_t>(property.stages);
+        record.subgroup_size = property.subgroupSize;
+
+        VkPipelineExecutableInfoKHR executable_info{};
+        executable_info.sType = VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INFO_KHR;
+        executable_info.pipeline = s.executable_capture_pipeline;
+        executable_info.executableIndex = executable_index;
+
+        std::uint32_t statistic_count = 0U;
+        s.executable_statistics_result = s.get_executable_statistics(
+            s.device, &executable_info, &statistic_count, nullptr);
+        if (s.executable_statistics_result == VK_SUCCESS &&
+            statistic_count > 0U) {
+            statistic_count =
+                std::min(statistic_count, kMaxExecutableStatistics);
+            std::vector<VkPipelineExecutableStatisticKHR> statistics(
+                statistic_count);
+            for (auto& statistic : statistics) {
+                statistic.sType =
+                    VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_STATISTIC_KHR;
+            }
+            s.executable_statistics_result = s.get_executable_statistics(
+                s.device, &executable_info, &statistic_count,
+                statistics.data());
+            if (s.executable_statistics_result == VK_SUCCESS ||
+                s.executable_statistics_result == VK_INCOMPLETE) {
+                for (std::uint32_t i = 0U; i < statistic_count; ++i) {
+                    ExecutableStatisticRecord item;
+                    item.name = statistics[i].name;
+                    item.description = statistics[i].description;
+                    item.value = statistic_value_string(statistics[i]);
+                    record.statistics.push_back(std::move(item));
+                }
+            }
+        }
+
+        std::uint32_t representation_count = 0U;
+        s.executable_representations_result =
+            s.get_executable_representations(
+                s.device, &executable_info, &representation_count, nullptr);
+        if (s.executable_representations_result == VK_SUCCESS &&
+            representation_count > 0U) {
+            representation_count = std::min(
+                representation_count, kMaxExecutableRepresentations);
+            std::vector<VkPipelineExecutableInternalRepresentationKHR>
+                representations(representation_count);
+            for (auto& representation : representations) {
+                representation.sType =
+                    VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INTERNAL_REPRESENTATION_KHR;
+            }
+            s.executable_representations_result =
+                s.get_executable_representations(
+                    s.device, &executable_info, &representation_count,
+                    representations.data());
+            if (s.executable_representations_result == VK_SUCCESS ||
+                s.executable_representations_result == VK_INCOMPLETE) {
+                std::vector<std::vector<std::uint8_t>> representation_data(
+                    representation_count);
+                for (std::uint32_t i = 0U; i < representation_count; ++i) {
+                    const std::uint64_t required_size =
+                        representations[i].dataSize;
+                    if (required_size > 0U &&
+                        required_size <= kMaxRepresentationCaptureBytes) {
+                        representation_data[i].resize(
+                            static_cast<std::size_t>(required_size));
+                        representations[i].pData =
+                            representation_data[i].data();
+                        representations[i].dataSize = required_size;
+                    } else {
+                        representations[i].pData = nullptr;
+                    }
+                }
+                const std::uint32_t requested_count = representation_count;
+                s.executable_representations_result =
+                    s.get_executable_representations(
+                        s.device, &executable_info, &representation_count,
+                        representations.data());
+                const bool usable =
+                    s.executable_representations_result == VK_SUCCESS ||
+                    s.executable_representations_result == VK_INCOMPLETE;
+                if (usable) {
+                    for (std::uint32_t i = 0U;
+                         i < std::min(representation_count, requested_count);
+                         ++i) {
+                        ExecutableRepresentationRecord item;
+                        item.name = representations[i].name;
+                        item.description = representations[i].description;
+                        item.is_text = representations[i].isText == VK_TRUE;
+                        item.data_size = representations[i].dataSize;
+                        item.data_retrieved = !representation_data[i].empty();
+                        if (item.is_text && item.data_retrieved) {
+                            const std::size_t available = std::min(
+                                static_cast<std::size_t>(item.data_size),
+                                representation_data[i].size());
+                            const std::size_t preview_size = std::min(
+                                available, kMaxRepresentationPreviewBytes);
+                            item.text_preview.assign(
+                                reinterpret_cast<const char*>(
+                                    representation_data[i].data()),
+                                preview_size);
+                            while (!item.text_preview.empty() &&
+                                   item.text_preview.back() == '\0') {
+                                item.text_preview.pop_back();
+                            }
+                            item.preview_truncated =
+                                available > kMaxRepresentationPreviewBytes;
+                        }
+                        record.representations.push_back(std::move(item));
+                    }
+                }
+            }
+        }
+        s.executable_records.push_back(std::move(record));
+    }
+}
+
 bool execute(State& s) {
     s.stage = "create_instance";
     VkApplicationInfo app{};
@@ -481,6 +782,7 @@ bool execute(State& s) {
     if (!s.instance_created) return false;
 
     if (!choose_compute_device(s)) return false;
+    if (s.compiler_requested) discover_pipeline_executable_support(s);
     if (s.compiler_parallel_invocations &&
         (s.properties.limits.maxComputeWorkGroupSize[0] <
              s.compiler_workgroup_size ||
@@ -507,10 +809,25 @@ bool execute(State& s) {
     device_info.queueCreateInfoCount = 1U;
     device_info.pQueueCreateInfos = &queue_info;
     device_info.pEnabledFeatures = &features;
+    VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR
+        enabled_executable_feature{};
+    const char* executable_extension_name =
+        VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME;
+    if (s.compiler_requested && s.executable_extension_supported &&
+        s.executable_feature_supported) {
+        enabled_executable_feature.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR;
+        enabled_executable_feature.pipelineExecutableInfo = VK_TRUE;
+        device_info.pNext = &enabled_executable_feature;
+        device_info.enabledExtensionCount = 1U;
+        device_info.ppEnabledExtensionNames = &executable_extension_name;
+        s.executable_extension_enabled = true;
+    }
     s.device_result = vkCreateDevice(s.physical, &device_info, nullptr, &s.device);
     s.device_created =
         s.device_result == VK_SUCCESS && s.device != VK_NULL_HANDLE;
     if (!s.device_created) return false;
+    load_pipeline_executable_functions(s);
     vkGetDeviceQueue(s.device, s.queue_family, 0U, &s.queue);
     s.queue_retrieved = s.queue != VK_NULL_HANDLE;
     if (!s.queue_retrieved) return false;
@@ -679,6 +996,11 @@ bool execute(State& s) {
     s.pipeline_created =
         s.pipeline_result == VK_SUCCESS && s.pipeline != VK_NULL_HANDLE;
     if (!s.pipeline_created) return false;
+    if (s.compiler_requested) {
+        // This capture-only duplicate is never submitted. The original
+        // pipeline remains the sole pipeline used by the timed workload.
+        collect_pipeline_executable_diagnostics(s, pipeline_info);
+    }
 
     s.stage = "record_compute_command";
     VkCommandPoolCreateInfo command_pool_info{};
@@ -995,6 +1317,8 @@ void cleanup(State& s) noexcept {
             vkDestroyFence(s.device, s.fence, nullptr);
         if (s.timestamp_query_pool != VK_NULL_HANDLE)
             vkDestroyQueryPool(s.device, s.timestamp_query_pool, nullptr);
+        if (s.executable_capture_pipeline != VK_NULL_HANDLE)
+            vkDestroyPipeline(s.device, s.executable_capture_pipeline, nullptr);
         if (s.command_pool != VK_NULL_HANDLE)
             vkDestroyCommandPool(s.device, s.command_pool, nullptr);
         if (s.pipeline != VK_NULL_HANDLE)
@@ -1200,6 +1524,73 @@ std::string make_report(const State& s) {
       << "\",\"expected\":\"0x" << std::hex
       << s.expected_value << std::dec
       << "\",\"verified\":" << b(s.verified) << "}"
+
+      << ",\"pipeline_executable_diagnostics\":{\"applicable\":"
+      << b(s.compiler_requested)
+      << ",\"extension_supported\":" << b(s.executable_extension_supported)
+      << ",\"feature_supported\":" << b(s.executable_feature_supported)
+      << ",\"extension_enabled\":" << b(s.executable_extension_enabled)
+      << ",\"functions_loaded\":" << b(s.executable_functions_loaded)
+      << ",\"extension_enumeration_result\":"
+      << static_cast<int>(s.executable_extension_enumeration_result)
+      << ",\"capture_pipeline_created\":"
+      << b(s.executable_capture_pipeline_created)
+      << ",\"capture_pipeline_result\":"
+      << static_cast<int>(s.executable_capture_pipeline_result)
+      << ",\"properties_result\":"
+      << static_cast<int>(s.executable_properties_result)
+      << ",\"statistics_result\":"
+      << static_cast<int>(s.executable_statistics_result)
+      << ",\"representations_result\":"
+      << static_cast<int>(s.executable_representations_result)
+      << ",\"properties_available\":"
+      << b(s.executable_properties_available)
+      << ",\"executable_count\":" << s.executable_records.size()
+      << ",\"executables\":[";
+    for (std::size_t executable_index = 0U;
+         executable_index < s.executable_records.size(); ++executable_index) {
+        if (executable_index != 0U) o << ",";
+        const ExecutableRecord& executable =
+            s.executable_records[executable_index];
+        o << "{\"name\":\"" << json_escape(executable.name)
+          << "\",\"description\":\"" << json_escape(executable.description)
+          << "\",\"stages\":" << executable.stages
+          << ",\"subgroup_size\":" << executable.subgroup_size
+          << ",\"statistics\":[";
+        for (std::size_t statistic_index = 0U;
+             statistic_index < executable.statistics.size(); ++statistic_index) {
+            if (statistic_index != 0U) o << ",";
+            const ExecutableStatisticRecord& statistic =
+                executable.statistics[statistic_index];
+            o << "{\"name\":\"" << json_escape(statistic.name)
+              << "\",\"description\":\""
+              << json_escape(statistic.description)
+              << "\",\"value\":\"" << json_escape(statistic.value) << "\"}";
+        }
+        o << "],\"internal_representations\":[";
+        for (std::size_t representation_index = 0U;
+             representation_index < executable.representations.size();
+             ++representation_index) {
+            if (representation_index != 0U) o << ",";
+            const ExecutableRepresentationRecord& representation =
+                executable.representations[representation_index];
+            o << "{\"name\":\"" << json_escape(representation.name)
+              << "\",\"description\":\""
+              << json_escape(representation.description)
+              << "\",\"is_text\":" << b(representation.is_text)
+              << ",\"data_size_bytes\":" << representation.data_size
+              << ",\"data_retrieved\":" << b(representation.data_retrieved)
+              << ",\"preview_truncated\":"
+              << b(representation.preview_truncated)
+              << ",\"text_preview\":\""
+              << json_escape(representation.text_preview) << "\"}";
+        }
+        o << "]}";
+    }
+    o << "]"
+      << ",\"capture_pipeline_submitted\":false"
+      << ",\"capture_pipeline_used_for_timing\":false"
+      << ",\"native_machine_code_exposed\":\"driver_dependent_not_assumed\"}"
       << ",\"gpu_commands_submitted\":" << b(s.queue_submitted)
       << ",\"user_data_touched\":false"
       << ",\"cleanup_deferred\":" << b(s.cleanup_deferred)

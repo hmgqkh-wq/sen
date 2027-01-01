@@ -110,3 +110,33 @@ all 4096 output elements after all 41 dispatches. The reported rate remains a
 source-IR workload metric: it is not native GPU instruction throughput, a
 pure ALU-only result, memory bandwidth, or game FPS. StorageBuffer traffic and
 the seven within-sample barriers remain in each measured interval.
+
+
+## RIFT v0.11.0 — optional Vulkan pipeline executable introspection
+
+For RIFT-generated compute workloads, the probe now checks whether the selected
+physical device advertises `VK_KHR_pipeline_executable_properties` and whether
+the `pipelineExecutableInfo` feature is supported. The extension and feature
+are enabled only when both checks pass.
+
+When available, the app builds a separate capture-only duplicate of the
+benchmark compute pipeline with executable-statistics and internal-
+representations capture flags. It queries executable names, descriptions,
+shader-stage masks, subgroup sizes, supported statistics, and internal
+representation metadata. Text representations are returned as bounded
+previews (up to 8 KiB); individual representation capture is capped at
+512 KiB. Binary representation payloads are not included in the JSON report.
+
+The diagnostic pipeline is never submitted and never used for GPU timing. The
+original pipeline remains the only pipeline in the benchmark command buffer.
+Unsupported extensions, missing function pointers, or diagnostic-pipeline
+creation/query failures are reported independently and do not abort the
+ordinary compute benchmark.
+
+Vulkan permits implementations to expose compiler statistics and internal
+representations such as intermediate compiler IR, final shader assembly, or
+opaque binary data, but the names, content, and availability are implementation-
+dependent. A reported representation is not assumed to be native Adreno
+machine code unless its contents and semantics establish that. A device that
+does not support this extension remains fully usable with the existing
+correctness and timing probes.
