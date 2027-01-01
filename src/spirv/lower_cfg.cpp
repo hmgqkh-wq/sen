@@ -166,13 +166,26 @@ void clear_partial_result(CfgLoweringResult& result) {
     result.parameter_uniformity.clear();
     result.buffer_loads.clear();
     result.buffer_stores.clear();
+    result.memory_barriers.clear();
+    for (std::size_t index = 0U; index < result.memory_barriers.size(); ++index) {
+        const MemoryBarrierInfo& barrier = result.memory_barriers[index];
+        if (!append_ref(barrier.source_block, barrier.source_instruction_index,
+                        MemoryEffectOperation::barrier, index)) return false;
+    }
+
     result.memory_effect_phis.clear();
     result.block_memory_effects.clear();
 }
 
+enum class MemoryEffectOperation : std::uint8_t {
+    load,
+    store,
+    barrier
+};
+
 struct MemoryEffectRef final {
     std::size_t source_instruction_index{0U};
-    bool is_load{false};
+    MemoryEffectOperation operation{MemoryEffectOperation::load};
     std::size_t access_index{0U};
 };
 
@@ -238,7 +251,7 @@ bool build_memory_effect_ssa(
     std::vector<std::vector<MemoryEffectRef>> effects_by_block(blocks.size());
     const auto append_ref = [&](const BlockId block,
                                 const std::size_t source_index,
-                                const bool is_load,
+                                const MemoryEffectOperation operation,
                                 const std::size_t access_index) {
         const auto found = block_indices.find(block);
         if (found == block_indices.end()) {
@@ -246,19 +259,19 @@ bool build_memory_effect_ssa(
             return false;
         }
         effects_by_block[found->second].push_back(
-            {source_index, is_load, access_index});
+            {source_index, operation, access_index});
         return true;
     };
 
     for (std::size_t index = 0U; index < result.buffer_loads.size(); ++index) {
         const BufferLoadInfo& load = result.buffer_loads[index];
         if (!append_ref(load.source_block, load.source_instruction_index,
-                        true, index)) return false;
+                        MemoryEffectOperation::load, index)) return false;
     }
     for (std::size_t index = 0U; index < result.buffer_stores.size(); ++index) {
         const BufferStoreInfo& store = result.buffer_stores[index];
         if (!append_ref(store.source_block, store.source_instruction_index,
-                        false, index)) return false;
+                        MemoryEffectOperation::store, index)) return false;
     }
 
     result.memory_effect_phis.clear();
@@ -316,14 +329,26 @@ bool build_memory_effect_ssa(
                 diagnostic = "memory-effect token ID space is exhausted";
                 return false;
             }
-            if (ref.is_load) {
+            switch (ref.operation) {
+            case MemoryEffectOperation::load: {
                 BufferLoadInfo& load = result.buffer_loads[ref.access_index];
                 load.effect_in = current;
                 load.effect_out = output;
-            } else {
+                break;
+            }
+            case MemoryEffectOperation::store: {
                 BufferStoreInfo& store = result.buffer_stores[ref.access_index];
                 store.effect_in = current;
                 store.effect_out = output;
+                break;
+            }
+            case MemoryEffectOperation::barrier: {
+                MemoryBarrierInfo& barrier =
+                    result.memory_barriers[ref.access_index];
+                barrier.effect_in = current;
+                barrier.effect_out = output;
+                break;
+            }
             }
             current = output;
         }
@@ -1157,6 +1182,65 @@ CfgLoweringResult lower_scalar_cfg_function(
                 return SPV_SUCCESS;
             }
 
+            if (instruction.opcode == SpvOpMemoryBarrier ||
+                instruction.opcode == SpvOpControlBarrier) {
+                const bool control =
+                    instruction.opcode == SpvOpControlBarrier;
+                const std::size_t expected_operands = control ? 3U : 2U;
+                if (instruction.num_operands != expected_operands) {
+                    fail("malformed OpMemoryBarrier/OpControlBarrier operands");
+                    return SPV_ERROR_INVALID_DATA;
+                }
+
+                const std::size_t execution_scope_operand = 0U;
+                const std::size_t memory_scope_operand = control ? 1U : 0U;
+                const std::size_t semantics_operand = control ? 2U : 1U;
+                ValueId execution_scope_id = 0U;
+                ValueId memory_scope_id = 0U;
+                ValueId semantics_id = 0U;
+                if ((control &&
+                     !read_id_operand(instruction, execution_scope_operand,
+                                      execution_scope_id)) ||
+                    !read_id_operand(instruction, memory_scope_operand,
+                                     memory_scope_id) ||
+                    !read_id_operand(instruction, semantics_operand,
+                                     semantics_id)) {
+                    fail("barrier scope and semantics operands must be valid IDs");
+                    return SPV_ERROR_INVALID_DATA;
+                }
+
+                const auto memory_scope = constants.find(memory_scope_id);
+                const auto semantics = constants.find(semantics_id);
+                if (memory_scope == constants.end() ||
+                    memory_scope->second.type != ValueType::u32 ||
+                    semantics == constants.end() ||
+                    semantics->second.type != ValueType::u32) {
+                    fail("barrier memory scope and semantics must resolve to u32 OpConstant values");
+                    return SPV_ERROR_INVALID_DATA;
+                }
+
+                MemoryBarrierInfo barrier;
+                barrier.kind = control
+                    ? MemoryBarrierKind::control : MemoryBarrierKind::memory;
+                if (control) {
+                    const auto execution_scope =
+                        constants.find(execution_scope_id);
+                    if (execution_scope == constants.end() ||
+                        execution_scope->second.type != ValueType::u32) {
+                        fail("ControlBarrier execution scope must resolve to a u32 OpConstant");
+                        return SPV_ERROR_INVALID_DATA;
+                    }
+                    barrier.execution_scope = execution_scope->second.bits;
+                }
+                barrier.memory_scope = memory_scope->second.bits;
+                barrier.memory_semantics = semantics->second.bits;
+                barrier.source_block = current_block().id;
+                barrier.source_instruction_index = instruction_index;
+                result.memory_barriers.push_back(barrier);
+                current_saw_non_phi = true;
+                return SPV_SUCCESS;
+            }
+
             if (instruction.opcode == SpvOpStore) {
                 ValueId pointer = 0U;
                 ValueId stored_value = 0U;
@@ -1752,6 +1836,18 @@ CfgLoweringResult lower_scalar_cfg_function(
         }
     }
 
+    if (result.buffer_loads.empty() && result.buffer_stores.empty() &&
+        !result.memory_barriers.empty()) {
+        std::string effect_diagnostic;
+        if (!build_memory_effect_ssa(result, effect_diagnostic)) {
+            add_diagnostic(result, instruction_index,
+                           "barrier effect-SSA construction failed: " +
+                               effect_diagnostic);
+            clear_partial_result(result);
+            return result;
+        }
+    }
+
     result.success = true;
     return result;
 }
@@ -1776,7 +1872,8 @@ std::vector<MemoryEffectDiagnostic> verify_memory_effect_ssa(
         return diagnostics;
     }
 
-    if (result.buffer_loads.empty() && result.buffer_stores.empty()) {
+    if (result.buffer_loads.empty() && result.buffer_stores.empty() &&
+        result.memory_barriers.empty()) {
         if (!result.memory_effect_phis.empty() ||
             !result.block_memory_effects.empty()) {
             report(ir::kInvalidBlock,
@@ -1795,6 +1892,10 @@ std::vector<MemoryEffectDiagnostic> verify_memory_effect_ssa(
     for (BufferStoreInfo& store : expected.buffer_stores) {
         store.effect_in = kInvalidMemoryEffectToken;
         store.effect_out = kInvalidMemoryEffectToken;
+    }
+    for (MemoryBarrierInfo& barrier : expected.memory_barriers) {
+        barrier.effect_in = kInvalidMemoryEffectToken;
+        barrier.effect_out = kInvalidMemoryEffectToken;
     }
 
     std::string construction_error;
@@ -1869,6 +1970,22 @@ std::vector<MemoryEffectDiagnostic> verify_memory_effect_ssa(
             actual.effect_out != canonical.effect_out) {
             report(actual.source_block,
                    "buffer store effect tokens do not preserve source order");
+            return diagnostics;
+        }
+    }
+    for (std::size_t index = 0U; index < result.memory_barriers.size(); ++index) {
+        const MemoryBarrierInfo& actual = result.memory_barriers[index];
+        const MemoryBarrierInfo& canonical = expected.memory_barriers[index];
+        if (actual.kind != canonical.kind ||
+            actual.execution_scope != canonical.execution_scope ||
+            actual.memory_scope != canonical.memory_scope ||
+            actual.memory_semantics != canonical.memory_semantics ||
+            actual.source_block != canonical.source_block ||
+            actual.source_instruction_index != canonical.source_instruction_index ||
+            actual.effect_in != canonical.effect_in ||
+            actual.effect_out != canonical.effect_out) {
+            report(canonical.source_block,
+                   "memory barrier metadata or effect tokens are inconsistent");
             return diagnostics;
         }
     }

@@ -18,6 +18,11 @@ enum class BufferResourceClass : std::uint8_t {
     storage_buffer
 };
 
+enum class MemoryBarrierKind : std::uint8_t {
+    memory,
+    control
+};
+
 using MemoryEffectTokenId = std::uint32_t;
 inline constexpr MemoryEffectTokenId kInitialMemoryEffectToken = 0U;
 inline constexpr MemoryEffectTokenId kInvalidMemoryEffectToken = UINT32_MAX;
@@ -84,6 +89,19 @@ struct BufferStoreInfo final {
     MemoryEffectTokenId effect_out{kInvalidMemoryEffectToken};
 };
 
+struct MemoryBarrierInfo final {
+    MemoryBarrierKind kind{MemoryBarrierKind::memory};
+    // OpMemoryBarrier has no execution scope; it remains UINT32_MAX.
+    std::uint32_t execution_scope{UINT32_MAX};
+    std::uint32_t memory_scope{0U};
+    // Preserve the raw SPIR-V Memory Semantics bit mask without weakening it.
+    std::uint32_t memory_semantics{0U};
+    ir::BlockId source_block{ir::kInvalidBlock};
+    std::size_t source_instruction_index{0U};
+    MemoryEffectTokenId effect_in{kInvalidMemoryEffectToken};
+    MemoryEffectTokenId effect_out{kInvalidMemoryEffectToken};
+};
+
 struct MemoryEffectDiagnostic final {
     ir::BlockId block{ir::kInvalidBlock};
     std::string message;
@@ -97,6 +115,7 @@ struct CfgLoweringResult final {
     // Memory provenance is explicit; loads are not misrepresented as pure ops.
     std::vector<BufferLoadInfo> buffer_loads;
     std::vector<BufferStoreInfo> buffer_stores;
+    std::vector<MemoryBarrierInfo> memory_barriers;
     std::vector<MemoryEffectPhi> memory_effect_phis;
     std::vector<BlockMemoryEffect> block_memory_effects;
     std::vector<LoweringDiagnostic> diagnostics;
