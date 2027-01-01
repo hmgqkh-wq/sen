@@ -8,9 +8,13 @@
 #include <limits>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "rift/ir/cfg.hpp"
+#include "rift/ir/cfg_passes.hpp"
 #include "rift/platform/vulkan_probe_shader.hpp"
+#include "rift/spirv/emit_cfg.hpp"
 
 namespace {
 
@@ -38,6 +42,10 @@ struct State final {
     VkFence fence{VK_NULL_HANDLE};
     VkQueryPool timestamp_query_pool{VK_NULL_HANDLE};
     VkPhysicalDeviceProperties properties{};
+    std::vector<std::uint32_t> shader_words{};
+    std::string entry_point_name{"main"};
+    std::uint32_t expected_value{rift::platform::kVulkanProbeExpectedValue};
+    std::uint32_t compiler_input{0U};
 
     const char* stage{"start"};
     VkResult instance_result{VK_NOT_READY};
@@ -78,6 +86,9 @@ struct State final {
     void* mapped{nullptr};
     std::uint32_t readback{0U};
 
+    bool compiler_requested{false};
+    bool compiler_optimized{false};
+    bool compiler_emitted{false};
     bool instance_created{false};
     bool physical_selected{false};
     bool compute_queue_found{false};
@@ -202,6 +213,66 @@ bool choose_compute_device(State& s) {
     }
     s.enumerate_result = VK_ERROR_FEATURE_NOT_PRESENT;
     return false;
+}
+
+
+bool prepare_rift_compiler_shader(State& s) {
+    constexpr std::uint32_t input_value = 17U;
+    s.compiler_requested = true;
+    s.compiler_input = input_value;
+
+    rift::ir::GraphFunction function;
+    function.name = "rift_multiply_add";
+    function.parameters = {rift::ir::ValueType::u32};
+    function.return_type = rift::ir::ValueType::u32;
+
+    rift::ir::BasicBlock block;
+    block.id = 1U;
+    block.instructions.emplace_back(
+        1U, rift::ir::Opcode::parameter_u32,
+        rift::ir::kInvalidValue, rift::ir::kInvalidValue, 0U);
+    block.instructions.emplace_back(
+        2U, rift::ir::Opcode::constant_u32,
+        rift::ir::kInvalidValue, rift::ir::kInvalidValue, 3U);
+    block.instructions.emplace_back(
+        3U, rift::ir::Opcode::constant_u32,
+        rift::ir::kInvalidValue, rift::ir::kInvalidValue, 5U);
+    block.instructions.emplace_back(
+        4U, rift::ir::Opcode::multiply_u32, 1U, 2U, 0U);
+    block.instructions.emplace_back(
+        5U, rift::ir::Opcode::add_u32, 4U, 3U, 0U);
+    block.terminator = rift::ir::Terminator{
+        rift::ir::TerminatorKind::return_value,
+        rift::ir::kInvalidBlock, rift::ir::kInvalidBlock,
+        rift::ir::kInvalidBlock, rift::ir::kInvalidValue, 5U};
+    function.blocks.push_back(std::move(block));
+
+    if (!rift::ir::verify_cfg(function).empty()) {
+        s.stage = "rift_ir_verification_failed";
+        return false;
+    }
+    rift::ir::CfgOptimizationStats optimization_stats;
+    std::vector<rift::ir::CfgDiagnostic> optimization_diagnostics;
+    if (!rift::ir::optimize_cfg(
+            function, optimization_stats, optimization_diagnostics) ||
+        !optimization_diagnostics.empty()) {
+        s.stage = "rift_ir_optimization_failed";
+        return false;
+    }
+    s.compiler_optimized = true;
+
+    rift::spirv::CfgEmissionResult emitted =
+        rift::spirv::emit_cfg_compute_module(function, input_value);
+    if (!emitted.success || emitted.words.empty()) {
+        s.stage = "rift_spirv_emission_failed";
+        return false;
+    }
+
+    s.shader_words = std::move(emitted.words);
+    s.entry_point_name = "rift_probe_entry";
+    s.compiler_emitted = true;
+    s.expected_value = input_value * 3U + 5U;
+    return true;
 }
 
 bool execute(State& s) {
@@ -337,9 +408,14 @@ bool execute(State& s) {
     s.stage = "create_shader_and_pipeline";
     VkShaderModuleCreateInfo shader_info{};
     shader_info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-    shader_info.codeSize =
-        rift::platform::kVulkanProbeComputeShader.size() * sizeof(std::uint32_t);
-    shader_info.pCode = rift::platform::kVulkanProbeComputeShader.data();
+    const std::uint32_t* shader_data = s.shader_words.empty()
+        ? rift::platform::kVulkanProbeComputeShader.data()
+        : s.shader_words.data();
+    const std::size_t shader_word_count = s.shader_words.empty()
+        ? rift::platform::kVulkanProbeComputeShader.size()
+        : s.shader_words.size();
+    shader_info.codeSize = shader_word_count * sizeof(std::uint32_t);
+    shader_info.pCode = shader_data;
     s.shader_result =
         vkCreateShaderModule(s.device, &shader_info, nullptr, &s.shader);
     s.shader_created =
@@ -361,7 +437,7 @@ bool execute(State& s) {
     stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
     stage.module = s.shader;
-    stage.pName = "main";
+    stage.pName = s.entry_point_name.c_str();
     VkComputePipelineCreateInfo pipeline_info{};
     pipeline_info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
     pipeline_info.stage = stage;
@@ -553,7 +629,7 @@ bool execute(State& s) {
     std::memcpy(&s.readback, s.mapped, sizeof(s.readback));
     vkUnmapMemory(s.device, s.memory);
     s.mapped = nullptr;
-    s.verified = s.readback == rift::platform::kVulkanProbeExpectedValue;
+    s.verified = s.readback == s.expected_value;
     s.stage = s.verified ? "verified" : "readback_mismatch";
     return s.verified;
 }
@@ -681,6 +757,13 @@ std::string make_report(const State& s) {
       << ",\"gpu_elapsed_ticks\":" << s.gpu_elapsed_ticks
       << ",\"gpu_elapsed_ns\":" << s.gpu_elapsed_ns
       << ",\"host_submit_wait_ns\":" << s.host_submit_wait_ns << "}"
+      << ",\"rift_compiler\":{\"requested\":" << b(s.compiler_requested)
+      << ",\"optimized\":" << b(s.compiler_optimized)
+      << ",\"emitted\":" << b(s.compiler_emitted)
+      << ",\"input\":" << s.compiler_input
+      << ",\"spirv_words\":" << s.shader_words.size()
+      << ",\"entry_point\":\"" << s.entry_point_name << "\""
+      << ",\"expected_output\":" << s.expected_value << "}"
       << ",\"readback\":{\"mapped\":" << b(s.mapped_ok)
       << ",\"map_result\":" << static_cast<int>(s.map_result)
       << ",\"invalidate_attempted\":" << b(s.invalidate_attempted)
@@ -688,7 +771,7 @@ std::string make_report(const State& s) {
       << ",\"host_visible\":" << b(s.host_visible)
       << ",\"value\":\"0x" << std::hex << s.readback
       << "\",\"expected\":\"0x" << std::hex
-      << rift::platform::kVulkanProbeExpectedValue << std::dec
+      << s.expected_value << std::dec
       << "\",\"verified\":" << b(s.verified) << "}"
       << ",\"gpu_commands_submitted\":" << b(s.queue_submitted)
       << ",\"user_data_touched\":false"
@@ -706,6 +789,31 @@ Java_org_a840forge_riftprobe_MainActivity_nativeVulkanComputeProbeJson(
     State state;
     try {
         (void)execute(state);
+    } catch (...) {
+        state.internal_error = true;
+        state.stage = "internal_exception";
+    }
+    cleanup(state);
+
+    try {
+        const std::string report = make_report(state);
+        return env->NewStringUTF(report.c_str());
+    } catch (...) {
+        return env->NewStringUTF(
+            "{\"schema\":\"rift-vulkan-compute-probe-v1\","
+            "\"stage\":\"report_allocation_failed\","
+            "\"internal_error\":true}");
+    }
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_a840forge_riftprobe_MainActivity_nativeRiftCompilerProbeJson(
+    JNIEnv* env, jobject /* thiz */) {
+    State state;
+    try {
+        if (prepare_rift_compiler_shader(state)) {
+            (void)execute(state);
+        }
     } catch (...) {
         state.internal_error = true;
         state.stage = "internal_exception";
