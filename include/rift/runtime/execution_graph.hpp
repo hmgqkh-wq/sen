@@ -67,6 +67,7 @@ struct GraphCompileLimits final {
     std::size_t max_nodes{16384U};
     std::size_t max_resource_accesses{65536U};
     std::size_t max_edges{262144U};
+    std::size_t max_hazard_comparisons{2000000U};
 };
 
 struct GraphCompileResult final {

@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <limits>
 #include <vector>
+#include <utility>
 
 using namespace rift::runtime;
 
@@ -137,4 +138,18 @@ RIFT_TEST(test_execution_graph_rejects_invalid_ranges_and_limits) {
     const GraphCompileResult limited = compile_execution_graph(too_many, limits);
     RIFT_CHECK(!limited.success);
     RIFT_CHECK(limited.status == GraphCompileStatus::resource_limit_exceeded);
+}
+
+RIFT_TEST(test_execution_graph_bounds_alias_comparison_work) {
+    ExecutionGraph graph;
+    graph.nodes.push_back(node(1U, {
+        {13U, 0U, 32U, ResourceAccessMode::read_write, MemoryDomain::host},
+        {13U, 0U, 32U, ResourceAccessMode::read_write, MemoryDomain::host},
+        {13U, 0U, 32U, ResourceAccessMode::read_write, MemoryDomain::host}
+    }));
+    GraphCompileLimits limits;
+    limits.max_hazard_comparisons = 1U;
+    const GraphCompileResult result = compile_execution_graph(graph, limits);
+    RIFT_CHECK(!result.success);
+    RIFT_CHECK(result.status == GraphCompileStatus::resource_limit_exceeded);
 }

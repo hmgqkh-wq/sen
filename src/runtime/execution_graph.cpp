@@ -183,6 +183,7 @@ GraphCompileResult compile_execution_graph(
         }
     }
 
+    std::size_t hazard_comparisons = 0U;
     // Sweep each resource's byte ranges. Read/read pairs remain independent;
     // a write is compared with every overlapping active access. Edges follow
     // insertion order even though the sweep is ordered by byte offset.
@@ -207,6 +208,12 @@ GraphCompileResult compile_execution_graph(
             const std::vector<AccessRef>& candidates =
                 writes(current.mode) ? active_all : active_writes;
             for (const AccessRef& previous : candidates) {
+                if (hazard_comparisons >= limits.max_hazard_comparisons) {
+                    result.status = GraphCompileStatus::resource_limit_exceeded;
+                    result.diagnostic = "execution graph exceeds the hazard-comparison limit";
+                    return result;
+                }
+                ++hazard_comparisons;
                 if (previous.node_index == current.node_index ||
                     !overlaps(previous, current)) {
                     continue;
