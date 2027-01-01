@@ -1434,6 +1434,26 @@ CfgLoweringResult lower_scalar_cfg_function(
         return result;
     }
 
+    if (!result.buffer_loads.empty()) {
+        const rift::ir::UniformityResult uniformity =
+            rift::ir::analyze_uniformity(
+                result.function, result.parameter_uniformity);
+        if (!uniformity.valid) {
+            add_diagnostic(result, instruction_index,
+                           "could not classify descriptor-backed load addresses");
+            result.function = GraphFunction{};
+            result.parameter_uniformity.clear();
+            result.buffer_loads.clear();
+            return result;
+        }
+        for (BufferLoadInfo& load : result.buffer_loads) {
+            load.address_uniformity =
+                load.dynamic_index == kInvalidValue
+                    ? rift::ir::Uniformity::uniform
+                    : uniformity.value_of(load.dynamic_index);
+        }
+    }
+
     result.success = true;
     return result;
 }

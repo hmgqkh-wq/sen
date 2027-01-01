@@ -99,3 +99,10 @@ descriptor arrays, multiple dynamic array indices, unsupported types, missing
 Offset/ArrayStride decorations and non-u32 loads fail closed. The executable
 Vulkan wrapper does not yet bind or execute these descriptor-backed accesses.
 A typed memory/effect IR and descriptor-aware backend are still required.
+
+For each extracted buffer load, the frontend also classifies its effective
+address separately. A static descriptor plus static offset is uniform; when
+there is one dynamic array index, the CFG uniformity pass classifies that index
+and records the result as `address_uniformity`. This fact does not upgrade the
+loaded value: the value remains unknown until aliasing, write effects, and
+Vulkan synchronization semantics are modeled and proven.

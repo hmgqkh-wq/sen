@@ -317,32 +317,38 @@ OpFunctionEnd
 constexpr std::string_view kStorageBufferLoadModule = R"(
 OpCapability Shader
 OpMemoryModel Logical GLSL450
-OpEntryPoint GLCompute %main "main" %buffer
+OpEntryPoint GLCompute %main "main" %buffer %workgroup_id
 OpExecutionMode %main LocalSize 64 1 1
 OpName %main "main"
 OpName %load_element "load_element"
 OpDecorate %buffer DescriptorSet 2
 OpDecorate %buffer Binding 7
+OpDecorate %workgroup_id BuiltIn WorkgroupId
 OpDecorate %block Block
 OpMemberDecorate %block 0 Offset 16
 OpDecorate %runtime_u32 ArrayStride 4
 %void = OpTypeVoid
 %u32 = OpTypeInt 32 0
+%v3u32 = OpTypeVector %u32 3
+%ptr_input_v3u32 = OpTypePointer Input %v3u32
+%ptr_input_u32 = OpTypePointer Input %u32
 %runtime_u32 = OpTypeRuntimeArray %u32
 %block = OpTypeStruct %runtime_u32
 %ptr_storage_block = OpTypePointer StorageBuffer %block
 %ptr_storage_u32 = OpTypePointer StorageBuffer %u32
 %void_fn = OpTypeFunction %void
-%load_fn = OpTypeFunction %u32 %u32
+%load_fn = OpTypeFunction %u32
 %zero = OpConstant %u32 0
 %buffer = OpVariable %ptr_storage_block StorageBuffer
+%workgroup_id = OpVariable %ptr_input_v3u32 Input
 %main = OpFunction %void None %void_fn
 %main_entry = OpLabel
 OpReturn
 OpFunctionEnd
 %load_element = OpFunction %u32 None %load_fn
-%index = OpFunctionParameter %u32
 %entry = OpLabel
+%workgroup_x_ptr = OpAccessChain %ptr_input_u32 %workgroup_id %zero
+%index = OpLoad %u32 %workgroup_x_ptr
 %element_ptr = OpAccessChain %ptr_storage_u32 %buffer %zero %index
 %element = OpLoad %u32 %element_ptr
 OpReturnValue %element
@@ -1272,7 +1278,7 @@ RIFT_TEST(test_spirv_cfg_extracts_storage_buffer_load_provenance) {
     RIFT_CHECK(lowered.function.parameters.size() == 2U);
     RIFT_CHECK(lowered.parameter_uniformity.size() == 2U);
     RIFT_CHECK(lowered.parameter_uniformity[0U] ==
-               rift::ir::Uniformity::unknown);
+               rift::ir::Uniformity::uniform);
     RIFT_CHECK(lowered.parameter_uniformity[1U] ==
                rift::ir::Uniformity::unknown);
     RIFT_CHECK(lowered.buffer_loads.size() == 1U);
@@ -1287,6 +1293,7 @@ RIFT_TEST(test_spirv_cfg_extracts_storage_buffer_load_provenance) {
     RIFT_CHECK(load.base_offset_bytes == 16U);
     RIFT_CHECK(load.dynamic_index == lowered.function.blocks.front().instructions[0U].result);
     RIFT_CHECK(load.array_stride_bytes == 4U);
+    RIFT_CHECK(load.address_uniformity == rift::ir::Uniformity::uniform);
     RIFT_CHECK(load.array_length == 0U);
     RIFT_CHECK(load.access_size_bytes == 4U);
     RIFT_CHECK(load.alignment_bytes == 0U);
@@ -1296,6 +1303,8 @@ RIFT_TEST(test_spirv_cfg_extracts_storage_buffer_load_provenance) {
     RIFT_CHECK(analysis.valid);
     const auto& block = lowered.function.blocks.front();
     RIFT_CHECK(block.instructions.size() == 2U);
+    RIFT_CHECK(analysis.value_of(block.instructions[0U].result) ==
+               rift::ir::Uniformity::uniform);
     RIFT_CHECK(analysis.value_of(block.instructions[1U].result) ==
                rift::ir::Uniformity::unknown);
     RIFT_CHECK(analysis.value_of(block.terminator.return_value) ==

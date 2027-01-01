@@ -34,6 +34,8 @@ struct BufferLoadInfo final {
     std::uint32_t access_size_bytes{4U};
     // Unknown alignment is zero. No alignment is inferred from an index.
     std::uint32_t alignment_bytes{0U};
+    // Address uniformity is independent of loaded-value uniformity.
+    ir::Uniformity address_uniformity{ir::Uniformity::unknown};
     bool descriptor_non_writable{false};
 };
 
