@@ -58,7 +58,8 @@ dispatches; readback must match before the report is marked verified.
 
 The benchmark reports source-IR integer operation counts, timestamp duration,
 shader-input upload/flush status, and dispatch count. Its timestamp scope includes
-the 64 dispatches, storage-buffer read/write operations, and inter-dispatch
-barriers. It is a single-invocation serial dependency-chain latency microbenchmark,
+the 64 dispatches, storage-buffer read/write operations, inter-dispatch barriers,
+and the final shader-to-host visibility dependency. It is a single-invocation
+serial dependency-chain latency microbenchmark,
 not parallel ALU throughput, memory bandwidth, game FPS, or a claim of Adreno
 native-code generation. Vulkan still executes SPIR-V through the system driver.
