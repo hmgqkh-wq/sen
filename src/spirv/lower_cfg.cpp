@@ -210,6 +210,7 @@ CfgLoweringResult lower_scalar_cfg_function(
     std::unordered_map<ValueId, std::vector<ValueId>> struct_members;
     std::unordered_map<ValueId, ArrayTypeInfo> array_types;
     std::unordered_map<ValueId, DescriptorDecorations> id_decorations;
+    std::unordered_map<ValueId, std::uint32_t> builtin_decorations;
     std::unordered_map<std::uint64_t, std::uint32_t> member_offsets;
     std::unordered_map<ValueId, BuiltinPointerOrigin> builtin_pointer_origins;
     std::unordered_map<ValueId, BufferPointerOrigin> buffer_pointer_origins;
