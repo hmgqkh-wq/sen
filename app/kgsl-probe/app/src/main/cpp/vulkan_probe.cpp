@@ -1617,8 +1617,10 @@ bool execute(State& s) {
             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
             0U, 1U, &dependency, 0U, nullptr, 0U, nullptr);
     };
-    bool latest_is_output_buffer =
-        s.compiler_separate_input_output_buffers;
+    // The initial payload is uploaded to s.buffer, never output_buffer.
+    // Select the normal descriptor set for the first dispatch; subsequent
+    // dispatches alternate input/output allocations after each completed write.
+    bool latest_is_output_buffer = false;
     const auto record_dispatch = [&]() {
         if (s.compiler_separate_input_output_buffers) {
             const VkDescriptorSet active_set = latest_is_output_buffer
