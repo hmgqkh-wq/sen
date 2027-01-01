@@ -348,7 +348,7 @@ OpDecorate %runtime_u32 ArrayStride 4
 %store_diamond_fn = OpTypeFunction %void %bool %u32
 %zero = OpConstant %u32 0
 %scope_workgroup = OpConstant %u32 2
-%semantics_release_workgroup = OpConstant %u32 260
+%semantics_release_uniform_memory = OpConstant %u32 68
 %buffer = OpVariable %ptr_storage_block StorageBuffer
 %workgroup_id = OpVariable %ptr_input_v3u32 Input
 %global_id = OpVariable %ptr_input_v3u32 Input
@@ -394,7 +394,7 @@ OpFunctionEnd
 %modify_index = OpLoad %u32 %modify_index_ptr
 %modify_pointer = OpAccessChain %ptr_storage_u32 %buffer %zero %modify_index
 OpStore %modify_pointer %payload
-OpMemoryBarrier %scope_workgroup %semantics_release_workgroup
+OpMemoryBarrier %scope_workgroup %semantics_release_uniform_memory
 %modified_value = OpLoad %u32 %modify_pointer
 OpReturnValue %modified_value
 OpFunctionEnd
