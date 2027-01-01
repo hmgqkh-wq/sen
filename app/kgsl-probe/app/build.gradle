@@ -10,8 +10,8 @@ android {
         applicationId 'org.a840forge.riftprobe'
         minSdk 28
         targetSdk 35
-        versionCode 25
-        versionName '0.21.4'
+        versionCode 26
+        versionName '0.21.5'
 
         ndk {
             abiFilters 'arm64-v8a'

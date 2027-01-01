@@ -2761,6 +2761,34 @@ bool same_dot_product_device(const State& lhs, const State& rhs) noexcept {
         lhs.timestamp_period_ns == rhs.timestamp_period_ns;
 }
 
+void append_timestamp_quality_json(
+    std::ostringstream& o,
+    const std::vector<std::uint64_t>& samples) {
+    const rift::platform::TimestampSummary summary =
+        rift::platform::summarize_gpu_timestamps(samples);
+    o << "{\"mean_gpu_elapsed_ns\":" << summary.mean_ns
+      << ",\"median_absolute_deviation_ns\":"
+      << summary.median_absolute_deviation_ns
+      << ",\"coefficient_of_variation_basis_points\":"
+      << summary.coefficient_of_variation_basis_points
+      << ",\"robust_outlier_threshold_ns\":"
+      << summary.robust_outlier_threshold_ns
+      << ",\"suspicious_outlier_count\":"
+      << summary.suspicious_outlier_count
+      << ",\"suspicious_outlier_sample_indices\":[";
+    bool first = true;
+    for (std::size_t index = 0U; index < samples.size(); ++index) {
+        if (!rift::platform::is_suspicious_timestamp_outlier(
+                samples[index], summary)) {
+            continue;
+        }
+        if (!first) o << ",";
+        o << index;
+        first = false;
+    }
+    o << "]}";
+}
+
 std::string make_dot_product_comparison_run_json(
     const State& s,
     const rift::platform::DotProductVariant variant,
@@ -2785,7 +2813,9 @@ std::string make_dot_product_comparison_run_json(
     o << "],\"gpu_elapsed_ns_min\":" << s.gpu_elapsed_ns_min
       << ",\"gpu_elapsed_ns_median\":" << s.gpu_elapsed_ns
       << ",\"gpu_elapsed_ns_max\":" << s.gpu_elapsed_ns_max
-      << ",\"host_submit_wait_ns\":" << s.host_submit_wait_ns
+      << ",\"sample_quality\":";
+    append_timestamp_quality_json(o, s.gpu_elapsed_ns_samples);
+    o << ",\"host_submit_wait_ns\":" << s.host_submit_wait_ns
       << ",\"feature_enabled\":" << b(s.integer_dot_product_enabled)
       << ",\"integer_dot_product_supported\":"
       << b(s.integer_dot_product_supported)
@@ -2847,7 +2877,9 @@ std::string make_dot_product_comparison_variant_json(
     o << "],\"min_gpu_elapsed_ns\":" << summary.min_ns
       << ",\"median_gpu_elapsed_ns\":" << summary.median_ns
       << ",\"max_gpu_elapsed_ns\":" << summary.max_ns
-      << ",\"equivalent_dot_products_per_sample\":"
+      << ",\"sample_quality\":";
+    append_timestamp_quality_json(o, samples);
+    o << ",\"equivalent_dot_products_per_sample\":"
       << equivalent_dot_products_per_sample
       << ",\"equivalent_dot_products_per_second\":"
       << (summary.valid && summary.median_ns > 0U
@@ -2973,6 +3005,8 @@ std::string make_dot_product_comparison_report(
       << ",\"timing_includes_inter_dispatch_barriers\":true"
       << ",\"timing_excludes_sample_boundary_barriers\":true"
       << ",\"timing_excludes_pipeline_creation_and_host_readback\":true"
+      << ",\"sample_quality_policy\":\"flag when distance from median exceeds max(6*1.4826*MAD, 2% of median); never discard samples\""
+      << ",\"coefficient_of_variation_unit\":\"basis_points; 100 = 1 percent\""
       << ",\"each_run_uses_a_fresh_vulkan_instance_and_device\":true"
       << ",\"all_runs_completed_and_verified\":" << b(runs_complete) << "}"
       << ",\"packed_udot\":"

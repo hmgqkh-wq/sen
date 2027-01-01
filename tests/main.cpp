@@ -56,6 +56,8 @@ void test_spirv_lowers_unsigned_scalar_function_into_rift_ssa();
 void test_dot_product_comparison_uses_balanced_abba_order();
 void test_gpu_timestamp_summary_handles_odd_and_even_sample_counts();
 void test_gpu_timestamp_summary_rejects_empty_samples();
+void test_gpu_timestamp_summary_flags_isolated_latency_spike();
+void test_gpu_timestamp_summary_does_not_flag_stable_scalar_samples();
 void test_spirv_lowers_all_supported_scalar_ops_and_optimizer_is_equivalent();
 void test_spirv_lowers_void_entry_point_without_fabricating_work();
 void test_spirv_lowers_f32_scalar_ops_without_unsafe_rewrites();
@@ -178,6 +180,8 @@ int main() {
  RIFT_RUN(test_dot_product_comparison_uses_balanced_abba_order);
  RIFT_RUN(test_gpu_timestamp_summary_handles_odd_and_even_sample_counts);
  RIFT_RUN(test_gpu_timestamp_summary_rejects_empty_samples);
+ RIFT_RUN(test_gpu_timestamp_summary_flags_isolated_latency_spike);
+ RIFT_RUN(test_gpu_timestamp_summary_does_not_flag_stable_scalar_samples);
  RIFT_RUN(test_spirv_lowers_unsigned_scalar_function_into_rift_ssa);
  RIFT_RUN(test_spirv_lowers_all_supported_scalar_ops_and_optimizer_is_equivalent);
  RIFT_RUN(test_spirv_lowers_void_entry_point_without_fabricating_work);
