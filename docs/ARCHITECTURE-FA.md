@@ -33,7 +33,7 @@ IR از نوع SSA با نوع‌های u32، bool و f32 است. عملیات �
 **محدودیت عمدی:** signed/64-bit integer، float غیر از f32 scalar محدود، vector، pointer، memory, atomic, barrier, subgroup و CFG چندبخشی هنوز پشتیبانی نمی‌شوند. اضافه‌کردن این‌ها به‌ویژه memory/control flow نیازمند effect model و semantics دقیق است؛ CSE/DCE فعلی فقط برای دستورهای pure صحیح است.
 
 ## رفت‌وبرگشت SPIR-V
-`emit_cfg_module` یک GraphFunction معتبر را به ماژول SPIR-V Vulkan 1.4 صادر می‌کند و خروجی را دوباره با SPIRV-Tools اعتبارسنجی می‌کند. برای مستقل بودن ماژول از نظر Vulkan، یک compute entry بی‌اثر تولید می‌شود و تابع GraphFunction به‌صورت helper در همان ماژول قرار می‌گیرد؛ این entry تابع helper را اجرا نمی‌کند. بنابراین این مسیر فعلاً IR-to-SPIR-V round-trip و تست semantics است، نه dispatch واقعی helper روی GPU و نه codegen ماشین A840.
+`emit_cfg_module` همچنان برای round-trip ساختاری ماژول SPIR-V Vulkan 1.4 با entry بی‌اثر به‌کار می‌رود. مسیر جدید `emit_cfg_compute_module` محدودیت را یک گام جلو می‌برد: برای GraphFunction با یک پارامتر u32 و خروجی u32، یک wrapper اجرایی Vulkan 1.1/SPIR-V 1.3 می‌سازد که helper را با `OpFunctionCall` فراخوانی می‌کند و نتیجه را در StorageBuffer می‌نویسد. این مسیر روی Host با SPIRV-Tools اعتبارسنجی می‌شود و در APK آزمایشی به اجرای واقعی Vulkan متصل شده است؛ تأیید اجرای آن روی Adreno 840 هنوز نیازمند گزارش دستگاه است. این هنوز codegen ماشین A840 یا ICD مستقل نیست.
 
 ## مدل CFG و SSA چندبخشی
 `GraphFunction` شامل basic blockها، phi nodeها و terminatorهای branch/conditional-branch/switch/return است. `verify_cfg` predecessorها، reachability، تطابق دقیق ورودی‌های phi با predecessorها، یکتایی SSA ID، نوع operand و dominance را بررسی می‌کند؛ loop-carried phi هم در importer و evaluator پوشش تست دارد.
