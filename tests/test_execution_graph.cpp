@@ -4,6 +4,8 @@
 
 #include <cstdint>
 #include <limits>
+#include <random>
+#include <algorithm>
 #include <vector>
 #include <utility>
 
@@ -152,4 +154,114 @@ RIFT_TEST(test_execution_graph_bounds_alias_comparison_work) {
     const GraphCompileResult result = compile_execution_graph(graph, limits);
     RIFT_CHECK(!result.success);
     RIFT_CHECK(result.status == GraphCompileStatus::resource_limit_exceeded);
+}
+
+RIFT_TEST(test_execution_graph_matches_randomized_hazard_oracle) {
+    std::mt19937_64 random(0xA8405EEDULL);
+    std::uniform_int_distribution<unsigned int> node_count_dist(1U, 12U);
+    std::uniform_int_distribution<unsigned int> access_count_dist(0U, 4U);
+    std::uniform_int_distribution<unsigned int> resource_dist(1U, 5U);
+    std::uniform_int_distribution<unsigned int> offset_dist(0U, 63U);
+    std::uniform_int_distribution<unsigned int> size_dist(1U, 16U);
+    std::uniform_int_distribution<unsigned int> mode_dist(1U, 3U);
+    std::uniform_int_distribution<unsigned int> domain_dist(1U, 4U);
+
+    const auto mode_reads = [](const ResourceAccessMode mode) {
+        return mode == ResourceAccessMode::read ||
+               mode == ResourceAccessMode::read_write;
+    };
+    const auto mode_writes = [](const ResourceAccessMode mode) {
+        return mode == ResourceAccessMode::write ||
+               mode == ResourceAccessMode::read_write;
+    };
+
+    for (unsigned int trial = 0U; trial < 300U; ++trial) {
+        ExecutionGraph graph;
+        const unsigned int node_count = node_count_dist(random);
+        graph.nodes.reserve(node_count);
+        for (unsigned int i = 0U; i < node_count; ++i) {
+            std::vector<ResourceAccess> resources;
+            const unsigned int count = access_count_dist(random);
+            resources.reserve(count);
+            for (unsigned int j = 0U; j < count; ++j) {
+                const auto mode = static_cast<ResourceAccessMode>(mode_dist(random));
+                const auto domain = static_cast<MemoryDomain>(domain_dist(random));
+                resources.push_back({
+                    resource_dist(random),
+                    offset_dist(random),
+                    size_dist(random),
+                    mode,
+                    domain
+                });
+            }
+            graph.nodes.push_back(node(100U + i, std::move(resources)));
+        }
+
+        const GraphCompileResult result = compile_execution_graph(graph);
+        RIFT_CHECK(result.success);
+
+        for (unsigned int i = 0U; i < node_count; ++i) {
+            for (unsigned int j = i + 1U; j < node_count; ++j) {
+                std::uint32_t expected_reasons = dependency_none;
+                bool expected_transfer = false;
+                for (const ResourceAccess& earlier : graph.nodes[i].resources) {
+                    for (const ResourceAccess& later : graph.nodes[j].resources) {
+                        if (earlier.resource_id != later.resource_id) continue;
+                        const std::uint64_t earlier_end =
+                            earlier.offset_bytes + earlier.size_bytes;
+                        const std::uint64_t later_end =
+                            later.offset_bytes + later.size_bytes;
+                        if (earlier.offset_bytes >= later_end ||
+                            later.offset_bytes >= earlier_end) continue;
+
+                        if (mode_writes(earlier.mode) && mode_reads(later.mode))
+                            expected_reasons |= dependency_read_after_write;
+                        if (mode_reads(earlier.mode) && mode_writes(later.mode))
+                            expected_reasons |= dependency_write_after_read;
+                        if (mode_writes(earlier.mode) && mode_writes(later.mode))
+                            expected_reasons |= dependency_write_after_write;
+
+                        if (mode_writes(earlier.mode) || mode_writes(later.mode)) {
+                            if (earlier.domain != later.domain) {
+                                expected_reasons |= dependency_cross_domain_visibility;
+                                if (earlier.domain != MemoryDomain::shared &&
+                                    later.domain != MemoryDomain::shared) {
+                                    expected_transfer = true;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                const ExecutionEdge* actual =
+                    find_edge(result, 100U + i, 100U + j);
+                if (expected_reasons == dependency_none) {
+                    RIFT_CHECK(actual == nullptr);
+                } else {
+                    RIFT_CHECK(actual != nullptr);
+                    RIFT_CHECK(actual->reasons == expected_reasons);
+                    RIFT_CHECK(actual->requires_transfer == expected_transfer);
+                }
+            }
+        }
+
+        std::vector<std::size_t> positions(node_count, node_count);
+        RIFT_CHECK(result.topological_order.size() == node_count);
+        for (std::size_t position = 0U;
+             position < result.topological_order.size(); ++position) {
+            const ExecutionNodeId id = result.topological_order[position];
+            RIFT_CHECK(id >= 100U && id < 100U + node_count);
+            const std::size_t index = static_cast<std::size_t>(id - 100U);
+            RIFT_CHECK(positions[index] == node_count);
+            positions[index] = position;
+        }
+        for (const ExecutionEdge& edge : result.edges) {
+            const std::size_t from =
+                static_cast<std::size_t>(edge.from - 100U);
+            const std::size_t to =
+                static_cast<std::size_t>(edge.to - 100U);
+            RIFT_CHECK(from < node_count && to < node_count);
+            RIFT_CHECK(positions[from] < positions[to]);
+        }
+    }
 }

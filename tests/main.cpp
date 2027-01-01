@@ -5,6 +5,7 @@ void test_compute_fabric_never_routes_rasterization_to_npu();
 void test_compute_fabric_rejects_bad_resource_and_does_not_submit();
 void test_compute_fabric_does_not_retry_ambiguous_submit_failure();
 void test_compute_fabric_rejects_ticketless_success();
+void test_execution_graph_matches_randomized_hazard_oracle();
 void test_execution_graph_builds_read_after_write_dependency();
 void test_execution_graph_keeps_disjoint_ranges_and_read_pairs_parallel();
 void test_execution_graph_detects_partial_overlap_and_write_after_read();
@@ -72,6 +73,7 @@ void test_spirv_cfg_switch_distinct_literals_share_one_phi_predecessor();
 void test_spirv_cfg_emission_rejects_invalid_graph();
 
 int main() {
+ RIFT_RUN(test_execution_graph_matches_randomized_hazard_oracle);
  RIFT_RUN(test_execution_graph_builds_read_after_write_dependency);
  RIFT_RUN(test_execution_graph_keeps_disjoint_ranges_and_read_pairs_parallel);
  RIFT_RUN(test_execution_graph_detects_partial_overlap_and_write_after_read);
