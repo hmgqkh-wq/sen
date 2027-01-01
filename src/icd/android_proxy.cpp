@@ -76,9 +76,12 @@ HwVulkanDevice* g_vendor_device = nullptr;
 void* g_vendor_library = nullptr;
 std::uint32_t g_open_count = 0U;
 PFN_vkGetDeviceProcAddr g_vendor_get_device_proc_addr = nullptr;
+PFN_vkDestroyDevice g_vendor_destroy_device_gipa = nullptr;
 PFN_vkCreateShaderModule g_vendor_create_shader_module_gipa = nullptr;
 std::unordered_map<VkDevice, PFN_vkCreateShaderModule>
     g_vendor_create_shader_module_by_device;
+std::unordered_map<VkDevice, PFN_vkDestroyDevice>
+    g_vendor_destroy_device_by_device;
 constexpr std::size_t kMaxShaderModuleBytes = 16U * 1024U * 1024U;
 void log_error(const char* message) noexcept {
     __android_log_write(ANDROID_LOG_ERROR, kTag, message);
@@ -199,6 +202,8 @@ VkResult VKAPI_CALL proxy_create_instance(
     if (vendor == nullptr) return VK_ERROR_INITIALIZATION_FAILED;
     return vendor->CreateInstance(create_info, allocator, instance);
 }
+void VKAPI_CALL proxy_destroy_device(
+    VkDevice device, const VkAllocationCallbacks* allocator);
 PFN_vkVoidFunction VKAPI_CALL proxy_get_device_proc_addr(
     VkDevice device, const char* name);
 VkResult VKAPI_CALL proxy_create_shader_module(
@@ -222,6 +227,15 @@ PFN_vkVoidFunction VKAPI_CALL proxy_get_instance_proc_addr(
         }
         return reinterpret_cast<PFN_vkVoidFunction>(
             &proxy_get_device_proc_addr);
+    }
+
+    if (std::strcmp(name, "vkDestroyDevice") == 0) {
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            g_vendor_destroy_device_gipa =
+                reinterpret_cast<PFN_vkDestroyDevice>(function);
+        }
+        return reinterpret_cast<PFN_vkVoidFunction>(&proxy_destroy_device);
     }
 
     // Android's Vulkan loader can query device commands through GIPA while
@@ -252,19 +266,47 @@ PFN_vkVoidFunction VKAPI_CALL proxy_get_device_proc_addr(
     PFN_vkVoidFunction function =
         vendor_get_device_proc_addr(device, name);
     if (function == nullptr) return nullptr;
-    if (std::strcmp(name, "vkCreateShaderModule") != 0) {
-        return function;
+    if (std::strcmp(name, "vkCreateShaderModule") == 0) {
+        try {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            g_vendor_create_shader_module_by_device.insert_or_assign(
+                device, reinterpret_cast<PFN_vkCreateShaderModule>(function));
+            return reinterpret_cast<PFN_vkVoidFunction>(
+                &proxy_create_shader_module);
+        } catch (...) {
+            // Allocation failure in the interception cache must not break Vulkan.
+            return function;
+        }
     }
+    if (std::strcmp(name, "vkDestroyDevice") == 0) {
+        try {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            g_vendor_destroy_device_by_device.insert_or_assign(
+                device, reinterpret_cast<PFN_vkDestroyDevice>(function));
+            return reinterpret_cast<PFN_vkVoidFunction>(&proxy_destroy_device);
+        } catch (...) {
+            return function;
+        }
+    }
+    return function;
+}
 
-    try {
+void VKAPI_CALL proxy_destroy_device(
+    VkDevice device, const VkAllocationCallbacks* allocator) {
+    PFN_vkDestroyDevice vendor_destroy_device = nullptr;
+    {
         std::lock_guard<std::mutex> lock(g_mutex);
-        g_vendor_create_shader_module_by_device.insert_or_assign(
-            device, reinterpret_cast<PFN_vkCreateShaderModule>(function));
-        return reinterpret_cast<PFN_vkVoidFunction>(
-            &proxy_create_shader_module);
-    } catch (...) {
-        // Allocation failure in the interception cache must not break Vulkan.
-        return function;
+        const auto found = g_vendor_destroy_device_by_device.find(device);
+        if (found != g_vendor_destroy_device_by_device.end()) {
+            vendor_destroy_device = found->second;
+            g_vendor_destroy_device_by_device.erase(found);
+        } else {
+            vendor_destroy_device = g_vendor_destroy_device_gipa;
+        }
+        g_vendor_create_shader_module_by_device.erase(device);
+    }
+    if (vendor_destroy_device != nullptr) {
+        vendor_destroy_device(device, allocator);
     }
 }
 
@@ -404,8 +446,10 @@ int proxy_close_device(HwDevice* device) noexcept {
         g_vendor_device = nullptr;
         g_vendor_library = nullptr;
         g_vendor_get_device_proc_addr = nullptr;
+        g_vendor_destroy_device_gipa = nullptr;
         g_vendor_create_shader_module_gipa = nullptr;
         g_vendor_create_shader_module_by_device.clear();
+        g_vendor_destroy_device_by_device.clear();
     }
     int result = 0;
     if (vendor != nullptr && vendor->common.close != nullptr)

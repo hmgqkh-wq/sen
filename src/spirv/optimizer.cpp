@@ -241,6 +241,14 @@ ModuleOptimizationResult fold_integer_constants(
         rewritten.push_back(std::move(output));
     }
 
+    if (result.stats.folded_integer_operations == 0U) {
+        result.words.assign(words.begin(), words.end());
+        result.stats.output_instruction_count =
+            result.stats.input_instruction_count;
+        result.success = true;
+        return result;
+    }
+
     result.words.reserve(words.size() + inserted_constants.size() * 4U);
     result.words.insert(result.words.end(), words.begin(), words.begin() + 5);
     result.words[3U] = next_id;
