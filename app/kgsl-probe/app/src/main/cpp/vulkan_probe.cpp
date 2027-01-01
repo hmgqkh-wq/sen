@@ -235,7 +235,7 @@ struct State final {
     void* mapped_output{nullptr};
     std::uint32_t readback{0U};
     std::uint32_t compiler_operation_count{0U};
-    std::uint32_t compiler_dot_product_weight{0U};
+    std::uint32_t compiler_dot_product_count{0U};
     std::uint32_t compiler_total_dispatch_count{0U};
     std::uint64_t compiler_measured_integer_ops{0U};
     std::size_t amd_shader_binary_size{0U};
@@ -531,6 +531,22 @@ bool prepare_rift_compiler_shader(State& s) {
     return true;
 }
 
+std::uint32_t packed_u8x4_weight(const std::uint32_t index) noexcept {
+    const std::uint32_t lane0 = (index * 3U + 5U) & 0xffU;
+    const std::uint32_t lane1 = (index * 5U + 17U) & 0xffU;
+    const std::uint32_t lane2 = (index * 7U + 29U) & 0xffU;
+    const std::uint32_t lane3 = (index * 11U + 43U) & 0xffU;
+    return lane0 | (lane1 << 8U) | (lane2 << 16U) | (lane3 << 24U);
+}
+
+std::uint32_t packed_u8x4_unsigned_dot(
+    const std::uint32_t lhs, const std::uint32_t rhs) noexcept {
+    return (lhs & 0xffU) * (rhs & 0xffU) +
+           ((lhs >> 8U) & 0xffU) * ((rhs >> 8U) & 0xffU) +
+           ((lhs >> 16U) & 0xffU) * ((rhs >> 16U) & 0xffU) +
+           ((lhs >> 24U) & 0xffU) * ((rhs >> 24U) & 0xffU);
+}
+
 bool prepare_rift_parallel_shader(State& s, const bool packed_dot_product) {
     constexpr std::uint32_t chain_repetitions = 64U;
     constexpr std::uint32_t multiplier = 1664525U;
@@ -539,7 +555,7 @@ bool prepare_rift_parallel_shader(State& s, const bool packed_dot_product) {
     s.compiler_requested = true;
     s.compiler_parallel_invocations = true;
     s.compiler_dot_product_workload = packed_dot_product;
-    s.compiler_dot_product_weight = 0x7f3f1f0fU;
+    s.compiler_dot_product_count = packed_dot_product ? chain_repetitions : 0U;
     s.compiler_separate_input_output_buffers = true;
     s.compiler_input_from_buffer = true;
     s.compiler_input = 17U;
@@ -587,18 +603,37 @@ bool prepare_rift_parallel_shader(State& s, const bool packed_dot_product) {
     rift::ir::ValueId current = 1U;
     rift::ir::ValueId next_id = 2U;
     if (packed_dot_product) {
-        block.instructions.emplace_back(
-            next_id++, rift::ir::Opcode::constant_u32,
-            rift::ir::kInvalidValue, rift::ir::kInvalidValue,
-            s.compiler_dot_product_weight);
+        std::vector<rift::ir::ValueId> dot_results;
+        dot_results.reserve(chain_repetitions);
         for (std::uint32_t iteration = 0U;
              iteration < chain_repetitions; ++iteration) {
+            const rift::ir::ValueId weight_id = next_id++;
+            block.instructions.emplace_back(
+                weight_id, rift::ir::Opcode::constant_u32,
+                rift::ir::kInvalidValue, rift::ir::kInvalidValue,
+                packed_u8x4_weight(iteration));
             const rift::ir::ValueId dot_result = next_id++;
             block.instructions.emplace_back(
                 dot_result, rift::ir::Opcode::dot_u8x4_unsigned,
-                current, 2U, 0U);
-            current = dot_result;
+                current, weight_id, 0U);
+            dot_results.push_back(dot_result);
         }
+        // Balanced reduction keeps all packed dot products independent and
+        // exposes instruction-level parallelism to the GPU compiler.
+        while (dot_results.size() > 1U) {
+            std::vector<rift::ir::ValueId> reduced;
+            reduced.reserve(dot_results.size() / 2U);
+            for (std::size_t pair = 0U; pair + 1U < dot_results.size();
+                 pair += 2U) {
+                const rift::ir::ValueId sum_id = next_id++;
+                block.instructions.emplace_back(
+                    sum_id, rift::ir::Opcode::add_u32,
+                    dot_results[pair], dot_results[pair + 1U], 0U);
+                reduced.push_back(sum_id);
+            }
+            dot_results = std::move(reduced);
+        }
+        current = dot_results.front();
     } else {
         block.instructions.emplace_back(
             next_id++, rift::ir::Opcode::constant_u32,
@@ -662,13 +697,13 @@ bool prepare_rift_parallel_shader(State& s, const bool packed_dot_product) {
             for (std::uint32_t iteration = 0U;
                  iteration < chain_repetitions; ++iteration) {
                 if (packed_dot_product) {
-                    const std::uint32_t input = expected;
-                    const std::uint32_t weight = s.compiler_dot_product_weight;
-                    expected =
-                        (input & 0xffU) * (weight & 0xffU) +
-                        ((input >> 8U) & 0xffU) * ((weight >> 8U) & 0xffU) +
-                        ((input >> 16U) & 0xffU) * ((weight >> 16U) & 0xffU) +
-                        ((input >> 24U) & 0xffU) * ((weight >> 24U) & 0xffU);
+                    std::uint32_t sum = 0U;
+                    for (std::uint32_t dot = 0U;
+                         dot < chain_repetitions; ++dot) {
+                        sum += packed_u8x4_unsigned_dot(
+                            expected, packed_u8x4_weight(dot));
+                    }
+                    expected = sum;
                 } else {
                     expected = expected * multiplier;
                     expected = expected + increment;
@@ -2266,7 +2301,7 @@ std::string make_report(const State& s) {
       << b(s.compiler_input_from_buffer)
       << ",\"kind\":\""
       << (s.compiler_dot_product_workload
-              ? "parallel_packed_u8x4_unsigned_dot_product_chain"
+              ? "parallel_packed_u8x4_unsigned_dot_product_fanout_reduction"
               : s.compiler_parallel_invocations
                     ? "parallel_u32_invocation_throughput"
                     : "serial_u32_dependency_chain")
@@ -2311,14 +2346,25 @@ std::string make_report(const State& s) {
       << b(!s.compiler_parallel_invocations) << "}"
       << ",\"rift_packed_u8x4_dot_product_benchmark\":{\"applicable\":"
       << b(s.compiler_dot_product_workload)
-      << ",\"operation\":\"OpUDotKHR\",\"packed_vector_format\":\"4x8-bit unsigned\",\"packed_rhs_hex\":\"0x"
-      << std::hex << s.compiler_dot_product_weight << std::dec << "\""
-      << ",\"dot_products_per_invocation\":"
-      << (s.compiler_dot_product_workload ? s.compiler_operation_count : 0U)
+      << ",\"operation\":\"OpUDotKHR\",\"packed_vector_format\":\"4x8-bit unsigned\""
+      << ",\"weight_scheme\":\"64 deterministic distinct packed u8x4 constants\""
+      << ",\"dot_products_per_invocation\":" << s.compiler_dot_product_count
+      << ",\"reduction_adds_per_invocation\":"
+      << (s.compiler_dot_product_workload
+              ? s.compiler_dot_product_count - 1U : 0U)
       << ",\"dot_products_per_timed_sample\":"
-      << (s.compiler_dot_product_workload ? source_ir_ops_per_sample : 0U)
+      << (static_cast<std::uint64_t>(s.compiler_dot_product_count) *
+          static_cast<std::uint64_t>(s.compiler_invocation_count) *
+          static_cast<std::uint64_t>(s.compiler_timed_dispatch_count))
       << ",\"dot_products_per_second\":"
-      << (s.compiler_dot_product_workload ? source_ir_ops_per_second : 0U)
+      << (s.timestamp_result_available && s.gpu_elapsed_ns > 0U
+              ? static_cast<std::uint64_t>(
+                    static_cast<long double>(s.compiler_dot_product_count) *
+                    static_cast<long double>(s.compiler_invocation_count) *
+                    static_cast<long double>(s.compiler_timed_dispatch_count) *
+                    1'000'000'000.0L /
+                    static_cast<long double>(s.gpu_elapsed_ns))
+              : 0U)
       << ",\"feature_supported\":" << b(s.integer_dot_product_supported)
       << ",\"feature_enabled\":" << b(s.integer_dot_product_enabled)
       << ",\"packed_4x8_unsigned_accelerated\":"

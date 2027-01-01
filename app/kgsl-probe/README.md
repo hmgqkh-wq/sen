@@ -273,3 +273,13 @@ GPU timestamps; this is not a native machine-instruction rate or game FPS.
 Subgroup-size variants are intentionally not run for this dot-product chain:
 packed dot product is not bijective, so a final-only oracle would not prove
 that each intermediate subgroup variant preserved the exact output.
+
+
+### Benchmark shape refinement
+
+The packed-dot workload evaluates 64 independent `OpUDotKHR` operations per
+invocation using deterministic, distinct packed weights. A balanced reduction
+tree combines their results, exposing instruction-level parallelism instead
+of serializing every dot operation into one dependency chain. Its report
+counts UDOT operations separately from reduction adds and derives UDOT/s from
+the timestamp sample; it does not call that rate native instruction throughput.
