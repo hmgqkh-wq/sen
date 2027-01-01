@@ -179,7 +179,8 @@ std::vector<std::uint32_t> evaluate(
         case Opcode::or_u32:
             value = get(instruction.src0) | get(instruction.src1);
             break;
-        case Opcode::dot_u8x4_unsigned: {
+        case Opcode::dot_u8x4_unsigned:
+        case Opcode::dot_u8x4_unsigned_scalar: {
             const std::uint32_t lhs = get(instruction.src0);
             const std::uint32_t rhs = get(instruction.src1);
             value = (lhs & 0xffU) * (rhs & 0xffU) +
