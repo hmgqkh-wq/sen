@@ -262,20 +262,41 @@ A840ScalarCompileResult compile_a840_scalar_alu_candidate(
         return result;
     }
 
+    // All current IR operations are pure scalar expressions. Optimize a
+    // private copy so CSE, exact folding and DCE can reduce the candidate body
+    // without mutating caller-owned IR.
+    ir::Function optimized_function = function;
+    ir::OptimizationStats optimization_stats{};
+    std::vector<ir::Diagnostic> optimization_diagnostics;
+    if (!ir::optimize(
+            optimized_function, optimization_stats, optimization_diagnostics)) {
+        for (const ir::Diagnostic& diagnostic : optimization_diagnostics) {
+            add_diagnostic(result, diagnostic.instruction_index,
+                           "scalar IR optimization failed: " +
+                               diagnostic.message);
+        }
+        return result;
+    }
+
     const A840MachineLoweringResult lowered =
-        lower_a840_machine_ir(function);
+        lower_a840_machine_ir(optimized_function);
     if (!lowered.success) {
         result.diagnostics = lowered.diagnostics;
         return result;
     }
 
     result.function_name = lowered.program.name;
-    const std::size_t instruction_count = function.instructions.size();
+    result.source_ir_instruction_count = function.instructions.size();
+    result.optimized_ir_instruction_count =
+        optimized_function.instructions.size();
+    const std::size_t instruction_count =
+        optimized_function.instructions.size();
     std::unordered_map<ir::ValueId, LiveInterval> intervals;
-    intervals.reserve(function.instructions.size());
+    intervals.reserve(optimized_function.instructions.size());
 
-    for (std::size_t index = 0U; index < function.instructions.size(); ++index) {
-        const ir::Instruction& instruction = function.instructions[index];
+    for (std::size_t index = 0U;
+         index < optimized_function.instructions.size(); ++index) {
+        const ir::Instruction& instruction = optimized_function.instructions[index];
         intervals.emplace(
             instruction.result,
             LiveInterval{instruction.result, index, index});
@@ -289,8 +310,9 @@ A840ScalarCompileResult compile_a840_scalar_alu_candidate(
         }
     };
 
-    for (std::size_t index = 0U; index < function.instructions.size(); ++index) {
-        const ir::Instruction& instruction = function.instructions[index];
+    for (std::size_t index = 0U;
+         index < optimized_function.instructions.size(); ++index) {
+        const ir::Instruction& instruction = optimized_function.instructions[index];
         extend_live_range(instruction.src0, index);
         extend_live_range(instruction.src1, index);
         extend_live_range(instruction.src2, index);

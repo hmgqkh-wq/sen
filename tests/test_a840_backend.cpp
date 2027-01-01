@@ -135,6 +135,44 @@ RIFT_TEST(test_a840_scalar_candidate_compiler_allocates_gprs_and_emits_cat2_word
     RIFT_CHECK(result.return_register == register_of(4U));
 }
 
+RIFT_TEST(test_a840_scalar_candidate_uses_private_optimized_ir_before_allocation) {
+    using namespace rift::ir;
+    Function function{
+        "optimized_add_candidate",
+        {
+            {1U, Opcode::parameter_u32, kInvalidValue, kInvalidValue, 0U},
+            {2U, Opcode::parameter_u32, kInvalidValue, kInvalidValue, 1U},
+            {3U, Opcode::constant_u32, kInvalidValue, kInvalidValue, 0U},
+            {4U, Opcode::add_u32, 1U, 3U, 0U},
+            {5U, Opcode::add_u32, 1U, 2U, 0U},
+            {6U, Opcode::add_u32, 1U, 2U, 0U},
+            {7U, Opcode::xor_u32, 1U, 2U, 0U}
+        },
+        {6U},
+        {ValueType::u32, ValueType::u32}
+    };
+    RIFT_CHECK(verify(function).empty());
+    const std::size_t original_size = function.instructions.size();
+
+    const auto candidate =
+        rift::backend::compile_a840_scalar_alu_candidate(
+            function, {rift::platform::kAdreno840ChipId, 3U});
+    RIFT_CHECK(candidate.success);
+    RIFT_CHECK(candidate.candidate_only);
+    RIFT_CHECK(candidate.source_ir_instruction_count == original_size);
+    RIFT_CHECK(candidate.optimized_ir_instruction_count == 3U);
+    RIFT_CHECK(candidate.instruction_words.size() == 1U);
+    const auto decoded =
+        rift::backend::decode_a840_cat2(candidate.instruction_words.front());
+    RIFT_CHECK(decoded.has_value());
+    RIFT_CHECK(decoded->opcode == rift::backend::A840Cat2Opcode::add_u);
+
+    // Compiling a candidate must not rewrite caller-owned IR.
+    RIFT_CHECK(function.instructions.size() == original_size);
+    RIFT_CHECK(function.instructions[2U].opcode == Opcode::constant_u32);
+    RIFT_CHECK(function.instructions[3U].opcode == Opcode::add_u32);
+}
+
 RIFT_TEST(test_a840_scalar_candidate_rejects_unknown_architecture_and_spilling) {
     using namespace rift::backend;
     const auto function = make_add_xor_function();
