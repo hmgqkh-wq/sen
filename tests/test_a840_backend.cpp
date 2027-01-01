@@ -259,22 +259,23 @@ RIFT_TEST(test_a840_cat2_rejects_non_gpr_and_missing_register_mode_fields) {
 
 RIFT_TEST(test_a840_cat2_emits_last_use_only_at_final_source_consumption) {
     using namespace rift::backend;
-    using rift::ir::ValueType;
 
     auto function = make_add_xor_function();
     const A840ScalarCompileResult compiled =
-        compile_a840_scalar_alu_candidate(function, {platform::kAdreno840ChipId, 8U});
+        compile_a840_scalar_alu_candidate(
+            function, {rift::platform::kAdreno840ChipId, 8U});
     RIFT_CHECK(compiled.success);
     RIFT_CHECK(compiled.instruction_words.size() == 2U);
 
-    // In add-then-xor, the input values are consumed by add and are not used
-    // again; the temporary add result is consumed by xor. All those source
-    // reads are final uses, while the XOR result itself remains the return.
-    for (const std::uint64_t word : compiled.instruction_words) {
-        const auto decoded = decode_a840_cat2(word);
-        RIFT_CHECK(decoded.has_value());
-        RIFT_CHECK(decoded->source0_last_use);
-        RIFT_CHECK(decoded->source1_last_use);
-    }
-    (void)ValueType::u32;
+    const auto add = decode_a840_cat2(compiled.instruction_words[0U]);
+    const auto bit_xor = decode_a840_cat2(compiled.instruction_words[1U]);
+    RIFT_CHECK(add.has_value());
+    RIFT_CHECK(bit_xor.has_value());
+
+    // lhs is consumed only by add; rhs is reused by xor.
+    RIFT_CHECK(add->source0_last_use);
+    RIFT_CHECK(!add->source1_last_use);
+    // The add result and rhs are both at their final uses in xor.
+    RIFT_CHECK(bit_xor->source0_last_use);
+    RIFT_CHECK(bit_xor->source1_last_use);
 }
