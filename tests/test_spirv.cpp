@@ -3,6 +3,7 @@
 #include <spirv-tools/libspirv.hpp>
 #include <spirv/unified1/spirv.h>
 #include <cstdint>
+#include <cstdio>
 #include <string_view>
 #include <vector>
 
@@ -79,17 +80,17 @@ OpCapability Shader
 OpMemoryModel Logical GLSL450
 OpEntryPoint GLCompute %main "main" %global_id %local_id %workgroup_id
 OpExecutionMode %main LocalSize 1 1 1
+OpDecorate %global_id BuiltIn GlobalInvocationId
+OpDecorate %local_id BuiltIn LocalInvocationId
+OpDecorate %workgroup_id BuiltIn WorkgroupId
 %void = OpTypeVoid
 %function = OpTypeFunction %void
 %u32 = OpTypeInt 32 0
 %v3u32 = OpTypeVector %u32 3
 %ptr_input_v3u32 = OpTypePointer Input %v3u32
 %global_id = OpVariable %ptr_input_v3u32 Input
-OpDecorate %global_id BuiltIn GlobalInvocationId
 %local_id = OpVariable %ptr_input_v3u32 Input
-OpDecorate %local_id BuiltIn LocalInvocationId
 %workgroup_id = OpVariable %ptr_input_v3u32 Input
-OpDecorate %workgroup_id BuiltIn WorkgroupId
 %main = OpFunction %void None %function
 %label = OpLabel
 OpReturn
@@ -100,13 +101,13 @@ constexpr std::string_view kVertexShaderWithBuiltInBlock = R"(
 OpCapability Shader
 OpMemoryModel Logical GLSL450
 OpEntryPoint Vertex %main "main" %per_vertex
+OpDecorate %per_vertex_struct Block
+OpMemberDecorate %per_vertex_struct 0 BuiltIn Position
 %void = OpTypeVoid
 %function = OpTypeFunction %void
 %float = OpTypeFloat 32
 %v4float = OpTypeVector %float 4
 %per_vertex_struct = OpTypeStruct %v4float
-OpDecorate %per_vertex_struct Block
-OpMemberDecorate %per_vertex_struct 0 BuiltIn Position
 %ptr_output_per_vertex = OpTypePointer Output %per_vertex_struct
 %per_vertex = OpVariable %ptr_output_per_vertex Output
 %main = OpFunction %void None %function
@@ -114,6 +115,13 @@ OpMemberDecorate %per_vertex_struct 0 BuiltIn Position
 OpReturn
 OpFunctionEnd
 )";
+
+void print_spirv_diagnostics(const rift::spirv::ModuleReport& report) {
+    for (const auto& diagnostic : report.diagnostics) {
+        std::fprintf(stderr, "SPIR-V diagnostic at %zu: %s\\n",
+                     diagnostic.source_offset, diagnostic.message.c_str());
+    }
+}
 
 constexpr std::string_view kMinimalComputeShader = R"(
 OpCapability Shader
@@ -264,6 +272,7 @@ RIFT_TEST(test_spirv_reflects_compute_builtin_uniformity) {
         kComputeShaderWithBuiltIns.data(),
         kComputeShaderWithBuiltIns.size(), &binary));
     const auto report = rift::spirv::validate_module(binary);
+    if (!report.valid) print_spirv_diagnostics(report);
     RIFT_CHECK(report.valid);
     RIFT_CHECK(report.built_ins.size() == 3U);
 
@@ -310,6 +319,7 @@ RIFT_TEST(test_spirv_reflects_builtin_interface_block_member) {
         kVertexShaderWithBuiltInBlock.data(),
         kVertexShaderWithBuiltInBlock.size(), &binary));
     const auto report = rift::spirv::validate_module(binary);
+    if (!report.valid) print_spirv_diagnostics(report);
     RIFT_CHECK(report.valid);
     RIFT_CHECK(report.built_ins.size() == 1U);
     const auto& builtin = report.built_ins.front();
