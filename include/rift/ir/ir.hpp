@@ -11,7 +11,7 @@ enum class ValueType:std::uint8_t { u32, boolean, f32 };
 enum class Opcode:std::uint8_t {
  parameter_u32, parameter_bool, constant_u32, constant_bool,
  add_u32, subtract_u32, multiply_u32, xor_u32, and_u32, or_u32,
- dot_u8x4_unsigned,
+ dot_u8x4_unsigned, dot_u8x4_unsigned_scalar,
  equal_u32, unsigned_less_than_u32, logical_not, logical_and, logical_or,
  select_u32,
  parameter_f32, constant_f32, add_f32, subtract_f32, multiply_f32, negate_f32

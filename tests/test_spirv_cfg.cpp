@@ -179,7 +179,8 @@ std::uint32_t execute_scalar_cfg(
             case Opcode::xor_u32: value = a() ^ b(); break;
             case Opcode::and_u32: value = a() & b(); break;
             case Opcode::or_u32: value = a() | b(); break;
-            case Opcode::dot_u8x4_unsigned: {
+            case Opcode::dot_u8x4_unsigned:
+            case Opcode::dot_u8x4_unsigned_scalar: {
                 const std::uint32_t lhs = a();
                 const std::uint32_t rhs = b();
                 value = (lhs & 0xffU) * (rhs & 0xffU) +
@@ -1013,6 +1014,41 @@ RIFT_TEST(test_emit_cfg_compute_array_module_emits_packed_u8x4_dot_product) {
     RIFT_CHECK(has_unsigned_dot_instruction);
 }
 
+
+RIFT_TEST(test_emit_cfg_compute_array_module_emits_scalar_u8x4_dot_reference) {
+    using rift::ir::BasicBlock; using rift::ir::GraphFunction; using rift::ir::Opcode;
+    using rift::ir::Terminator; using rift::ir::TerminatorKind; using rift::ir::ValueType;
+    using rift::ir::kInvalidBlock; using rift::ir::kInvalidValue;
+    BasicBlock entry{1U,{},{{1U,Opcode::parameter_u32,kInvalidValue,kInvalidValue,0U},
+      {2U,Opcode::constant_u32,kInvalidValue,kInvalidValue,0x04030201U},
+      {3U,Opcode::dot_u8x4_unsigned_scalar,1U,2U,0U}},
+      Terminator{TerminatorKind::return_value,kInvalidBlock,kInvalidBlock,kInvalidBlock,kInvalidValue,3U},
+      kInvalidBlock,kInvalidBlock};
+    GraphFunction function{"scalar_u8x4_dot_compute",{ValueType::u32},false,ValueType::u32,{std::move(entry)}};
+    RIFT_CHECK(rift::ir::verify_cfg(function).empty());
+    RIFT_CHECK(execute_scalar_cfg(function,{0x08070605U})==70U);
+    rift::ir::CfgOptimizationStats stats; std::vector<rift::ir::CfgDiagnostic> diagnostics;
+    RIFT_CHECK(rift::ir::optimize_cfg(function,stats,diagnostics));
+    RIFT_CHECK(diagnostics.empty());
+    RIFT_CHECK(execute_scalar_cfg(function,{0x08070605U})==70U);
+    const auto emitted=rift::spirv::emit_cfg_compute_array_module(function,64U,true);
+    RIFT_CHECK(emitted.success); RIFT_CHECK(emitted.diagnostics.empty());
+    spvtools::SpirvTools vulkan11(SPV_ENV_VULKAN_1_1);
+    RIFT_CHECK(vulkan11.Validate(emitted.words.data(),emitted.words.size()));
+    std::uint32_t adds=0U,muls=0U,shifts=0U,ands=0U;
+    bool ext=false,cap=false,udot=false;
+    for(std::size_t off=5U;off<emitted.words.size();) {
+      const auto h=emitted.words[off]; const std::size_t wc=h>>16U; const auto op=h&0xffffU;
+      RIFT_CHECK(wc>0U); RIFT_CHECK(wc<=emitted.words.size()-off);
+      if(op==10U)ext=true;
+      if(op==17U&&wc==2U&&emitted.words[off+1U]==6019U)cap=true;
+      if(op==4451U)udot=true;
+      if(op==128U)++adds; if(op==132U)++muls; if(op==194U)++shifts; if(op==199U)++ands;
+      off+=wc;
+    }
+    RIFT_CHECK(!ext); RIFT_CHECK(!cap); RIFT_CHECK(!udot);
+    RIFT_CHECK(adds>=3U); RIFT_CHECK(muls>=4U); RIFT_CHECK(shifts>=6U); RIFT_CHECK(ands>=8U);
+}
 RIFT_TEST(test_emit_cfg_compute_array_module_separates_storage_read_and_write) {
     using rift::ir::BasicBlock;
     using rift::ir::GraphFunction;

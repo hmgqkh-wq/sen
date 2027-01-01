@@ -235,6 +235,7 @@ struct State final {
     void* mapped_output{nullptr};
     std::uint32_t readback{0U};
     std::uint32_t compiler_operation_count{0U};
+    std::uint32_t compiler_lowered_operation_count{0U};
     std::uint32_t compiler_dot_product_count{0U};
     std::uint32_t compiler_total_dispatch_count{0U};
     std::uint64_t compiler_measured_integer_ops{0U};
@@ -257,6 +258,7 @@ struct State final {
     bool compiler_input_from_buffer{false};
     bool compiler_parallel_invocations{false};
     bool compiler_dot_product_workload{false};
+    bool compiler_scalar_dot_product_workload{false};
     bool compiler_separate_input_output_buffers{false};
     bool final_output_is_output_buffer{false};
     bool compiler_input_uploaded{false};
@@ -547,7 +549,8 @@ std::uint32_t packed_u8x4_unsigned_dot(
            ((lhs >> 24U) & 0xffU) * ((rhs >> 24U) & 0xffU);
 }
 
-bool prepare_rift_parallel_shader(State& s, const bool packed_dot_product) {
+bool prepare_rift_parallel_shader(
+    State& s, const bool packed_dot_product, const bool scalar_dot_product = false) {
     constexpr std::uint32_t chain_repetitions = 64U;
     constexpr std::uint32_t multiplier = 1664525U;
     constexpr std::uint32_t increment = 1013904223U;
@@ -555,7 +558,9 @@ bool prepare_rift_parallel_shader(State& s, const bool packed_dot_product) {
     s.compiler_requested = true;
     s.compiler_parallel_invocations = true;
     s.compiler_dot_product_workload = packed_dot_product;
-    s.compiler_dot_product_count = packed_dot_product ? chain_repetitions : 0U;
+    s.compiler_scalar_dot_product_workload = scalar_dot_product;
+    s.compiler_dot_product_count =
+        (packed_dot_product || scalar_dot_product) ? chain_repetitions : 0U;
     s.compiler_separate_input_output_buffers = true;
     s.compiler_input_from_buffer = true;
     s.compiler_input = 17U;
@@ -568,9 +573,14 @@ bool prepare_rift_parallel_shader(State& s, const bool packed_dot_product) {
     s.compiler_total_dispatch_count =
         s.compiler_timed_dispatch_count *
             s.compiler_timestamp_sample_count + 1U;
-    s.compiler_operation_count = packed_dot_product
+    s.compiler_operation_count = (packed_dot_product || scalar_dot_product)
         ? chain_repetitions * 2U - 1U
         : chain_repetitions * 3U;
+    s.compiler_lowered_operation_count = packed_dot_product
+        ? chain_repetitions * 2U - 1U
+        : scalar_dot_product
+            ? chain_repetitions * 21U + (chain_repetitions - 1U)
+            : chain_repetitions * 3U;
     s.compiler_measured_integer_ops =
         static_cast<std::uint64_t>(s.compiler_operation_count) *
         static_cast<std::uint64_t>(s.compiler_invocation_count) *
@@ -591,7 +601,9 @@ bool prepare_rift_parallel_shader(State& s, const bool packed_dot_product) {
     rift::ir::GraphFunction function;
     function.name = packed_dot_product
         ? "rift_parallel_packed_u8x4_dot_chain"
-        : "rift_parallel_u32_invocation_chain";
+        : scalar_dot_product
+            ? "rift_parallel_scalar_u8x4_dot_chain"
+            : "rift_parallel_u32_invocation_chain";
     function.parameters = {rift::ir::ValueType::u32};
     function.return_type = rift::ir::ValueType::u32;
 
@@ -603,7 +615,7 @@ bool prepare_rift_parallel_shader(State& s, const bool packed_dot_product) {
 
     rift::ir::ValueId current = 1U;
     rift::ir::ValueId next_id = 2U;
-    if (packed_dot_product) {
+    if (packed_dot_product || scalar_dot_product) {
         std::vector<rift::ir::ValueId> dot_results;
         dot_results.reserve(chain_repetitions);
         for (std::uint32_t iteration = 0U;
@@ -615,7 +627,10 @@ bool prepare_rift_parallel_shader(State& s, const bool packed_dot_product) {
                 packed_u8x4_weight(iteration));
             const rift::ir::ValueId dot_result = next_id++;
             block.instructions.emplace_back(
-                dot_result, rift::ir::Opcode::dot_u8x4_unsigned,
+                dot_result,
+                scalar_dot_product
+                    ? rift::ir::Opcode::dot_u8x4_unsigned_scalar
+                    : rift::ir::Opcode::dot_u8x4_unsigned,
                 current, weight_id, 0U);
             dot_results.push_back(dot_result);
         }
@@ -695,8 +710,8 @@ bool prepare_rift_parallel_shader(State& s, const bool packed_dot_product) {
     for (std::uint32_t dispatch = 0U;
          dispatch < s.compiler_total_dispatch_count; ++dispatch) {
         for (std::uint32_t& expected : s.compiler_expected_values) {
-            if (packed_dot_product) {
-                // One parallel fan-out of 64 UDOT operations plus a 63-add
+            if (packed_dot_product || scalar_dot_product) {
+                // One parallel fan-out of 64 equivalent packed-u8x4 dot operations
                 // reduction is emitted per dispatch; it is not a 64-stage
                 // serial chain.
                 std::uint32_t sum = 0U;
@@ -725,7 +740,11 @@ bool prepare_rift_parallel_alu_shader(State& s) {
 }
 
 bool prepare_rift_packed_dot_product_shader(State& s) {
-    return prepare_rift_parallel_shader(s, true);
+    return prepare_rift_parallel_shader(s, true, false);
+}
+
+bool prepare_rift_scalar_dot_product_shader(State& s) {
+    return prepare_rift_parallel_shader(s, false, true);
 }
 
 
@@ -1285,7 +1304,7 @@ bool execute(State& s) {
                 VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME);
         }
     }
-    if (s.compiler_parallel_invocations &&
+    if (s.compiler_dot_product_workload &&
         s.integer_dot_product_supported) {
         enabled_dot_product_feature.sType =
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_INTEGER_DOT_PRODUCT_FEATURES;
@@ -2306,6 +2325,8 @@ std::string make_report(const State& s) {
       << ",\"kind\":\""
       << (s.compiler_dot_product_workload
               ? "parallel_packed_u8x4_unsigned_dot_product_fanout_reduction"
+              : s.compiler_scalar_dot_product_workload
+                    ? "parallel_scalar_u8x4_unsigned_dot_product_fanout_reduction"
               : s.compiler_parallel_invocations
                     ? "parallel_u32_invocation_throughput"
                     : "serial_u32_dependency_chain")
@@ -2332,7 +2353,10 @@ std::string make_report(const State& s) {
       << s.compiler_total_dispatch_count
       << ",\"source_ir_integer_operations_per_invocation\":"
       << s.compiler_operation_count
-      << ",\"source_ir_integer_operations_in_timed_batch\":"
+      << ",\"emitted_integer_spirv_instruction_count_per_invocation\":"
+      << s.compiler_lowered_operation_count
+      << ",\"emitted_count_is_native_instruction_count\":false"
+      << ",\"source_ir_integer_operations_in_timed_batch\":
       << s.compiler_measured_integer_ops
       << ",\"source_ir_integer_operations_per_sample\":"
       << source_ir_ops_per_sample
@@ -2353,7 +2377,8 @@ std::string make_report(const State& s) {
       << ",\"operation\":\"OpUDotKHR\",\"packed_vector_format\":\"4x8-bit unsigned\""
       << ",\"weight_scheme\":\"64 deterministic distinct packed u8x4 constants\""
       << ",\"verification_model\":\"one_64_dot_fanout_plus_63_add_reduction_per_dispatch\""
-      << ",\"dot_products_per_invocation\":" << s.compiler_dot_product_count
+      << ",\"dot_products_per_invocation\":"
+      << (s.compiler_dot_product_workload ? s.compiler_dot_product_count : 0U)
       << ",\"reduction_adds_per_invocation\":"
       << (s.compiler_dot_product_workload
               ? s.compiler_dot_product_count - 1U : 0U)
@@ -2380,6 +2405,32 @@ std::string make_report(const State& s) {
               ? s.compiler_expected_values.size() : 0U)
       << ",\"verified\":"
       << b(s.compiler_dot_product_workload && s.verified) << "}"
+      << ",\"rift_scalar_u8x4_dot_product_benchmark\":{\"applicable\":"
+      << b(s.compiler_scalar_dot_product_workload)
+      << ",\"operation\":\"scalar_u8x4_unsigned_dot_reference\""
+      << ",\"lowering\":\"6_shifts_8_masks_4_u32_multiply_3_u32_add_per_dot\""
+      << ",\"spirv_scalar_instructions_per_dot_product\":21"
+      << ",\"dot_products_per_invocation\":"
+      << (s.compiler_scalar_dot_product_workload ? s.compiler_dot_product_count : 0U)
+      << ",\"emitted_integer_spirv_instruction_count_per_invocation\":"
+      << (s.compiler_scalar_dot_product_workload ? s.compiler_lowered_operation_count : 0U)
+      << ",\"dot_products_per_timed_sample\":"
+      << (s.compiler_scalar_dot_product_workload
+              ? static_cast<std::uint64_t>(s.compiler_dot_product_count) *
+                    static_cast<std::uint64_t>(s.compiler_invocation_count) *
+                    static_cast<std::uint64_t>(s.compiler_timed_dispatch_count)
+              : 0U)
+      << ",\"dot_products_per_second\":"
+      << (s.compiler_scalar_dot_product_workload && s.timestamp_result_available && s.gpu_elapsed_ns > 0U
+              ? static_cast<std::uint64_t>(static_cast<long double>(s.compiler_dot_product_count) *
+                    static_cast<long double>(s.compiler_invocation_count) *
+                    static_cast<long double>(s.compiler_timed_dispatch_count) *
+                    1'000'000'000.0L / static_cast<long double>(s.gpu_elapsed_ns))
+              : 0U)
+      << ",\"verified_elements\":"
+      << (s.compiler_scalar_dot_product_workload && s.verified ? s.compiler_expected_values.size() : 0U)
+      << ",\"verified\":"
+      << b(s.compiler_scalar_dot_product_workload && s.verified) << "}"
       << ",\"rift_compiler\":{\"requested\":" << b(s.compiler_requested)
       << ",\"optimized\":" << b(s.compiler_optimized)
       << ",\"emitted\":" << b(s.compiler_emitted)
@@ -2639,6 +2690,28 @@ Java_org_a840forge_riftprobe_MainActivity_nativeRiftPackedDotProductProbeJson(
     }
     cleanup(state);
 
+    try {
+        const std::string report = make_report(state);
+        return env->NewStringUTF(report.c_str());
+    } catch (...) {
+        return env->NewStringUTF(
+            "{\"schema\":\"rift-vulkan-compute-probe-v1\","
+            "\"stage\":\"report_allocation_failed\","
+            "\"internal_error\":true}");
+    }
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_a840forge_riftprobe_MainActivity_nativeRiftScalarDotProductProbeJson(
+    JNIEnv* env, jobject /* thiz */) {
+    State state;
+    try {
+        if (prepare_rift_scalar_dot_product_shader(state)) (void)execute(state);
+    } catch (...) {
+        state.internal_error = true;
+        state.stage = "internal_exception";
+    }
+    cleanup(state);
     try {
         const std::string report = make_report(state);
         return env->NewStringUTF(report.c_str());

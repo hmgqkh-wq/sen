@@ -3,6 +3,7 @@
 #include <spirv-tools/libspirv.hpp>
 #include <spirv/unified1/spirv.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -86,6 +87,7 @@ bool result_type(const Opcode opcode, ValueType& type) noexcept {
     case Opcode::and_u32:
     case Opcode::or_u32:
     case Opcode::dot_u8x4_unsigned:
+    case Opcode::dot_u8x4_unsigned_scalar:
     case Opcode::select_u32:
         type = ValueType::u32;
         return true;
@@ -114,6 +116,15 @@ bool uses_packed_unsigned_dot_product(const GraphFunction& function) {
     for (const rift::ir::BasicBlock& block : function.blocks) {
         for (const Instruction& instruction : block.instructions) {
             if (instruction.opcode == Opcode::dot_u8x4_unsigned) return true;
+        }
+    }
+    return false;
+}
+
+bool uses_scalar_unsigned_dot_product(const GraphFunction& function) {
+    for (const rift::ir::BasicBlock& block : function.blocks) {
+        for (const Instruction& instruction : block.instructions) {
+            if (instruction.opcode == Opcode::dot_u8x4_unsigned_scalar) return true;
         }
     }
     return false;
@@ -218,6 +229,14 @@ CfgEmissionResult emit_cfg_module(const GraphFunction& function) {
                 return result;
             }
             value_ids.emplace(instruction.result, id);
+        }
+    }
+
+    std::array<std::uint32_t, 4U> scalar_dot_constant_ids{};
+    const bool has_scalar_dot = uses_scalar_unsigned_dot_product(function);
+    if (has_scalar_dot) {
+        for (std::uint32_t& id : scalar_dot_constant_ids) {
+            if (!allocate(id, "scalar packed-dot constant ID")) return result;
         }
     }
 
@@ -361,6 +380,13 @@ CfgEmissionResult emit_cfg_module(const GraphFunction& function) {
         }
     }
 
+    if (has_scalar_dot) {
+        constexpr std::array<std::uint32_t, 4U> constants{0xffU, 8U, 16U, 24U};
+        for (std::size_t i=0U;i<scalar_dot_constant_ids.size();++i) {
+            if (!emit(SpvOpConstant,{types.u32_type,scalar_dot_constant_ids[i],constants[i]})) { result.words.clear(); return result; }
+        }
+    }
+
     // This small independent entry point makes the emitted helper module
     // valid for Vulkan's execution environment without calling the helper.
     if (!emit(SpvOpFunction,
@@ -463,6 +489,32 @@ CfgEmissionResult emit_cfg_module(const GraphFunction& function) {
             if (!operand_id(instruction.src0, src0) ||
                 !operand_id(instruction.src1, src1)) return false;
             return emit(SpvOpBitwiseOr, {output_type_id, output_id, src0, src1});
+        case Opcode::dot_u8x4_unsigned_scalar: {
+            if (!operand_id(instruction.src0,src0) || !operand_id(instruction.src1,src1)) return false;
+            std::array<std::uint32_t,4U> products{};
+            const std::array<std::uint32_t,4U> shifts{0U,scalar_dot_constant_ids[1],scalar_dot_constant_ids[2],scalar_dot_constant_ids[3]};
+            for(std::size_t lane=0U;lane<4U;++lane) {
+                std::uint32_t lhs=src0,rhs=src1;
+                if(lane!=0U) {
+                    std::uint32_t ls=0U,rs=0U;
+                    if(!allocate(ls,"scalar dot lhs shift") || !allocate(rs,"scalar dot rhs shift") ||
+                       !emit(SpvOpShiftRightLogical,{types.u32_type,ls,src0,shifts[lane]}) ||
+                       !emit(SpvOpShiftRightLogical,{types.u32_type,rs,src1,shifts[lane]})) return false;
+                    lhs=ls; rhs=rs;
+                }
+                std::uint32_t lb=0U,rb=0U;
+                if(!allocate(lb,"scalar dot lhs byte") || !allocate(rb,"scalar dot rhs byte") ||
+                   !emit(SpvOpBitwiseAnd,{types.u32_type,lb,lhs,scalar_dot_constant_ids[0]}) ||
+                   !emit(SpvOpBitwiseAnd,{types.u32_type,rb,rhs,scalar_dot_constant_ids[0]}) ||
+                   !allocate(products[lane],"scalar dot product") ||
+                   !emit(SpvOpIMul,{types.u32_type,products[lane],lb,rb})) return false;
+            }
+            std::uint32_t a=0U,b=0U;
+            if(!allocate(a,"scalar dot sum 0") || !allocate(b,"scalar dot sum 1") ||
+               !emit(SpvOpIAdd,{types.u32_type,a,products[0],products[1]}) ||
+               !emit(SpvOpIAdd,{types.u32_type,b,products[2],products[3]})) return false;
+            return emit(SpvOpIAdd,{output_type_id,output_id,a,b});
+        }
         case Opcode::dot_u8x4_unsigned:
             if (!operand_id(instruction.src0, src0) ||
                 !operand_id(instruction.src1, src1)) return false;
@@ -513,6 +565,8 @@ CfgEmissionResult emit_cfg_module(const GraphFunction& function) {
         case Opcode::negate_f32:
             if (!operand_id(instruction.src0, src0)) return false;
             return emit(SpvOpFNegate, {output_type_id, output_id, src0});
+        case Opcode::dot_u8x4_unsigned_scalar:
+            return false;
         case Opcode::parameter_u32:
         case Opcode::parameter_bool:
         case Opcode::constant_u32:

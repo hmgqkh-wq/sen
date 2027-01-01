@@ -95,7 +95,8 @@ bool fold_instruction(
             !get(instruction.src1, ValueType::u32, rhs)) return false;
         result = {ValueType::u32, lhs | rhs};
         break;
-    case Opcode::dot_u8x4_unsigned: {
+    case Opcode::dot_u8x4_unsigned:
+    case Opcode::dot_u8x4_unsigned_scalar: {
         if (!get(instruction.src0, ValueType::u32, lhs) ||
             !get(instruction.src1, ValueType::u32, rhs)) return false;
         const std::uint32_t lane0 = (lhs & 0xffU) * (rhs & 0xffU);
@@ -253,6 +254,7 @@ bool simplify_algebraic_identity(
         if (rhs_u32 && rhs == 0U) return alias(instruction.src0);
         break;
     case Opcode::dot_u8x4_unsigned:
+    case Opcode::dot_u8x4_unsigned_scalar:
         break;
     case Opcode::equal_u32:
         if (instruction.src0 == instruction.src1) {
@@ -425,6 +427,7 @@ bool eliminate_dead_values(
         case Opcode::and_u32:
         case Opcode::or_u32:
         case Opcode::dot_u8x4_unsigned:
+        case Opcode::dot_u8x4_unsigned_scalar:
         case Opcode::equal_u32:
         case Opcode::unsigned_less_than_u32:
         case Opcode::logical_and:
@@ -549,6 +552,7 @@ bool optimize_cfg(
                 case Opcode::and_u32:
                 case Opcode::or_u32:
                 case Opcode::dot_u8x4_unsigned:
+                case Opcode::dot_u8x4_unsigned_scalar:
                 case Opcode::equal_u32:
                 case Opcode::unsigned_less_than_u32:
                 case Opcode::logical_and:

@@ -27,6 +27,7 @@ public final class MainActivity extends Activity {
     private Button riftCompilerButton;
     private Button riftParallelAluButton;
     private Button riftDotProductButton;
+    private Button riftScalarDotProductButton;
     private boolean probeRunning = false;
     private boolean probeBlocked = false;
 
@@ -35,6 +36,7 @@ public final class MainActivity extends Activity {
     private native String nativeRiftCompilerProbeJson();
     private native String nativeRiftParallelAluProbeJson();
     private native String nativeRiftPackedDotProductProbeJson();
+    private native String nativeRiftScalarDotProductProbeJson();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -79,6 +81,9 @@ public final class MainActivity extends Activity {
         riftDotProductButton = new Button(this);
         riftDotProductButton.setText("آزمون واقعی Packed Integer Dot Product — ۴۰۹۶ invocation");
         content.addView(riftDotProductButton);
+        riftScalarDotProductButton = new Button(this);
+        riftScalarDotProductButton.setText("مرجع مقایسه‌ای UDOT: چهار ضرب و جمع معمولی — ۴۰۹۶ invocation");
+        content.addView(riftScalarDotProductButton);
 
         LinearLayout actionRow = new LinearLayout(this);
         actionRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -121,6 +126,7 @@ public final class MainActivity extends Activity {
         riftCompilerButton.setOnClickListener(view -> runProbe(2));
         riftParallelAluButton.setOnClickListener(view -> runProbe(3));
         riftDotProductButton.setOnClickListener(view -> runProbe(4));
+        riftScalarDotProductButton.setOnClickListener(view -> runProbe(5));
 
         copyButton.setOnClickListener(view -> {
             ClipboardManager clipboard =
@@ -152,6 +158,7 @@ public final class MainActivity extends Activity {
         riftCompilerButton.setEnabled(enabled);
         riftParallelAluButton.setEnabled(enabled);
         riftDotProductButton.setEnabled(enabled);
+        riftScalarDotProductButton.setEnabled(enabled);
     }
 
     private void showReport(String report) {
@@ -173,7 +180,9 @@ public final class MainActivity extends Activity {
                         ? "RIFT در حال اجرای زنجیرهٔ ترتیبی روی GPU است."
                         : mode == 3
                             ? "بنچمارک موازی ALU و کنترل دو بافر در حال اجراست."
-                            : "بنچمارک واقعی UDOT packed 4x8-bit در حال اجراست؛ تا پایان آزمون برنامه را نبند.";
+                            : mode == 4
+                            ? "بنچمارک واقعی UDOT packed 4x8-bit در حال اجراست؛ تا پایان آزمون برنامه را نبند."
+                            : "مرجع مقایسه‌ای scalar با ضرب و جمع معمولی در حال اجراست.";
         showReport(runningMessage);
 
         Thread worker = new Thread(() -> {
@@ -187,7 +196,9 @@ public final class MainActivity extends Activity {
                                 ? nativeRiftCompilerProbeJson()
                                 : mode == 3
                                     ? nativeRiftParallelAluProbeJson()
-                                    : nativeRiftPackedDotProductProbeJson();
+                                    : mode == 4
+                                    ? nativeRiftPackedDotProductProbeJson()
+                                    : nativeRiftScalarDotProductProbeJson();
             } catch (Throwable error) {
                 report = "{\"schema\":\"rift-probe-java-error\","
                         + "\"message\":\"" + error.getClass().getSimpleName() + "\"}";
@@ -207,7 +218,8 @@ public final class MainActivity extends Activity {
         }, mode == 0 ? "RIFT-KGSL-Probe"
                 : mode == 1 ? "RIFT-Vulkan-Probe"
                 : mode == 2 ? "RIFT-Compiler-Probe"
-                : mode == 3 ? "RIFT-Parallel-ALU-Probe" : "RIFT-Packed-Dot-Probe");
+                : mode == 3 ? "RIFT-Parallel-ALU-Probe"
+                : mode == 4 ? "RIFT-Packed-Dot-Probe" : "RIFT-Scalar-Dot-Probe");
         worker.start();
     }
 }

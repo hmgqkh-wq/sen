@@ -296,3 +296,23 @@ the emitted GraphFunction. The JSON report labels this verification model
 explicitly. Shader generation, buffers, dispatch count, barriers, and timestamp
 windows are unchanged. This correction fixes validation semantics; it is not
 a GPU performance optimization.
+
+
+## RIFT v0.19.0 — scalar reference for packed UDOT comparison
+
+A second 4096-invocation benchmark computes the same 64 unsigned packed-u8x4
+dot products and balanced 63-add reduction as the UDOT test, using a scalar
+reference lowering. Each scalar dot expands to six logical right shifts,
+eight byte masks, four ordinary 32-bit multiplies and three additions. The
+64-dot workload therefore emits 1407 scalar integer SPIR-V operations per
+invocation including the reduction tree, compared with 127 packed UDOT plus
+reduction operations.
+
+The scalar reference uses the same deterministic input words, 64 packed
+weights, workgroup size, separate input/output StorageBuffers, ping-pong
+descriptor sets, 41-dispatch schedule, barriers, timestamp windows and CPU
+oracle as the UDOT path. It does not enable VK_KHR_shader_integer_dot_product.
+Run both actions after the same heavy-game preconditioning. Compare the
+five-sample GPU medians, not host fence-wait time or source-IR operation-rate
+estimates. Since these are separate Vulkan runs, test order and thermal drift
+can bias the comparison; repeat in reverse order for stronger evidence.
