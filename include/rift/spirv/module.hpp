@@ -48,6 +48,36 @@ struct EntryPointInfo final {
     WorkgroupSizeInfo workgroup_size;
 };
 
+enum class DescriptorKind : std::uint8_t {
+    unknown = 0U,
+    uniform_buffer = 1U,
+    storage_buffer = 2U,
+    sampler = 3U,
+    sampled_image = 4U,
+    storage_image = 5U,
+    combined_image_sampler = 6U,
+};
+
+struct DescriptorBindingInfo final {
+    std::uint32_t variable_id{0U};
+    std::uint32_t type_id{0U};
+    std::uint32_t descriptor_set{0U};
+    std::uint32_t binding{0U};
+    std::uint32_t storage_class{0U};
+    DescriptorKind kind{DescriptorKind::unknown};
+    std::uint32_t array_rank{0U};
+    // One for a scalar descriptor. Zero means runtime-sized or unresolved.
+    std::uint32_t descriptor_count{1U};
+    bool runtime_sized{false};
+    bool readable{true};
+    bool writable{true};
+};
+
+struct PushConstantInfo final {
+    std::uint32_t variable_id{0U};
+    std::uint32_t type_id{0U};
+};
+
 struct ModuleReport final {
     bool valid{false};
     std::uint32_t version{0U};
@@ -55,6 +85,8 @@ struct ModuleReport final {
     std::size_t instruction_count{0U};
     std::vector<std::uint32_t> capabilities;
     std::vector<EntryPointInfo> entry_points;
+    std::vector<DescriptorBindingInfo> descriptor_bindings;
+    std::vector<PushConstantInfo> push_constants;
     std::vector<Diagnostic> diagnostics;
 };
 

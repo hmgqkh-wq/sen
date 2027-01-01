@@ -19,6 +19,24 @@ struct PendingWorkgroupSize final {
     WorkgroupSizeInfo size;
 };
 
+struct TypeInfo final {
+    SpvOp opcode{SpvOpNop};
+    std::vector<std::uint32_t> operands;
+};
+struct Decorations final {
+    std::uint32_t descriptor_set{UINT32_MAX};
+    std::uint32_t binding{UINT32_MAX};
+    bool non_readable{false};
+    bool non_writable{false};
+    bool block{false};
+    bool buffer_block{false};
+};
+struct VariableInfo final {
+    std::uint32_t variable_id{0U};
+    std::uint32_t pointer_type_id{0U};
+    std::uint32_t storage_class{0U};
+};
+
 bool read_operand_word(const spv_parsed_instruction_t& instruction,
                        const std::size_t operand_index,
                        std::uint32_t& value) {
@@ -112,6 +130,10 @@ ModuleReport validate_module(const std::span<const std::uint32_t> words) {
 
     const std::vector<std::uint32_t> binary(words.begin(), words.end());
     std::vector<PendingWorkgroupSize> pending_workgroup_sizes;
+    std::unordered_map<std::uint32_t, TypeInfo> types;
+    std::unordered_map<std::uint32_t, Decorations> decorations;
+    std::unordered_map<std::uint32_t, std::uint32_t> constants;
+    std::vector<VariableInfo> variables;
     spvtools::SpirvTools tools(SPV_ENV_VULKAN_1_4);
     tools.SetMessageConsumer(
         [&report](const spv_message_level_t level, const char*,
@@ -137,12 +159,101 @@ ModuleReport validate_module(const std::span<const std::uint32_t> words) {
             return SPV_SUCCESS;
         };
     const spvtools::InstructionParser instruction_parser =
-        [&report, &pending_workgroup_sizes](
+        [&report, &pending_workgroup_sizes, &types, &decorations,
+         &constants, &variables](
             const spv_parsed_instruction_t& instruction) {
             ++report.instruction_count;
 
             switch (instruction.opcode) {
+            case SpvOpTypePointer:
+            case SpvOpTypeStruct:
+            case SpvOpTypeArray:
+            case SpvOpTypeRuntimeArray:
+            case SpvOpTypeImage:
+            case SpvOpTypeSampler:
+            case SpvOpTypeSampledImage: {
+                TypeInfo type;
+                type.opcode = static_cast<SpvOp>(instruction.opcode);
+                type.operands.reserve(instruction.num_operands);
+                for (std::size_t index = 0U;
+                     index < instruction.num_operands; ++index) {
+                    std::uint32_t operand = 0U;
+                    if (!read_operand_word(instruction, index, operand)) {
+                        report.diagnostics.push_back(
+                            {2U, 0U, "Malformed SPIR-V type declaration"});
+                        return SPV_ERROR_INVALID_DATA;
+                    }
+                    type.operands.push_back(operand);
+                }
+                types.insert_or_assign(instruction.result_id, std::move(type));
+                break;
+            }
+            case SpvOpConstant:
+            case SpvOpSpecConstant: {
+                std::uint32_t literal = 0U;
+                if (read_operand_word(instruction, 2U, literal)) {
+                    constants.insert_or_assign(instruction.result_id, literal);
+                }
+                break;
+            }
+            case SpvOpVariable: {
+                std::uint32_t storage_class = 0U;
+                if (!read_operand_word(instruction, 2U, storage_class)) {
+                    report.diagnostics.push_back(
+                        {2U, 0U, "Malformed OpVariable storage class"});
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                variables.push_back({instruction.result_id, instruction.type_id,
+                                      storage_class});
+                break;
+            }
+            case SpvOpDecorate: {
+                std::uint32_t target = 0U;
+                std::uint32_t decoration = 0U;
+                if (!read_operand_word(instruction, 0U, target) ||
+                    !read_operand_word(instruction, 1U, decoration)) {
+                    report.diagnostics.push_back(
+                        {2U, 0U, "Malformed OpDecorate"});
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                Decorations& target_decorations = decorations[target];
+                std::uint32_t value = 0U;
+                switch (decoration) {
+                case SpvDecorationDescriptorSet:
+                    if (!read_operand_word(instruction, 2U, value)) {
+                        report.diagnostics.push_back(
+                            {2U, 0U, "DescriptorSet decoration has no value"});
+                        return SPV_ERROR_INVALID_DATA;
+                    }
+                    target_decorations.descriptor_set = value;
+                    break;
+                case SpvDecorationBinding:
+                    if (!read_operand_word(instruction, 2U, value)) {
+                        report.diagnostics.push_back(
+                            {2U, 0U, "Binding decoration has no value"});
+                        return SPV_ERROR_INVALID_DATA;
+                    }
+                    target_decorations.binding = value;
+                    break;
+                case SpvDecorationNonReadable:
+                    target_decorations.non_readable = true;
+                    break;
+                case SpvDecorationNonWritable:
+                    target_decorations.non_writable = true;
+                    break;
+                case SpvDecorationBlock:
+                    target_decorations.block = true;
+                    break;
+                case SpvDecorationBufferBlock:
+                    target_decorations.buffer_block = true;
+                    break;
+                default:
+                    break;
+                }
+                break;
+            }
             case SpvOpCapability: {
+                std::uint32_t capability = 0U;
                 std::uint32_t capability = 0U;
                 if (!read_operand_word(instruction, 0U, capability)) {
                     report.diagnostics.push_back(
@@ -255,6 +366,145 @@ ModuleReport validate_module(const std::span<const std::uint32_t> words) {
                 break;
             }
         }
+    }
+
+    // Reflect descriptor variables after the complete type/decoration tables
+    // are available. Unknown layouts remain unknown; this pass does not guess
+    // byte sizes or descriptor access from shader names.
+    for (const VariableInfo& variable : variables) {
+        if (variable.storage_class == SpvStorageClassPushConstant) {
+            const auto pointer = types.find(variable.pointer_type_id);
+            if (pointer != types.end() &&
+                pointer->second.opcode == SpvOpTypePointer &&
+                pointer->second.operands.size() >= 2U) {
+                report.push_constants.push_back(
+                    {variable.variable_id, pointer->second.operands[1U]});
+            }
+            continue;
+        }
+
+        const auto variable_decorations = decorations.find(variable.variable_id);
+        if (variable_decorations == decorations.end() ||
+            variable_decorations->second.descriptor_set == UINT32_MAX ||
+            variable_decorations->second.binding == UINT32_MAX) {
+            continue;
+        }
+
+        const auto pointer = types.find(variable.pointer_type_id);
+        if (pointer == types.end() ||
+            pointer->second.opcode != SpvOpTypePointer ||
+            pointer->second.operands.size() < 2U ||
+            pointer->second.operands[0U] != variable.storage_class) {
+            continue;
+        }
+
+        DescriptorBindingInfo descriptor;
+        descriptor.variable_id = variable.variable_id;
+        descriptor.type_id = pointer->second.operands[1U];
+        descriptor.descriptor_set =
+            variable_decorations->second.descriptor_set;
+        descriptor.binding = variable_decorations->second.binding;
+        descriptor.storage_class = variable.storage_class;
+
+        std::uint32_t base_type_id = descriptor.type_id;
+        bool descriptor_count_known = true;
+        while (true) {
+            const auto type = types.find(base_type_id);
+            if (type == types.end()) break;
+            if (type->second.opcode == SpvOpTypeRuntimeArray) {
+                descriptor.runtime_sized = true;
+                descriptor.descriptor_count = 0U;
+                ++descriptor.array_rank;
+                if (type->second.operands.empty()) {
+                    descriptor_count_known = false;
+                    break;
+                }
+                base_type_id = type->second.operands[0U];
+                continue;
+            }
+            if (type->second.opcode == SpvOpTypeArray) {
+                ++descriptor.array_rank;
+                if (type->second.operands.size() < 2U) {
+                    descriptor_count_known = false;
+                    descriptor.descriptor_count = 0U;
+                    break;
+                }
+                const auto length = constants.find(type->second.operands[1U]);
+                if (length == constants.end() || length->second == 0U ||
+                    (!descriptor.runtime_sized && descriptor_count_known &&
+                     descriptor.descriptor_count >
+                         std::numeric_limits<std::uint32_t>::max() /
+                             length->second)) {
+                    descriptor_count_known = false;
+                    descriptor.descriptor_count = 0U;
+                } else if (descriptor_count_known &&
+                           !descriptor.runtime_sized) {
+                    descriptor.descriptor_count *= length->second;
+                }
+                base_type_id = type->second.operands[0U];
+                continue;
+            }
+            break;
+        }
+        if (!descriptor_count_known) descriptor.descriptor_count = 0U;
+
+        const auto base_type = types.find(base_type_id);
+        const auto base_decorations = decorations.find(base_type_id);
+        switch (variable.storage_class) {
+        case SpvStorageClassStorageBuffer:
+            descriptor.kind = DescriptorKind::storage_buffer;
+            break;
+        case SpvStorageClassUniform:
+            descriptor.kind =
+                base_decorations != decorations.end() &&
+                        base_decorations->second.buffer_block
+                    ? DescriptorKind::storage_buffer
+                    : DescriptorKind::uniform_buffer;
+            break;
+        case SpvStorageClassUniformConstant:
+            if (base_type != types.end()) {
+                switch (base_type->second.opcode) {
+                case SpvOpTypeSampler:
+                    descriptor.kind = DescriptorKind::sampler;
+                    break;
+                case SpvOpTypeSampledImage:
+                    descriptor.kind = DescriptorKind::combined_image_sampler;
+                    break;
+                case SpvOpTypeImage:
+                    if (base_type->second.operands.size() >= 6U) {
+                        descriptor.kind =
+                            base_type->second.operands[5U] == 2U
+                                ? DescriptorKind::storage_image
+                                : DescriptorKind::sampled_image;
+                    }
+                    break;
+                default:
+                    break;
+                }
+            }
+            break;
+        default:
+            break;
+        }
+
+        descriptor.readable = true;
+        descriptor.writable =
+            descriptor.kind != DescriptorKind::uniform_buffer &&
+            descriptor.kind != DescriptorKind::sampler &&
+            descriptor.kind != DescriptorKind::sampled_image &&
+            descriptor.kind != DescriptorKind::combined_image_sampler;
+        const Decorations& variable_flags = variable_decorations->second;
+        if (variable_flags.non_readable ||
+            (base_decorations != decorations.end() &&
+             base_decorations->second.non_readable)) {
+            descriptor.readable = false;
+        }
+        if (variable_flags.non_writable ||
+            (base_decorations != decorations.end() &&
+             base_decorations->second.non_writable)) {
+            descriptor.writable = false;
+        }
+        report.descriptor_bindings.push_back(descriptor);
     }
     return report;
 }

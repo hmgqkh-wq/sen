@@ -22,6 +22,34 @@ OpExecutionModeId %main LocalSizeId %one %two %three
 OpReturn
 OpFunctionEnd
 )";
+
+constexpr std::string_view kStorageBufferAndPushConstantReflection = R"(
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %main "main" %data %push
+OpExecutionMode %main LocalSize 1 1 1
+OpDecorate %block Block
+OpMemberDecorate %block 0 Offset 0
+OpDecorate %data DescriptorSet 0
+OpDecorate %data Binding 3
+OpDecorate %data NonWritable
+OpDecorate %push_block Block
+OpMemberDecorate %push_block 0 Offset 0
+%void = OpTypeVoid
+%u32 = OpTypeInt 32 0
+%block = OpTypeStruct %u32
+%ptr_storage_block = OpTypePointer StorageBuffer %block
+%data = OpVariable %ptr_storage_block StorageBuffer
+%push_block = OpTypeStruct %u32
+%ptr_push_block = OpTypePointer PushConstant %push_block
+%push = OpVariable %ptr_push_block PushConstant
+%function = OpTypeFunction %void
+%main = OpFunction %void None %function
+%label = OpLabel
+OpReturn
+OpFunctionEnd
+)";
+
 constexpr std::string_view kMinimalComputeShader = R"(
 OpCapability Shader
 OpMemoryModel Logical GLSL450
@@ -123,4 +151,24 @@ RIFT_TEST(test_spirv_rejects_empty_and_malformed_modules) {
  const auto malformed_report=rift::spirv::validate_module(bad_magic);
  RIFT_CHECK(!malformed_report.valid);
  RIFT_CHECK(!malformed_report.diagnostics.empty());
+}
+
+RIFT_TEST(test_spirv_reflects_storage_buffer_binding_and_push_constants) {
+    spvtools::SpirvTools assembler(SPV_ENV_VULKAN_1_4);
+    std::vector<std::uint32_t> binary;
+    RIFT_CHECK(assembler.Assemble(
+        kStorageBufferAndPushConstantReflection.data(),
+        kStorageBufferAndPushConstantReflection.size(), &binary));
+    const auto report = rift::spirv::validate_module(binary);
+    RIFT_CHECK(report.valid);
+    RIFT_CHECK(report.descriptor_bindings.size() == 1U);
+    const auto& descriptor = report.descriptor_bindings.front();
+    RIFT_CHECK(descriptor.descriptor_set == 0U);
+    RIFT_CHECK(descriptor.binding == 3U);
+    RIFT_CHECK(descriptor.kind == rift::spirv::DescriptorKind::storage_buffer);
+    RIFT_CHECK(descriptor.array_rank == 0U);
+    RIFT_CHECK(descriptor.descriptor_count == 1U);
+    RIFT_CHECK(descriptor.readable);
+    RIFT_CHECK(!descriptor.writable);
+    RIFT_CHECK(report.push_constants.size() == 1U);
 }
