@@ -134,13 +134,6 @@ PFN_vkVoidFunction vendor_gipa(VkInstance instance, const char* name) noexcept {
     return name != nullptr && ensure_vendor()
         ? g_vendor.gipa(instance, name) : nullptr;
 }
-bool get_instance_state(VkInstance instance, InstanceState& out) noexcept {
-    std::lock_guard<std::mutex> lock(g_state_mutex);
-    const auto it = g_instances.find(instance);
-    if (it == g_instances.end()) return false;
-    out = it->second;
-    return true;
-}
 bool get_device_state(VkDevice device, DeviceState& out) noexcept {
     std::lock_guard<std::mutex> lock(g_state_mutex);
     const auto it = g_devices.find(device);
@@ -169,12 +162,6 @@ std::shared_ptr<CommandBufferState> get_command_state(
     std::lock_guard<std::mutex> lock(g_state_mutex);
     const auto it = g_command_buffers.find(command_buffer);
     return it == g_command_buffers.end() ? nullptr : it->second;
-}
-void clear_command_state(VkCommandBuffer command_buffer) noexcept {
-    auto state = get_command_state(command_buffer);
-    if (state == nullptr) return;
-    std::lock_guard<std::mutex> lock(state->mutex);
-    state->pipelines.clear();
 }
 void erase_pool(VkDevice device, VkCommandPool pool) noexcept {
     std::lock_guard<std::mutex> lock(g_state_mutex);
