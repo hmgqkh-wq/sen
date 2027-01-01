@@ -15,6 +15,11 @@
 namespace rift::platform {
 namespace {
 
+constexpr std::uint32_t kKgslContextNoGmemAlloc = 0x00000002U;
+constexpr std::uint32_t kKgslContextPreamble = 0x00000010U;
+constexpr std::uint32_t kKgslContextTypeVk = 5U;
+constexpr std::uint32_t kKgslContextTypeShift = 20U;
+
 #if defined(__ANDROID__)
 
 struct KgslDrawContextCreate final {
@@ -36,10 +41,6 @@ static_assert(sizeof(KgslDrawContextCreate) == 8U);
 static_assert(sizeof(KgslDrawContextDestroy) == 4U);
 static_assert(sizeof(KgslDeviceWaitTimestampContext) == 12U);
 
-constexpr std::uint32_t kKgslContextNoGmemAlloc = 0x00000002U;
-constexpr std::uint32_t kKgslContextPreamble = 0x00000010U;
-constexpr std::uint32_t kKgslContextTypeVk = 5U;
-constexpr std::uint32_t kKgslContextTypeShift = 20U;
 constexpr std::uint32_t kKgslMaximumWaitMs = 120000U;
 
 constexpr unsigned long kIoctlDrawContextCreate =
