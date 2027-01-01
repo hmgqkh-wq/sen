@@ -201,6 +201,7 @@ MemoryDependencyResult analyze_memory_dependencies(
             result.diagnostics.push_back({
                 result.accesses[after].source_block,
                 "memory dependence analysis exceeds the configured dependency-edge limit"});
+            result.dependencies.clear();
             return false;
         }
         result.dependencies.push_back({before, after, reason});
@@ -224,6 +225,7 @@ MemoryDependencyResult analyze_memory_dependencies(
                     result.diagnostics.push_back({
                         before.source_block,
                         "memory dependence analysis exceeds the configured hazard-comparison limit"});
+                    result.dependencies.clear();
                     return result;
                 }
                 ++comparisons;
