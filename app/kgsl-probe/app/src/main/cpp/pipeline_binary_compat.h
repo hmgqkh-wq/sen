@@ -85,28 +85,24 @@ typedef VkResult (VKAPI_PTR *PFN_vkGetPipelineBinaryDataKHR)(
 
 
 #if !defined(VK_KHR_maintenance5) && !defined(VK_VERSION_1_4)
-typedef VkFlags64 VkPipelineCreateFlags2;
-typedef struct VkPipelineCreateFlags2CreateInfo {
+typedef VkFlags64 VkPipelineCreateFlags2KHR;
+typedef struct VkPipelineCreateFlags2CreateInfoKHR {
     VkStructureType sType;
     const void* pNext;
-    VkPipelineCreateFlags2 flags;
-} VkPipelineCreateFlags2CreateInfo;
-#define VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO \
+    VkPipelineCreateFlags2KHR flags;
+} VkPipelineCreateFlags2CreateInfoKHR;
+#define VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO_KHR \
     static_cast<VkStructureType>(1000470005)
+#define VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR \
+    static_cast<VkStructureType>(1000470000)
+typedef struct VkPhysicalDeviceMaintenance5FeaturesKHR {
+    VkStructureType sType;
+    void* pNext;
+    VkBool32 maintenance5;
+} VkPhysicalDeviceMaintenance5FeaturesKHR;
 #endif
 
 #ifndef VK_PIPELINE_CREATE_2_CAPTURE_DATA_BIT_KHR
 #define VK_PIPELINE_CREATE_2_CAPTURE_DATA_BIT_KHR \
-    (static_cast<VkPipelineCreateFlags2>(0x80000000ULL))
-#endif
-
-
-#if !defined(VK_KHR_maintenance5) && !defined(VK_VERSION_1_4)
-#define VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES \
-    static_cast<VkStructureType>(1000470000)
-typedef struct VkPhysicalDeviceMaintenance5Features {
-    VkStructureType sType;
-    void* pNext;
-    VkBool32 maintenance5;
-} VkPhysicalDeviceMaintenance5Features;
+    (static_cast<VkFlags64>(0x80000000ULL))
 #endif

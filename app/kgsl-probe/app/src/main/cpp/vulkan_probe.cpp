@@ -952,10 +952,10 @@ void discover_pipeline_executable_support(State& s) {
         pipeline_binary_feature.sType =
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_BINARY_FEATURES_KHR;
     }
-    VkPhysicalDeviceMaintenance5Features maintenance5_feature{};
+    VkPhysicalDeviceMaintenance5FeaturesKHR maintenance5_feature{};
     if (s.maintenance5_extension_supported) {
         maintenance5_feature.sType =
-            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES;
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR;
     }
 
     void* feature_chain = nullptr;
@@ -1610,7 +1610,7 @@ bool execute(State& s) {
     VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR
         enabled_executable_feature{};
     VkPhysicalDevicePipelineBinaryFeaturesKHR enabled_pipeline_binary_feature{};
-    VkPhysicalDeviceMaintenance5Features enabled_maintenance5_feature{};
+    VkPhysicalDeviceMaintenance5FeaturesKHR enabled_maintenance5_feature{};
     VkPhysicalDeviceSubgroupSizeControlFeatures enabled_subgroup_size_feature{};
     VkPhysicalDeviceShaderIntegerDotProductFeatures enabled_dot_product_feature{};
     void* enabled_feature_chain = nullptr;
@@ -1640,7 +1640,7 @@ bool execute(State& s) {
         s.maintenance5_extension_supported &&
         s.maintenance5_feature_supported) {
         enabled_maintenance5_feature.sType =
-            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES;
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR;
         enabled_maintenance5_feature.maintenance5 = VK_TRUE;
         enabled_maintenance5_feature.pNext = enabled_feature_chain;
         enabled_feature_chain = &enabled_maintenance5_feature;
@@ -1950,9 +1950,9 @@ bool execute(State& s) {
         collect_amd_shader_info(s);
     }
     if (s.compiler_requested && s.pipeline_binary_extension_enabled) {
-        VkPipelineCreateFlags2CreateInfo capture_data_flags{};
+        VkPipelineCreateFlags2CreateInfoKHR capture_data_flags{};
         capture_data_flags.sType =
-            VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO;
+            VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO_KHR;
         capture_data_flags.flags = VK_PIPELINE_CREATE_2_CAPTURE_DATA_BIT_KHR;
         VkComputePipelineCreateInfo binary_capture_info = pipeline_info;
         binary_capture_info.pNext = &capture_data_flags;
