@@ -1,0 +1,309 @@
+#include "rift/runtime/execution_graph.hpp"
+
+#include <algorithm>
+#include <limits>
+#include <map>
+#include <queue>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+namespace rift::runtime {
+namespace {
+
+struct AccessRef final {
+    std::size_t node_index{0U};
+    std::uint64_t begin{0U};
+    std::uint64_t end{0U};
+    ResourceAccessMode mode{ResourceAccessMode::read};
+    MemoryDomain domain{MemoryDomain::host};
+};
+
+[[nodiscard]] bool valid_workload(const WorkloadKind kind) noexcept {
+    switch (kind) {
+        case WorkloadKind::graphics_rasterization:
+        case WorkloadKind::graphics_compute:
+        case WorkloadKind::tensor_inference:
+        case WorkloadKind::vision_inference:
+        case WorkloadKind::shader_compilation:
+            return true;
+    }
+    return false;
+}
+
+[[nodiscard]] bool valid_domain(const MemoryDomain domain) noexcept {
+    switch (domain) {
+        case MemoryDomain::host:
+        case MemoryDomain::vulkan_device:
+        case MemoryDomain::qnn_device:
+        case MemoryDomain::shared:
+            return true;
+    }
+    return false;
+}
+
+[[nodiscard]] bool valid_access_mode(const ResourceAccessMode mode) noexcept {
+    return mode == ResourceAccessMode::read ||
+           mode == ResourceAccessMode::write ||
+           mode == ResourceAccessMode::read_write;
+}
+
+[[nodiscard]] bool reads(const ResourceAccessMode mode) noexcept {
+    return mode == ResourceAccessMode::read ||
+           mode == ResourceAccessMode::read_write;
+}
+
+[[nodiscard]] bool writes(const ResourceAccessMode mode) noexcept {
+    return mode == ResourceAccessMode::write ||
+           mode == ResourceAccessMode::read_write;
+}
+
+[[nodiscard]] bool overlaps(const AccessRef& lhs,
+                            const AccessRef& rhs) noexcept {
+    return lhs.begin < rhs.end && rhs.begin < lhs.end;
+}
+
+[[nodiscard]] std::uint32_t hazard_reason(
+    const ResourceAccessMode earlier,
+    const ResourceAccessMode later) noexcept {
+    std::uint32_t reasons = dependency_none;
+    if (writes(earlier) && reads(later))
+        reasons |= dependency_read_after_write;
+    if (reads(earlier) && writes(later))
+        reasons |= dependency_write_after_read;
+    if (writes(earlier) && writes(later))
+        reasons |= dependency_write_after_write;
+    return reasons;
+}
+
+[[nodiscard]] bool needs_transfer(
+    const MemoryDomain earlier,
+    const MemoryDomain later) noexcept {
+    return earlier != later &&
+           earlier != MemoryDomain::shared &&
+           later != MemoryDomain::shared;
+}
+
+}  // namespace
+
+GraphCompileResult compile_execution_graph(
+    const ExecutionGraph& graph,
+    const GraphCompileLimits& limits) {
+    GraphCompileResult result;
+    result.status = GraphCompileStatus::invalid_node;
+
+    const std::size_t node_count = graph.nodes.size();
+    if (node_count > limits.max_nodes) {
+        result.status = GraphCompileStatus::resource_limit_exceeded;
+        result.diagnostic = "execution graph exceeds the configured node limit";
+        return result;
+    }
+
+    std::unordered_map<ExecutionNodeId, std::size_t> node_indices;
+    node_indices.reserve(node_count);
+    std::unordered_map<std::uint64_t, std::vector<AccessRef>> accesses_by_resource;
+    accesses_by_resource.reserve(node_count);
+
+    std::size_t access_count = 0U;
+    for (std::size_t index = 0U; index < node_count; ++index) {
+        const ExecutionNode& node = graph.nodes[index];
+        if (node.id == kInvalidExecutionNode || !valid_workload(node.workload) ||
+            !node_indices.emplace(node.id, index).second) {
+            result.status = GraphCompileStatus::invalid_node;
+            result.diagnostic = "execution node has an invalid ID, workload, or duplicate ID";
+            return result;
+        }
+        if (node.resources.size() >
+            limits.max_resource_accesses -
+                std::min(access_count, limits.max_resource_accesses)) {
+            result.status = GraphCompileStatus::resource_limit_exceeded;
+            result.diagnostic = "execution graph exceeds the resource-access limit";
+            return result;
+        }
+        access_count += node.resources.size();
+
+        for (const ResourceAccess& access : node.resources) {
+            if (access.resource_id == 0U || access.size_bytes == 0U ||
+                !valid_access_mode(access.mode) || !valid_domain(access.domain) ||
+                access.offset_bytes >
+                    std::numeric_limits<std::uint64_t>::max() - access.size_bytes) {
+                result.status = GraphCompileStatus::invalid_resource_access;
+                result.diagnostic = "resource access has invalid identity, range, mode, or memory domain";
+                return result;
+            }
+            accesses_by_resource[access.resource_id].push_back(
+                {index, access.offset_bytes,
+                 access.offset_bytes + access.size_bytes,
+                 access.mode, access.domain});
+        }
+    }
+
+    std::map<std::pair<std::size_t, std::size_t>, ExecutionEdge> edges_by_index;
+    const auto add_edge = [&](const std::size_t from_index,
+                              const std::size_t to_index,
+                              const std::uint32_t reason,
+                              const bool transfer) {
+        if (from_index == to_index) return true;
+        const auto key = std::make_pair(from_index, to_index);
+        const auto found = edges_by_index.find(key);
+        if (found != edges_by_index.end()) {
+            found->second.reasons |= reason;
+            found->second.requires_transfer =
+                found->second.requires_transfer || transfer;
+            return true;
+        }
+        if (edges_by_index.size() >= limits.max_edges) return false;
+        edges_by_index.emplace(
+            key, ExecutionEdge{graph.nodes[from_index].id,
+                               graph.nodes[to_index].id,
+                               reason, transfer});
+        return true;
+    };
+
+    // Explicit dependencies may point to any node in the graph. They are
+    // validated independently and cycles are rejected by the topological pass.
+    for (std::size_t index = 0U; index < node_count; ++index) {
+        const ExecutionNode& node = graph.nodes[index];
+        std::unordered_set<ExecutionNodeId> seen;
+        seen.reserve(node.dependencies.size());
+        for (const ExecutionNodeId dependency : node.dependencies) {
+            const auto found = node_indices.find(dependency);
+            if (found == node_indices.end() || dependency == node.id ||
+                !seen.insert(dependency).second) {
+                result.status = GraphCompileStatus::unknown_dependency;
+                result.diagnostic = "node dependency is missing, self-referential, or duplicated";
+                return result;
+            }
+            if (!add_edge(found->second, index, dependency_explicit, false)) {
+                result.status = GraphCompileStatus::resource_limit_exceeded;
+                result.diagnostic = "execution graph exceeds the configured edge limit";
+                return result;
+            }
+        }
+    }
+
+    // Sweep each resource's byte ranges. Read/read pairs remain independent;
+    // a write is compared with every overlapping active access. Edges follow
+    // insertion order even though the sweep is ordered by byte offset.
+    for (auto& [resource_id, accesses] : accesses_by_resource) {
+        (void)resource_id;
+        std::sort(accesses.begin(), accesses.end(),
+                  [](const AccessRef& lhs, const AccessRef& rhs) {
+                      if (lhs.begin != rhs.begin) return lhs.begin < rhs.begin;
+                      if (lhs.end != rhs.end) return lhs.end < rhs.end;
+                      return lhs.node_index < rhs.node_index;
+                  });
+
+        std::vector<AccessRef> active_all;
+        std::vector<AccessRef> active_writes;
+        for (const AccessRef& current : accesses) {
+            const auto expired = [&current](const AccessRef& active) {
+                return active.end <= current.begin;
+            };
+            std::erase_if(active_all, expired);
+            std::erase_if(active_writes, expired);
+
+            const std::vector<AccessRef>& candidates =
+                writes(current.mode) ? active_all : active_writes;
+            for (const AccessRef& previous : candidates) {
+                if (previous.node_index == current.node_index ||
+                    !overlaps(previous, current)) {
+                    continue;
+                }
+                const bool previous_is_earlier =
+                    previous.node_index < current.node_index;
+                const AccessRef& earlier =
+                    previous_is_earlier ? previous : current;
+                const AccessRef& later =
+                    previous_is_earlier ? current : previous;
+                const std::uint32_t reason =
+                    hazard_reason(earlier.mode, later.mode);
+                if (reason == dependency_none) continue;
+                const std::uint32_t combined_reason =
+                    reason |
+                    (earlier.domain != later.domain
+                         ? dependency_cross_domain_visibility
+                         : dependency_none);
+                if (!add_edge(earlier.node_index, later.node_index,
+                              combined_reason,
+                              needs_transfer(earlier.domain, later.domain))) {
+                    result.status = GraphCompileStatus::resource_limit_exceeded;
+                    result.diagnostic = "execution graph exceeds the configured edge limit";
+                    return result;
+                }
+            }
+            active_all.push_back(current);
+            if (writes(current.mode)) active_writes.push_back(current);
+        }
+    }
+
+    std::vector<std::vector<std::size_t>> successors(node_count);
+    std::vector<std::size_t> indegree(node_count, 0U);
+    result.edges.reserve(edges_by_index.size());
+    for (const auto& [key, edge] : edges_by_index) {
+        successors[key.first].push_back(key.second);
+        ++indegree[key.second];
+        result.edges.push_back(edge);
+    }
+
+    // Stable wave-based Kahn traversal. Every node in a wave is independent
+    // under the compiled dependency graph; insertion order breaks ties.
+    std::vector<std::size_t> ready;
+    ready.reserve(node_count);
+    for (std::size_t index = 0U; index < node_count; ++index) {
+        if (indegree[index] == 0U) ready.push_back(index);
+    }
+
+    std::size_t visited = 0U;
+    while (!ready.empty()) {
+        std::vector<std::size_t> current_wave = std::move(ready);
+        ready.clear();
+        std::vector<ExecutionNodeId> wave_ids;
+        wave_ids.reserve(current_wave.size());
+
+        for (const std::size_t index : current_wave) {
+            ++visited;
+            wave_ids.push_back(graph.nodes[index].id);
+            result.topological_order.push_back(graph.nodes[index].id);
+        }
+        result.parallel_waves.push_back(std::move(wave_ids));
+
+        for (const std::size_t index : current_wave) {
+            for (const std::size_t next : successors[index]) {
+                if (indegree[next] == 0U) {
+                    result.status = GraphCompileStatus::cycle_detected;
+                    result.diagnostic = "internal dependency accounting underflow";
+                    result.topological_order.clear();
+                    result.parallel_waves.clear();
+                    return result;
+                }
+                --indegree[next];
+            }
+        }
+        for (std::size_t index = 0U; index < node_count; ++index) {
+            if (indegree[index] == 0U &&
+                std::find(result.topological_order.begin(),
+                          result.topological_order.end(),
+                          graph.nodes[index].id) == result.topological_order.end() &&
+                std::find(ready.begin(), ready.end(), index) == ready.end()) {
+                ready.push_back(index);
+            }
+        }
+    }
+
+    if (visited != node_count) {
+        result.status = GraphCompileStatus::cycle_detected;
+        result.diagnostic = "explicit and resource dependencies form a cycle";
+        result.topological_order.clear();
+        result.parallel_waves.clear();
+        return result;
+    }
+
+    result.success = true;
+    result.status = GraphCompileStatus::success;
+    result.diagnostic.clear();
+    return result;
+}
+
+}  // namespace rift::runtime

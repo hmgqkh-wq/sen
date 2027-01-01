@@ -59,3 +59,9 @@ RIFT now defines a backend-neutral execution contract for CPU, Vulkan GPU and op
 Providers must report actual capabilities and estimate costs for the request's concrete memory domains. The router rejects malformed resource handles, incompatible precision/features, unavailable providers, invalid estimates and candidates that miss a hard deadline. Submission is single-shot: a provider error is not automatically retried on another accelerator because the first provider may have partially accepted work.
 
 This is a host-tested execution-fabric contract, not yet a QNN backend, shared-memory importer, Vulkan ICD or proof that the target phone exposes an application-accessible Hexagon runtime. A device provider is marked available only after runtime discovery, permissions, buffer interoperability, execution and correctness checks pass on-device.
+
+## Cross-accelerator execution DAG (first implementation)
+
+The runtime execution planner compiles nodes into a deterministic DAG. Explicit dependencies are combined with byte-range hazards: read-after-write, write-after-read and write-after-write. Read/read pairs and disjoint byte ranges remain independent. Cross-domain dependencies carry visibility metadata and request a transfer when neither side uses the shared-memory domain. A stable Kahn traversal emits parallel waves; cyclic or malformed graphs fail closed.
+
+The current implementation is a host-side planning primitive. It does not yet record Vulkan command buffers, invoke QNN, allocate/import shared buffers, or execute waves. Backend dispatch remains the responsibility of the provider/runtime integration. Resource IDs are opaque logical identities and must be assigned consistently by a future Vulkan/resource frontend.
