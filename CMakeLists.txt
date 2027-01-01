@@ -59,7 +59,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
   -Wshadow -Wconversion -Wsign-conversion)
 endif()
 
-add_library(rift_spirv STATIC src/spirv/module.cpp src/spirv/lower.cpp src/spirv/lower_cfg.cpp src/spirv/emit_cfg.cpp src/spirv/compile_cfg.cpp src/spirv/memory_dependencies.cpp)
+add_library(rift_spirv STATIC src/spirv/module.cpp src/spirv/lower.cpp src/spirv/lower_cfg.cpp src/spirv/emit_cfg.cpp src/spirv/compile_cfg.cpp src/spirv/memory_dependencies.cpp src/spirv/a840_candidate.cpp)
 add_library(RIFT::Spirv ALIAS rift_spirv)
 target_include_directories(rift_spirv PUBLIC
  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
@@ -104,6 +104,7 @@ if(RIFT_BUILD_TESTS AND NOT ANDROID)
   tests/test_spirv_lower.cpp
   tests/test_spirv_cfg.cpp
   tests/test_spirv_memory_dependencies.cpp
+  tests/test_a840_spirv_candidate.cpp
  )
  target_link_libraries(rift-tests PRIVATE RIFT::Core RIFT::Spirv Threads::Threads)
  target_include_directories(rift-tests PRIVATE tests "${spirv_headers_SOURCE_DIR}/include")

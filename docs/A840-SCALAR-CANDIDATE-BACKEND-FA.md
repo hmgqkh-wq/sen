@@ -42,3 +42,15 @@ FPS یا اجرای native shader از این مرحله نتیجه نمی‌ش�
 گام بعدی: تثبیت encoding با بردارهای باینری واقعی از همان A840، سپس اضافه‌کردن
 shader entry ABI و زمان‌بند مبتنی بر دادهٔ معتبر A840؛ تا آن زمان این مسیر
 صرفاً آفلاین و fail-closed باقی می‌ماند.
+
+
+## مسیر مستقیم SPIR-V به کاندید Cat2
+
+رابط جدید compile_a840_scalar_alu_candidate_from_spirv تابع نام‌برده را با
+scalar importer موجود lower می‌کند و تنها در صورت موفقیت، کاندید ALU را می‌سازد.
+در نتیجه برای نمونهٔ محدود add/xor دیگر لازم نیست IR را دستی بسازیم.
+
+این اتصال همچنان تابع تک-basic-block و بدون memory/control-flow است. خروجی فقط
+بدنهٔ کاندید Cat2 است؛ نه prolog/epilog، نه descriptor ABI، نه shader کامل و
+نه باینری قابل‌بارگذاری توسط GameHub یا Peanuts Native. opcode یا ورودی خارج از
+زیرمجموعه به‌صورت fail-closed رد می‌شود.
