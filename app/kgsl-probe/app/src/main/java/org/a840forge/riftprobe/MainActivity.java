@@ -59,6 +59,7 @@ public final class MainActivity extends Activity {
         explanation.setText(
                 "مجموعه‌ای از آزمون‌های مستقل: چرخهٔ منابع KGSL؛ اجرای Compute و زمان‌سنجی GPU در Vulkan؛ "
                 + "کامپایل Shaderهای RIFT، سنجش موازی ALU و آزمون واقعی packed unsigned 4x8-bit dot product با ۴۰۹۶ invocation؛ همراه با کشف extensionهای Vulkan، قابلیت‌های Subgroup و Integer Dot Product و کنترل خواندن/نوشتن StorageBuffer در دو بافر مستقل. نتایج محاسباتی با Oracle پردازنده تطبیق داده می‌شوند.\n"
+                + "در صورت پشتیبانی درایور، نمایش‌های داخلی کامپایل Shader نیز از KHR pipeline executable properties استخراج و با سقف مشخص به‌صورت Base64 در گزارش قرار می‌گیرند؛ این فقط مرجع آفلاین تحلیل Backend است و وابستگی Runtime نهایی RIFT نیست.\n"
                 + "بنچمارک‌ها مسیر Compute را می‌سنجند، نه FPS بازی یا پهنای‌باند خالص حافظه. فقط از بافرهای متعلق به برنامه استفاده می‌شود. در صورت cleanup_deferred=true برنامه را ببند و دوباره باز کن.");
         explanation.setTextSize(13.0f);
         explanation.setPadding(0, pad / 3, 0, pad / 2);
@@ -73,7 +74,7 @@ public final class MainActivity extends Activity {
         content.addView(vulkanButton);
 
         riftCompilerButton = new Button(this);
-        riftCompilerButton.setText("اجرای Shader ترتیبی RIFT");
+        riftCompilerButton.setText("اجرای Shader ترتیبی RIFT + استخراج مرجع کامپایلر");
         content.addView(riftCompilerButton);
 
         riftParallelAluButton = new Button(this);
