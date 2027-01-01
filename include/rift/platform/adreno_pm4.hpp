@@ -16,6 +16,11 @@ namespace rift::platform {
 [[nodiscard]] bool validate_adreno_type7_header(
     std::uint32_t header) noexcept;
 
+// Structural validator for a stream containing only Type-7 packets. It checks
+// header parity and payload bounds; it does not certify opcode semantics.
+[[nodiscard]] bool validate_adreno_type7_stream(
+    std::span<const std::uint32_t> stream) noexcept;
+
 // Emits CP_NOP with one ignored payload dword. The destination must contain
 // two dwords. No registers, memory locations, render state, or shader state are
 // modified by this packet.
