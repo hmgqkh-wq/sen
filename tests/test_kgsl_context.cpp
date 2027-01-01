@@ -3,6 +3,7 @@
 #include "rift/platform/kgsl_context.hpp"
 #include "rift/platform/kgsl_memory.hpp"
 
+#include <cerrno>
 #include <limits>
 
 RIFT_TEST(test_kgsl_context_flag_composition) {
@@ -79,4 +80,34 @@ RIFT_TEST(test_kgsl_timestamp_sequence_comparison) {
     RIFT_CHECK(kgsl_timestamp_has_reached(0U, UINT32_MAX));
     RIFT_CHECK(!kgsl_timestamp_has_reached(UINT32_MAX, 1U));
     RIFT_CHECK(!kgsl_timestamp_has_reached(0x7FFFFFFFU, UINT32_MAX));
+}
+
+
+RIFT_TEST(test_kgsl_context_faulted_submission_remains_accepted) {
+    using namespace rift::platform;
+
+    const KgslSubmissionResult result{
+        KgslSubmissionStatus::context_faulted,
+        EPROTO,
+        17U,
+        KgslSubmissionMechanism::submit_commands};
+
+    RIFT_CHECK(static_cast<bool>(result));
+    RIFT_CHECK(result.status == KgslSubmissionStatus::context_faulted);
+    RIFT_CHECK(result.system_error == EPROTO);
+    RIFT_CHECK(result.timestamp == 17U);
+    RIFT_CHECK(result.mechanism ==
+               KgslSubmissionMechanism::submit_commands);
+}
+
+RIFT_TEST(test_kgsl_rejected_submission_is_not_accepted) {
+    using namespace rift::platform;
+
+    const KgslSubmissionResult result{
+        KgslSubmissionStatus::system_error,
+        EIO,
+        0U,
+        KgslSubmissionMechanism::submit_commands};
+
+    RIFT_CHECK(!static_cast<bool>(result));
 }
