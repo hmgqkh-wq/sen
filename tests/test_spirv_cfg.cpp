@@ -750,6 +750,42 @@ RIFT_TEST(test_cfg_optimizer_eliminates_u32_algebraic_identities) {
     }
 }
 
+RIFT_TEST(test_spirv_cfg_emits_void_helper_without_duplicate_function_type) {
+    rift::ir::GraphFunction function;
+    function.name = "void_helper";
+    function.returns_void = true;
+    function.return_type = rift::ir::ValueType::u32;
+
+    rift::ir::BasicBlock block;
+    block.id = 1U;
+    block.terminator = rift::ir::Terminator{
+        rift::ir::TerminatorKind::return_void};
+    function.blocks.push_back(std::move(block));
+
+    RIFT_CHECK(rift::ir::verify_cfg(function).empty());
+    const auto emitted = rift::spirv::emit_cfg_module(function);
+    RIFT_CHECK(emitted.success);
+    RIFT_CHECK(!emitted.words.empty());
+
+    std::size_t function_type_count = 0U;
+    for (std::size_t offset = 5U; offset < emitted.words.size();) {
+        const std::uint32_t header = emitted.words[offset];
+        const std::size_t word_count =
+            static_cast<std::size_t>(header >> 16U);
+        RIFT_CHECK(word_count > 0U);
+        RIFT_CHECK(word_count <= emitted.words.size() - offset);
+        if ((header & 0xffffU) ==
+            static_cast<std::uint32_t>(SpvOpTypeFunction)) {
+            ++function_type_count;
+        }
+        offset += word_count;
+    }
+    RIFT_CHECK(function_type_count == 1U);
+
+    spvtools::SpirvTools tools(SPV_ENV_VULKAN_1_4);
+    RIFT_CHECK(tools.Validate(emitted.words));
+}
+
 RIFT_TEST(test_spirv_cfg_emits_executable_vulkan11_compute_wrapper) {
     using rift::ir::BasicBlock;
     using rift::ir::GraphFunction;

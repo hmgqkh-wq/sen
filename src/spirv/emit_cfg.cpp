@@ -158,10 +158,17 @@ CfgEmissionResult emit_cfg_module(const GraphFunction& function) {
         !allocate(types.bool_type, "bool type") ||
         !allocate(types.f32_type, "f32 type") ||
         !allocate(stub_function_type, "entry function type") ||
-        !allocate(helper_function_type, "helper function type") ||
         !allocate(stub_function_id, "entry function") ||
         !allocate(helper_function_id, "helper function") ||
         !allocate(stub_block_id, "entry basic block")) {
+        return result;
+    }
+    // The no-argument void helper has the exact same function type as the
+    // compute entry stub. SPIR-V requires unique non-aggregate type declarations,
+    // so share one result ID instead of emitting duplicate OpTypeFunction types.
+    if (function.returns_void && function.parameters.empty()) {
+        helper_function_type = stub_function_type;
+    } else if (!allocate(helper_function_type, "helper function type")) {
         return result;
     }
 
@@ -291,7 +298,8 @@ CfgEmissionResult emit_cfg_module(const GraphFunction& function) {
     for (const ValueType parameter_type : function.parameters) {
         helper_type_operands.push_back(type_id(parameter_type));
     }
-    if (!emit(SpvOpTypeFunction, helper_type_operands)) {
+    if (helper_function_type != stub_function_type &&
+        !emit(SpvOpTypeFunction, helper_type_operands)) {
         result.words.clear();
         return result;
     }
