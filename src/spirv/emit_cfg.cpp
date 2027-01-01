@@ -862,7 +862,8 @@ CfgEmissionResult emit_cfg_compute_module(
 
     result.words.reserve(base.words.size() + annotations.size() +
                          extra_types.size() + globals.size() +
-                         access_chain.size() + function_call.size() + store.size());
+                         access_chain.size() + load_argument.size() +
+                         function_call.size() + store.size());
     result.words.insert(result.words.end(), base.words.begin(), base.words.begin() + 5);
 
     bool annotations_inserted = false;
