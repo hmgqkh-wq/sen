@@ -258,7 +258,7 @@ GraphCompileResult compile_execution_graph(
     std::size_t visited = 0U;
     while (!ready.empty()) {
         std::vector<std::size_t> current_wave = std::move(ready);
-        ready.clear();
+        std::vector<std::size_t> next_wave;
         std::vector<ExecutionNodeId> wave_ids;
         wave_ids.reserve(current_wave.size());
 
@@ -279,17 +279,13 @@ GraphCompileResult compile_execution_graph(
                     return result;
                 }
                 --indegree[next];
+                if (indegree[next] == 0U) next_wave.push_back(next);
             }
         }
-        for (std::size_t index = 0U; index < node_count; ++index) {
-            if (indegree[index] == 0U &&
-                std::find(result.topological_order.begin(),
-                          result.topological_order.end(),
-                          graph.nodes[index].id) == result.topological_order.end() &&
-                std::find(ready.begin(), ready.end(), index) == ready.end()) {
-                ready.push_back(index);
-            }
-        }
+        // Every node becomes ready exactly once, on its final incoming edge.
+        // Sorting keeps results deterministic without rescanning all visited nodes.
+        std::sort(next_wave.begin(), next_wave.end());
+        ready = std::move(next_wave);
     }
 
     if (visited != node_count) {
