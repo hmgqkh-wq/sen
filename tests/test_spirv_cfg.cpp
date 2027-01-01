@@ -347,6 +347,8 @@ OpDecorate %runtime_u32 ArrayStride 4
 %load_param_fn = OpTypeFunction %u32 %u32
 %store_diamond_fn = OpTypeFunction %void %bool %u32
 %zero = OpConstant %u32 0
+%scope_workgroup = OpConstant %u32 2
+%semantics_release_workgroup = OpConstant %u32 260
 %buffer = OpVariable %ptr_storage_block StorageBuffer
 %workgroup_id = OpVariable %ptr_input_v3u32 Input
 %global_id = OpVariable %ptr_input_v3u32 Input
@@ -392,6 +394,7 @@ OpFunctionEnd
 %modify_index = OpLoad %u32 %modify_index_ptr
 %modify_pointer = OpAccessChain %ptr_storage_u32 %buffer %zero %modify_index
 OpStore %modify_pointer %payload
+OpMemoryBarrier %scope_workgroup %semantics_release_workgroup
 %modified_value = OpLoad %u32 %modify_pointer
 OpReturnValue %modified_value
 OpFunctionEnd
@@ -412,6 +415,26 @@ OpBranch %diamond_merge
 OpStore %right_pointer %diamond_payload
 OpBranch %diamond_merge
 %diamond_merge = OpLabel
+OpReturn
+OpFunctionEnd
+)";
+
+constexpr std::string_view kMemoryBarrierModule = R"(
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %barrier_main "main"
+OpExecutionMode %barrier_main LocalSize 64 1 1
+OpName %barrier_main "barrier_main"
+%void = OpTypeVoid
+%u32 = OpTypeInt 32 0
+%void_fn = OpTypeFunction %void
+%scope_workgroup = OpConstant %u32 2
+%semantics_release_workgroup = OpConstant %u32 260
+%semantics_acquire_release_workgroup = OpConstant %u32 264
+%barrier_main = OpFunction %void None %void_fn
+%entry = OpLabel
+OpMemoryBarrier %scope_workgroup %semantics_release_workgroup
+OpControlBarrier %scope_workgroup %scope_workgroup %semantics_acquire_release_workgroup
 OpReturn
 OpFunctionEnd
 )";
@@ -1444,7 +1467,9 @@ RIFT_TEST(test_spirv_cfg_builds_ordered_memory_effect_chain) {
     RIFT_CHECK(lowered.success);
     RIFT_CHECK(lowered.buffer_stores.size() == 1U);
     RIFT_CHECK(lowered.buffer_loads.size() == 1U);
+    RIFT_CHECK(lowered.memory_barriers.size() == 1U);
     const auto& store = lowered.buffer_stores[0U];
+    const auto& barrier = lowered.memory_barriers[0U];
     const auto& load = lowered.buffer_loads[0U];
     RIFT_CHECK(store.stored_value ==
                lowered.function.blocks.front().instructions[0U].result);
@@ -1456,7 +1481,13 @@ RIFT_TEST(test_spirv_cfg_builds_ordered_memory_effect_chain) {
     RIFT_CHECK(store.address_uniformity == rift::ir::Uniformity::uniform);
     RIFT_CHECK(store.effect_in == rift::spirv::kInitialMemoryEffectToken);
     RIFT_CHECK(store.effect_out != rift::spirv::kInvalidMemoryEffectToken);
-    RIFT_CHECK(load.effect_in == store.effect_out);
+    RIFT_CHECK(barrier.kind == rift::spirv::MemoryBarrierKind::memory);
+    RIFT_CHECK(barrier.execution_scope == UINT32_MAX);
+    RIFT_CHECK(barrier.memory_scope == 2U);
+    RIFT_CHECK(barrier.memory_semantics == 260U);
+    RIFT_CHECK(barrier.effect_in == store.effect_out);
+    RIFT_CHECK(barrier.effect_out != rift::spirv::kInvalidMemoryEffectToken);
+    RIFT_CHECK(load.effect_in == barrier.effect_out);
     RIFT_CHECK(load.effect_out != rift::spirv::kInvalidMemoryEffectToken);
     RIFT_CHECK(lowered.block_memory_effects.size() == 1U);
     RIFT_CHECK(lowered.block_memory_effects[0U].entry ==
@@ -1510,6 +1541,56 @@ RIFT_TEST(test_spirv_cfg_merges_memory_effects_at_control_flow_join) {
     RIFT_CHECK(saw_left);
     RIFT_CHECK(saw_right);
     RIFT_CHECK(rift::spirv::verify_memory_effect_ssa(lowered).empty());
+}
+
+RIFT_TEST(test_spirv_cfg_lowers_memory_and_control_barriers) {
+    const std::vector<std::uint32_t> words = assemble(kMemoryBarrierModule);
+    RIFT_CHECK(!words.empty());
+
+    const auto lowered =
+        rift::spirv::lower_scalar_cfg_function(words, "barrier_main");
+    if (!lowered.success) {
+        for (const auto& diagnostic : lowered.diagnostics) {
+            std::cerr << "barrier CFG lowering diagnostic: "
+                      << diagnostic.message << '\n';
+        }
+    }
+    RIFT_CHECK(lowered.success);
+    RIFT_CHECK(lowered.buffer_loads.empty());
+    RIFT_CHECK(lowered.buffer_stores.empty());
+    RIFT_CHECK(lowered.memory_barriers.size() == 2U);
+    RIFT_CHECK(lowered.memory_effect_phis.empty());
+    RIFT_CHECK(lowered.block_memory_effects.size() == 1U);
+
+    const auto& memory = lowered.memory_barriers[0U];
+    const auto& control = lowered.memory_barriers[1U];
+    RIFT_CHECK(memory.kind == rift::spirv::MemoryBarrierKind::memory);
+    RIFT_CHECK(memory.execution_scope == UINT32_MAX);
+    RIFT_CHECK(memory.memory_scope == 2U);
+    RIFT_CHECK(memory.memory_semantics == 260U);
+    RIFT_CHECK(control.kind == rift::spirv::MemoryBarrierKind::control);
+    RIFT_CHECK(control.execution_scope == 2U);
+    RIFT_CHECK(control.memory_scope == 2U);
+    RIFT_CHECK(control.memory_semantics == 264U);
+    RIFT_CHECK(memory.source_instruction_index <
+               control.source_instruction_index);
+    RIFT_CHECK(memory.effect_in ==
+               rift::spirv::kInitialMemoryEffectToken);
+    RIFT_CHECK(memory.effect_out !=
+               rift::spirv::kInvalidMemoryEffectToken);
+    RIFT_CHECK(control.effect_in == memory.effect_out);
+    RIFT_CHECK(control.effect_out !=
+               rift::spirv::kInvalidMemoryEffectToken);
+    RIFT_CHECK(lowered.block_memory_effects[0U].entry ==
+               rift::spirv::kInitialMemoryEffectToken);
+    RIFT_CHECK(lowered.block_memory_effects[0U].exit ==
+               control.effect_out);
+    RIFT_CHECK(rift::spirv::verify_memory_effect_ssa(lowered).empty());
+
+    auto corrupted = lowered;
+    corrupted.memory_barriers[1U].effect_in =
+        rift::spirv::kInvalidMemoryEffectToken;
+    RIFT_CHECK(!rift::spirv::verify_memory_effect_ssa(corrupted).empty());
 }
 
 RIFT_TEST(test_spirv_cfg_extracts_uniform_buffer_load_provenance) {

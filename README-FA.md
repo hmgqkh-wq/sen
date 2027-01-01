@@ -24,8 +24,8 @@ RIFT با هدف ساخت یک پیاده‌سازی مستقل Vulkan برای 
 - [x] مسیر آزمایشی v0.6: ساخت GraphFunction، اجرای CFG optimizer، تولید SPIR-V اجرایی و اتصال آن به Vulkan Compute؛ تست میزبان موفق، تأیید واقعی روی گوشی هنوز در انتظار است.
 - [ ] بنچمارک‌های مستقل ALU، حافظه و الگوهای دسترسی همراه با کنترل صحت و تکرارپذیری.
 - [x] استخراج provenance برای خواندن/نوشتن u32 در Uniform/StorageBuffer با descriptor set/binding، Offset، ArrayStride و dynamic index؛ loadها opaque می‌مانند و storeها در effect-SSA جانبی نگه‌داری می‌شوند.
-- [x] effect token chain و memory-phi در CFG، به‌همراه verifier برای ترتیب عملیات، predecessorها و tokenها؛ access qualifierهای NonReadable/NonWritable نیز حفظ می‌شوند.
-- [ ] اجرای واقعی memory operationها، memory scope/barrier، atomics، alias analysis، robustness و backend مستقل A840 هنوز پیاده‌سازی نشده است.
+- [x] effect token chain و memory-phi در CFG، به‌همراه verifier؛ access qualifierهای NonReadable/NonWritable و scope/mask مربوط به OpMemoryBarrier و OpControlBarrier حفظ می‌شوند.
+- [ ] اجرای واقعی memory operationها و barrierها، atomics، alias analysis، robustness و backend مستقل A840 هنوز پیاده‌سازی نشده است.
 - [ ] Vulkan Frontend/ICD، runtime و backend تولید کد اختصاصی A840؛ هنوز پیاده‌سازی نشده‌اند.
 
 ## ساختار

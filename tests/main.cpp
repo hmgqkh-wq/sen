@@ -111,6 +111,7 @@ void test_spirv_cfg_extracts_storage_buffer_load_provenance();
 void test_spirv_cfg_builds_ordered_memory_effect_chain();
 void test_spirv_cfg_merges_memory_effects_at_control_flow_join();
 void test_spirv_cfg_extracts_uniform_buffer_load_provenance();
+void test_spirv_cfg_lowers_memory_and_control_barriers();
 
 int main() {
  RIFT_RUN(test_execution_graph_matches_randomized_hazard_oracle);
@@ -139,6 +140,7 @@ int main() {
  RIFT_RUN(test_spirv_cfg_extracts_storage_buffer_load_provenance);
  RIFT_RUN(test_spirv_cfg_builds_ordered_memory_effect_chain);
  RIFT_RUN(test_spirv_cfg_merges_memory_effects_at_control_flow_join);
+ RIFT_RUN(test_spirv_cfg_lowers_memory_and_control_barriers);
  RIFT_RUN(test_spirv_cfg_extracts_uniform_buffer_load_provenance);
  RIFT_RUN(test_cfg_accepts_diamond_with_typed_phi);
  RIFT_RUN(test_cfg_rejects_phi_missing_predecessor_input);

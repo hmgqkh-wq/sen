@@ -132,3 +132,19 @@ semantics and inter-dispatch synchronization are not implemented. The sidecar
 is not yet consumed by the executable wrapper, Vulkan runtime or native A840
 backend. Therefore this is a validated frontend/effect model, not GPU memory
 code generation.
+
+## SPIR-V memory and execution barriers
+
+The CFG importer now preserves `OpMemoryBarrier` and `OpControlBarrier` when
+all scope and Memory Semantics operands resolve to compile-time u32 constants.
+The raw execution scope (for control barriers), memory scope and semantics bit
+mask are retained without rewriting. Barriers join the same effect-token chain
+as buffer loads and stores, including barrier-only functions and CFG phis.
+The effect verifier checks barrier kind, scope/mask metadata, source order and
+input/output tokens.
+
+This is semantic preservation in the frontend only. RIFT does not yet emit
+native A840 barrier packets or Vulkan commands from these records. It does not
+yet lower atomics, Vulkan availability/visibility operations, inter-dispatch
+dependencies, or memory operands on individual loads/stores. No barrier is
+removed, weakened or treated as a no-op by the optimizer.
