@@ -1,5 +1,6 @@
 #include <jni.h>
 #include <vulkan/vulkan.h>
+#include "pipeline_binary_compat.h"
 
 #include <algorithm>
 #include <array>
@@ -38,6 +39,7 @@ constexpr std::uint32_t kMaxExecutableRepresentations = 32U;
 constexpr std::size_t kMaxRepresentationCaptureBytes = 512U * 1024U;
 constexpr std::size_t kMaxRepresentationExportBytes = 256U * 1024U;
 constexpr std::size_t kMaxRepresentationPreviewBytes = 8192U;
+constexpr std::size_t kMaxPipelineBinaryCaptureBytes = 256U * 1024U;
 constexpr std::size_t kMaxAmdShaderInfoCaptureBytes = 512U * 1024U;
 constexpr std::size_t kMaxAmdShaderInfoTextPreviewBytes = 8192U;
 constexpr std::size_t kMaxAmdShaderInfoBinaryPreviewBytes = 128U;
@@ -187,6 +189,8 @@ struct State final {
     VkPhysicalDeviceSubgroupProperties subgroup_properties{};
     VkPhysicalDeviceSubgroupSizeControlProperties subgroup_size_control_properties{};
     VkPhysicalDeviceShaderIntegerDotProductProperties integer_dot_product_properties{};
+    VkPipelineBinaryKHR pipeline_binary{VK_NULL_HANDLE};
+    std::vector<std::uint8_t> pipeline_binary_data{};
     std::vector<std::uint32_t> shader_words{};
     std::string entry_point_name{"main"};
     std::uint32_t expected_value{rift::platform::kVulkanProbeExpectedValue};
@@ -236,6 +240,10 @@ struct State final {
     VkResult executable_properties_result{VK_NOT_READY};
     VkResult executable_statistics_result{VK_NOT_READY};
     VkResult executable_representations_result{VK_NOT_READY};
+    VkResult pipeline_binary_key_result{VK_NOT_READY};
+    VkResult pipeline_binary_create_result{VK_NOT_READY};
+    VkResult pipeline_binary_size_result{VK_NOT_READY};
+    VkResult pipeline_binary_data_result{VK_NOT_READY};
     VkResult amd_shader_info_statistics_result{VK_NOT_READY};
     VkResult amd_shader_info_binary_size_result{VK_NOT_READY};
     VkResult amd_shader_info_binary_result{VK_NOT_READY};
@@ -258,6 +266,10 @@ struct State final {
     PFN_vkGetPipelineExecutableStatisticsKHR get_executable_statistics{};
     PFN_vkGetPipelineExecutableInternalRepresentationsKHR
         get_executable_representations{};
+    PFN_vkGetPipelineKeyKHR get_pipeline_key{};
+    PFN_vkCreatePipelineBinariesKHR create_pipeline_binaries{};
+    PFN_vkGetPipelineBinaryDataKHR get_pipeline_binary_data{};
+    PFN_vkDestroyPipelineBinaryKHR destroy_pipeline_binary{};
 #if defined(VK_AMD_shader_info)
     PFN_vkGetShaderInfoAMD get_shader_info_amd{};
 #endif
@@ -296,6 +308,9 @@ struct State final {
     std::uint32_t amd_workgroup_size[3]{0U, 0U, 0U};
     std::string amd_shader_binary_preview_hex{};
     std::string amd_shader_disassembly_preview{};
+    std::string pipeline_binary_key_hex{};
+    std::string pipeline_binary_data_key_hex{};
+    std::size_t pipeline_binary_reported_size{0U};
 
     bool compiler_requested{false};
     bool compiler_input_from_buffer{false};
@@ -330,6 +345,20 @@ struct State final {
     bool executable_functions_loaded{false};
     bool executable_capture_pipeline_created{false};
     bool executable_properties_available{false};
+    bool pipeline_binary_extension_supported{false};
+    bool maintenance5_extension_supported{false};
+    bool pipeline_binary_feature_supported{false};
+    bool pipeline_binary_extension_enabled{false};
+    bool pipeline_binary_functions_loaded{false};
+    bool pipeline_binary_capture_attempted{false};
+    bool pipeline_binary_created{false};
+    bool pipeline_binary_data_captured{false};
+    bool pipeline_binary_payload_truncated{false};
+    bool pipeline_binary_properties_internal_cache{false};
+    bool pipeline_binary_properties_internal_cache_control{false};
+    bool pipeline_binary_properties_prefers_internal_cache{false};
+    bool pipeline_binary_properties_precompiled_internal_cache{false};
+    bool pipeline_binary_properties_compressed_data{false};
     bool amd_shader_info_supported{false};
     bool amd_shader_info_enabled{false};
     bool amd_shader_info_function_loaded{false};
@@ -827,6 +856,14 @@ void discover_pipeline_executable_support(State& s) {
                 VK_KHR_SHADER_INTEGER_DOT_PRODUCT_EXTENSION_NAME) == 0) {
             s.integer_dot_product_extension_supported = true;
         }
+        if (std::strcmp(extension.extensionName,
+                VK_KHR_PIPELINE_BINARY_EXTENSION_NAME) == 0) {
+            s.pipeline_binary_extension_supported = true;
+        }
+        if (std::strcmp(extension.extensionName,
+                "VK_KHR_maintenance5") == 0) {
+            s.maintenance5_extension_supported = true;
+        }
 #if defined(VK_AMD_shader_info)
         if (std::strcmp(extension.extensionName,
                 VK_AMD_SHADER_INFO_EXTENSION_NAME) == 0) {
@@ -855,7 +892,16 @@ void discover_pipeline_executable_support(State& s) {
     // this physical device. The original subgroup properties are always core.
     s.subgroup_properties.sType =
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
+    VkPhysicalDevicePipelineBinaryPropertiesKHR pipeline_binary_properties{};
+    if (s.pipeline_binary_extension_supported) {
+        pipeline_binary_properties.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_BINARY_PROPERTIES_KHR;
+    }
     void* property_chain = &s.subgroup_properties;
+    if (s.pipeline_binary_extension_supported) {
+        pipeline_binary_properties.pNext = property_chain;
+        property_chain = &pipeline_binary_properties;
+    }
     if (s.integer_dot_product_query_available) {
         s.integer_dot_product_properties = {};
         s.integer_dot_product_properties.sType =
@@ -885,8 +931,17 @@ void discover_pipeline_executable_support(State& s) {
     VkPhysicalDeviceShaderIntegerDotProductFeatures dot_product_feature{};
     dot_product_feature.sType =
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_INTEGER_DOT_PRODUCT_FEATURES;
+    VkPhysicalDevicePipelineBinaryFeaturesKHR pipeline_binary_feature{};
+    if (s.pipeline_binary_extension_supported) {
+        pipeline_binary_feature.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_BINARY_FEATURES_KHR;
+    }
 
     void* feature_chain = nullptr;
+    if (s.pipeline_binary_extension_supported) {
+        pipeline_binary_feature.pNext = feature_chain;
+        feature_chain = &pipeline_binary_feature;
+    }
     if (s.executable_extension_supported) {
         executable_feature.pNext = feature_chain;
         feature_chain = &executable_feature;
@@ -918,6 +973,19 @@ void discover_pipeline_executable_support(State& s) {
     s.executable_feature_supported =
         s.executable_extension_supported &&
         executable_feature.pipelineExecutableInfo == VK_TRUE;
+    s.pipeline_binary_feature_supported =
+        s.pipeline_binary_extension_supported &&
+        pipeline_binary_feature.pipelineBinaries == VK_TRUE;
+    s.pipeline_binary_properties_internal_cache =
+        pipeline_binary_properties.pipelineBinaryInternalCache == VK_TRUE;
+    s.pipeline_binary_properties_internal_cache_control =
+        pipeline_binary_properties.pipelineBinaryInternalCacheControl == VK_TRUE;
+    s.pipeline_binary_properties_prefers_internal_cache =
+        pipeline_binary_properties.pipelineBinaryPrefersInternalCache == VK_TRUE;
+    s.pipeline_binary_properties_precompiled_internal_cache =
+        pipeline_binary_properties.pipelineBinaryPrecompiledInternalCache == VK_TRUE;
+    s.pipeline_binary_properties_compressed_data =
+        pipeline_binary_properties.pipelineBinaryCompressedData == VK_TRUE;
 
     s.subgroup_sweep_records.clear();
     const bool required_compute_size_supported =
@@ -954,6 +1022,25 @@ void discover_pipeline_executable_support(State& s) {
 
 void load_pipeline_executable_functions(State& s) {
     if (s.device == VK_NULL_HANDLE) return;
+    if (s.pipeline_binary_extension_enabled) {
+        s.get_pipeline_key =
+            reinterpret_cast<PFN_vkGetPipelineKeyKHR>(
+                vkGetDeviceProcAddr(s.device, "vkGetPipelineKeyKHR"));
+        s.create_pipeline_binaries =
+            reinterpret_cast<PFN_vkCreatePipelineBinariesKHR>(
+                vkGetDeviceProcAddr(s.device, "vkCreatePipelineBinariesKHR"));
+        s.get_pipeline_binary_data =
+            reinterpret_cast<PFN_vkGetPipelineBinaryDataKHR>(
+                vkGetDeviceProcAddr(s.device, "vkGetPipelineBinaryDataKHR"));
+        s.destroy_pipeline_binary =
+            reinterpret_cast<PFN_vkDestroyPipelineBinaryKHR>(
+                vkGetDeviceProcAddr(s.device, "vkDestroyPipelineBinaryKHR"));
+        s.pipeline_binary_functions_loaded =
+            s.get_pipeline_key != nullptr &&
+            s.create_pipeline_binaries != nullptr &&
+            s.get_pipeline_binary_data != nullptr &&
+            s.destroy_pipeline_binary != nullptr;
+    }
     if (s.executable_extension_enabled) {
         s.get_executable_properties =
             reinterpret_cast<PFN_vkGetPipelineExecutablePropertiesKHR>(
@@ -1173,6 +1260,88 @@ void collect_pipeline_executable_diagnostics(
     }
 }
 
+
+void collect_pipeline_binary_diagnostics(
+    State& s, const VkComputePipelineCreateInfo& base_pipeline_info) {
+    if (!s.pipeline_binary_extension_enabled ||
+        !s.pipeline_binary_functions_loaded ||
+        s.device == VK_NULL_HANDLE) return;
+
+    s.pipeline_binary_capture_attempted = true;
+    VkComputePipelineCreateInfo compute_info = base_pipeline_info;
+    VkPipelineCreateInfoKHR generic_info{};
+    generic_info.sType = VK_STRUCTURE_TYPE_PIPELINE_CREATE_INFO_KHR;
+    generic_info.pNext = &compute_info;
+
+    const auto key_to_hex = [](const VkPipelineBinaryKeyKHR& key) {
+        std::ostringstream hex;
+        hex << std::hex << std::setfill('0');
+        const std::uint32_t count =
+            std::min(key.keySize, VK_MAX_PIPELINE_BINARY_KEY_SIZE_KHR);
+        for (std::uint32_t i = 0U; i < count; ++i)
+            hex << std::setw(2) << static_cast<unsigned>(key.key[i]);
+        return hex.str();
+    };
+
+    VkPipelineBinaryKeyKHR key{};
+    key.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_KEY_KHR;
+    s.pipeline_binary_key_result =
+        s.get_pipeline_key(s.device, &generic_info, &key);
+    if (s.pipeline_binary_key_result != VK_SUCCESS ||
+        key.keySize == 0U ||
+        key.keySize > VK_MAX_PIPELINE_BINARY_KEY_SIZE_KHR) return;
+    s.pipeline_binary_key_hex = key_to_hex(key);
+
+    VkPipelineBinaryHandlesInfoKHR handles{};
+    handles.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_HANDLES_INFO_KHR;
+    handles.pipelineBinaryCount = 1U;
+    handles.pPipelineBinaries = &s.pipeline_binary;
+
+    VkPipelineBinaryCreateInfoKHR create_info{};
+    create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_CREATE_INFO_KHR;
+    create_info.pipeline = VK_NULL_HANDLE;
+    create_info.pPipelineCreateInfo = &generic_info;
+    s.pipeline_binary_create_result = s.create_pipeline_binaries(
+        s.device, &create_info, nullptr, &handles);
+    s.pipeline_binary_created =
+        s.pipeline_binary_create_result == VK_SUCCESS &&
+        s.pipeline_binary != VK_NULL_HANDLE;
+    if (!s.pipeline_binary_created) return;
+
+    VkPipelineBinaryDataInfoKHR data_info{};
+    data_info.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_DATA_INFO_KHR;
+    data_info.pipelineBinary = s.pipeline_binary;
+    VkPipelineBinaryKeyKHR data_key{};
+    data_key.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_KEY_KHR;
+    std::size_t required_size = 0U;
+    s.pipeline_binary_size_result = s.get_pipeline_binary_data(
+        s.device, &data_info, &data_key, &required_size, nullptr);
+    s.pipeline_binary_reported_size = required_size;
+    if (s.pipeline_binary_size_result != VK_SUCCESS || required_size == 0U)
+        return;
+    if (required_size > kMaxPipelineBinaryCaptureBytes) {
+        s.pipeline_binary_payload_truncated = true;
+        return;
+    }
+
+    std::vector<std::uint8_t> payload(required_size);
+    std::size_t actual_size = payload.size();
+    s.pipeline_binary_data_result = s.get_pipeline_binary_data(
+        s.device, &data_info, &data_key, &actual_size, payload.data());
+    if (s.pipeline_binary_data_result != VK_SUCCESS &&
+        s.pipeline_binary_data_result != VK_INCOMPLETE) return;
+    if (actual_size > payload.size()) {
+        actual_size = payload.size();
+        s.pipeline_binary_payload_truncated = true;
+    }
+    if (s.pipeline_binary_data_result == VK_INCOMPLETE)
+        s.pipeline_binary_payload_truncated = true;
+    payload.resize(actual_size);
+    s.pipeline_binary_data = std::move(payload);
+    s.pipeline_binary_data_captured = !s.pipeline_binary_data.empty();
+    s.pipeline_binary_data_key_hex = key_to_hex(data_key);
+}
+
 void collect_amd_shader_info(State& s) {
 #if defined(VK_AMD_shader_info)
     if (!s.amd_shader_info_function_loaded ||
@@ -1344,6 +1513,7 @@ bool execute(State& s) {
     device_info.pEnabledFeatures = &features;
     VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR
         enabled_executable_feature{};
+    VkPhysicalDevicePipelineBinaryFeaturesKHR enabled_pipeline_binary_feature{};
     VkPhysicalDeviceSubgroupSizeControlFeatures enabled_subgroup_size_feature{};
     VkPhysicalDeviceShaderIntegerDotProductFeatures enabled_dot_product_feature{};
     void* enabled_feature_chain = nullptr;
@@ -1363,6 +1533,24 @@ bool execute(State& s) {
         VK_VERSION_MAJOR(s.instance_api_version) > 1U ||
         (VK_VERSION_MAJOR(s.instance_api_version) == 1U &&
          VK_VERSION_MINOR(s.instance_api_version) >= 3U);
+    const bool instance_core_14 =
+        VK_VERSION_MAJOR(s.instance_api_version) > 1U ||
+        (VK_VERSION_MAJOR(s.instance_api_version) == 1U &&
+         VK_VERSION_MINOR(s.instance_api_version) >= 4U);
+    if (s.compiler_requested &&
+        s.pipeline_binary_extension_supported &&
+        s.pipeline_binary_feature_supported &&
+        (instance_core_14 || s.maintenance5_extension_supported)) {
+        enabled_pipeline_binary_feature.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_BINARY_FEATURES_KHR;
+        enabled_pipeline_binary_feature.pipelineBinaries = VK_TRUE;
+        enabled_pipeline_binary_feature.pNext = enabled_feature_chain;
+        enabled_feature_chain = &enabled_pipeline_binary_feature;
+        enabled_extensions.push_back(VK_KHR_PIPELINE_BINARY_EXTENSION_NAME);
+        if (!instance_core_14 && s.maintenance5_extension_supported)
+            enabled_extensions.push_back("VK_KHR_maintenance5");
+        s.pipeline_binary_extension_enabled = true;
+    }
     if (s.compiler_parallel_invocations &&
         s.subgroup_size_control_supported) {
         enabled_subgroup_size_feature.sType =
@@ -1657,6 +1845,7 @@ bool execute(State& s) {
         // This capture-only duplicate is never submitted. The original
         // pipeline remains the sole pipeline used by the timed workload.
         collect_pipeline_executable_diagnostics(s, pipeline_info);
+        collect_pipeline_binary_diagnostics(s, pipeline_info);
         collect_amd_shader_info(s);
     }
 
@@ -2158,6 +2347,11 @@ void cleanup(State& s) noexcept {
             vkDestroyFence(s.device, s.fence, nullptr);
         if (s.timestamp_query_pool != VK_NULL_HANDLE)
             vkDestroyQueryPool(s.device, s.timestamp_query_pool, nullptr);
+        if (s.pipeline_binary != VK_NULL_HANDLE &&
+            s.destroy_pipeline_binary != nullptr) {
+            s.destroy_pipeline_binary(s.device, s.pipeline_binary, nullptr);
+            s.pipeline_binary = VK_NULL_HANDLE;
+        }
         if (s.executable_capture_pipeline != VK_NULL_HANDLE)
             vkDestroyPipeline(s.device, s.executable_capture_pipeline, nullptr);
         for (const SubgroupSweepRecord& record : s.subgroup_sweep_records) {
@@ -2648,6 +2842,49 @@ std::string make_report(const State& s) {
       << ",\"capture_pipeline_submitted\":false"
       << ",\"capture_pipeline_used_for_timing\":false"
       << ",\"native_machine_code_exposed\":\"driver_dependent_not_assumed\"}"
+
+      << ",\"pipeline_binary_diagnostics\":{\"applicable\":"
+      << b(s.compiler_requested)
+      << ",\"extension_supported\":" << b(s.pipeline_binary_extension_supported)
+      << ",\"feature_supported\":" << b(s.pipeline_binary_feature_supported)
+      << ",\"maintenance5_supported\":" << b(s.maintenance5_extension_supported)
+      << ",\"extension_enabled\":" << b(s.pipeline_binary_extension_enabled)
+      << ",\"functions_loaded\":" << b(s.pipeline_binary_functions_loaded)
+      << ",\"capture_attempted\":" << b(s.pipeline_binary_capture_attempted)
+      << ",\"key_result\":" << static_cast<int>(s.pipeline_binary_key_result)
+      << ",\"key_size_bytes\":" << (s.pipeline_binary_key_hex.size() / 2U)
+      << ",\"key_hex\":\"" << s.pipeline_binary_key_hex << "\""
+      << ",\"create_result\":" << static_cast<int>(s.pipeline_binary_create_result)
+      << ",\"binary_created\":" << b(s.pipeline_binary_created)
+      << ",\"size_query_result\":" << static_cast<int>(s.pipeline_binary_size_result)
+      << ",\"reported_size_bytes\":" << s.pipeline_binary_reported_size
+      << ",\"data_result\":" << static_cast<int>(s.pipeline_binary_data_result)
+      << ",\"data_captured\":" << b(s.pipeline_binary_data_captured)
+      << ",\"data_key_hex\":\"" << s.pipeline_binary_data_key_hex << "\""
+      << ",\"payload_capture_limit_bytes\":" << kMaxPipelineBinaryCaptureBytes
+      << ",\"payload_bytes\":" << s.pipeline_binary_data.size()
+      << ",\"payload_truncated\":" << b(s.pipeline_binary_payload_truncated)
+      << ",\"payload_encoding\":\"base64\""
+      << ",\"payload_base64\":\""
+      << (s.pipeline_binary_data.empty()
+              ? std::string{}
+              : base64_encode(s.pipeline_binary_data.data(),
+                              s.pipeline_binary_data.size()))
+      << "\""
+      << ",\"properties\":{\"internal_cache\":"
+      << b(s.pipeline_binary_properties_internal_cache)
+      << ",\"internal_cache_control\":"
+      << b(s.pipeline_binary_properties_internal_cache_control)
+      << ",\"prefers_internal_cache\":"
+      << b(s.pipeline_binary_properties_prefers_internal_cache)
+      << ",\"precompiled_internal_cache\":"
+      << b(s.pipeline_binary_properties_precompiled_internal_cache)
+      << ",\"compressed_data\":"
+      << b(s.pipeline_binary_properties_compressed_data) << "}"
+      << ",\"semantics\":\"opaque_driver_specific_pipeline_cache_data_not_assumed_native_isa\""
+      << ",\"runtime_dependency\":false"
+      << ",\"capture_pipeline_submitted\":false"
+      << ",\"capture_pipeline_used_for_timing\":false}"
       << ",\"amd_shader_info\":{\"extension_supported\":"
       << b(s.amd_shader_info_supported)
       << ",\"extension_enabled\":" << b(s.amd_shader_info_enabled)

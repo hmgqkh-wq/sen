@@ -439,3 +439,26 @@ stage without asking the user to run individual probe buttons again.
 The report is not a claim that RIFT already has a standalone native Adreno
 shader backend. New backend code still needs one targeted device execution
 check when that feature is first delivered.
+
+
+## RIFT v0.21.7 — optional KHR pipeline-binary capture
+
+When the device advertises `VK_KHR_pipeline_binary`, the one-shot probe
+queries the extension feature and cache properties, enables it only when the
+feature and required dependency are available, and dynamically loads its
+device functions. For each RIFT-generated compute pipeline, it requests a
+pipeline key, creates an offline `VkPipelineBinaryKHR` object through the
+generic pipeline-create-info path, and queries the associated binary data.
+
+Capture is bounded to 256 KiB per pipeline. The report includes extension
+and feature status, dependency availability, result codes, key bytes,
+reported payload size, truncation status and Base64 payload when available.
+The captured handle is destroyed during normal cleanup. The benchmark pipeline
+and command stream are unchanged; captured data is never submitted or timed.
+
+`VK_KHR_pipeline_binary` is a pipeline-cache interface. Returned bytes are
+implementation- and driver-specific opaque pipeline data, not a standardized
+shader ISA or disassembly. The probe therefore labels the payload as opaque,
+does not feed it into the KGSL runtime, and does not infer that it contains
+native Adreno instructions. Unsupported or incomplete capture is non-fatal
+to the existing correctness and timing probes.
