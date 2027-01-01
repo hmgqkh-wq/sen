@@ -56,6 +56,33 @@ bool validate_adreno_type7_header(const std::uint32_t header) noexcept {
         opcode_parity == odd_parity_bit(opcode);
 }
 
+bool validate_adreno_type7_stream(
+    const std::span<const std::uint32_t> stream) noexcept {
+    if (stream.empty()) {
+        return false;
+    }
+
+    std::size_t cursor = 0U;
+    while (cursor < stream.size()) {
+        const std::uint32_t header = stream[cursor];
+        if (!validate_adreno_type7_header(header)) {
+            return false;
+        }
+
+        const std::size_t payload_dwords =
+            static_cast<std::size_t>(header & kPayloadCountMask);
+        const std::size_t available_after_header =
+            stream.size() - cursor - 1U;
+        if (payload_dwords > available_after_header) {
+            return false;
+        }
+
+        cursor += 1U + payload_dwords;
+    }
+
+    return cursor == stream.size();
+}
+
 bool emit_adreno_type7_cp_nop(
     const std::span<std::uint32_t> destination,
     std::size_t& written_dwords) noexcept {
