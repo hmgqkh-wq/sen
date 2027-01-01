@@ -5,6 +5,8 @@
 #include <cerrno>
 #include <cstdint>
 #include <limits>
+#include <memory>
+#include <new>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -134,6 +136,15 @@ bool valid_kgsl_command_range(
            size_bytes <= allocation_size - offset_bytes;
 }
 
+bool kgsl_timestamp_has_reached(
+    const std::uint32_t completed_timestamp,
+    const std::uint32_t target_timestamp) noexcept {
+    // KGSL timestamps are 32-bit sequence numbers. This modular comparison
+    // remains valid while fewer than 2^31 submissions are outstanding.
+    return static_cast<std::uint32_t>(
+        completed_timestamp - target_timestamp) < 0x80000000U;
+}
+
 std::uint32_t kgsl_context_flags(
     const KgslContextOptions& options) noexcept {
     std::uint32_t flags = 0U;
@@ -166,6 +177,7 @@ KgslContext& KgslContext::operator=(KgslContext&& other) noexcept {
     owner_token_ = std::exchange(other.owner_token_, 0U);
     id_ = std::exchange(other.id_, 0U);
     flags_ = std::exchange(other.flags_, 0U);
+    pending_submissions_ = std::move(other.pending_submissions_);
     return *this;
 }
 
@@ -237,6 +249,14 @@ KgslContextResult KgslContext::wait_timestamp(
         }
         return system_error(error);
     }
+    auto pending = pending_submissions_.begin();
+    while (pending != pending_submissions_.end()) {
+        if (kgsl_timestamp_has_reached(timestamp, pending->timestamp)) {
+            pending = pending_submissions_.erase(pending);
+        } else {
+            ++pending;
+        }
+    }
     return {KgslContextStatus::success, 0};
 #else
     (void)timestamp;
@@ -267,6 +287,22 @@ KgslSubmissionResult KgslContext::submit(
     std::vector<KgslIbDesc> ib_list;
     ib_list.reserve(command_buffers.size() + memory_objects.size());
 
+    std::vector<std::shared_ptr<void>> retained_resources;
+    retained_resources.reserve(command_buffers.size() + memory_objects.size());
+    std::unordered_set<std::uint32_t> retained_ids;
+    retained_ids.reserve(command_buffers.size() + memory_objects.size());
+
+    const auto retain_buffer = [&retained_resources, &retained_ids](
+        const KgslBuffer& buffer) {
+        if (buffer.lifetime_ == nullptr) {
+            return false;
+        }
+        if (retained_ids.insert(buffer.id()).second) {
+            retained_resources.push_back(buffer.lifetime_);
+        }
+        return true;
+    };
+
     for (const KgslIndirectBuffer& indirect : command_buffers) {
         const KgslBuffer* const buffer = indirect.buffer;
         if (buffer == nullptr || !buffer->valid()) {
@@ -276,7 +312,8 @@ KgslSubmissionResult KgslContext::submit(
             return {KgslSubmissionStatus::wrong_device, 0, 0U};
         }
         if (!valid_kgsl_command_range(
-                buffer->size(), indirect.offset_bytes, indirect.size_bytes)) {
+                buffer->size(), indirect.offset_bytes, indirect.size_bytes) ||
+            !retain_buffer(*buffer)) {
             return {KgslSubmissionStatus::invalid_argument, 0, 0U};
         }
 
@@ -305,7 +342,8 @@ KgslSubmissionResult KgslContext::submit(
             return {KgslSubmissionStatus::wrong_device, 0, 0U};
         }
         if (!valid_kgsl_memory_range(buffer->size(), 0U, buffer->size()) ||
-            !object_ids.insert(buffer->id()).second) {
+            !object_ids.insert(buffer->id()).second ||
+            !retain_buffer(*buffer)) {
             return {KgslSubmissionStatus::invalid_argument, 0, 0U};
         }
 
@@ -328,7 +366,15 @@ KgslSubmissionResult KgslContext::submit(
     modern.numsyncs = 0U;
     modern.timestamp = 0U;
 
+    try {
+        pending_submissions_.reserve(pending_submissions_.size() + 1U);
+    } catch (const std::bad_alloc&) {
+        return {KgslSubmissionStatus::system_error, ENOMEM, 0U};
+    }
+
     if (::ioctl(descriptor_, kIoctlSubmitCommands, &modern) == 0) {
+        pending_submissions_.push_back({
+            modern.timestamp, std::move(retained_resources)});
         return {
             KgslSubmissionStatus::success, 0, modern.timestamp,
             KgslSubmissionMechanism::submit_commands};
@@ -390,6 +436,8 @@ KgslSubmissionResult KgslContext::submit(
         return {KgslSubmissionStatus::system_error, legacy_error, 0U};
     }
 
+    pending_submissions_.push_back({
+        legacy.timestamp, std::move(retained_resources)});
     return {
         KgslSubmissionStatus::success, 0, legacy.timestamp,
         KgslSubmissionMechanism::gpu_command_legacy};
@@ -405,6 +453,14 @@ KgslContextResult KgslContext::destroy() noexcept {
         return {KgslContextStatus::not_created, 0};
     }
 #if defined(__ANDROID__)
+    if (!pending_submissions_.empty()) {
+        const KgslContextResult waited = wait_timestamp(
+            pending_submissions_.back().timestamp, kKgslMaximumWaitMs);
+        if (!waited) {
+            return waited;
+        }
+    }
+
     KgslDrawContextDestroy request{id_};
     if (::ioctl(descriptor_, kIoctlDrawContextDestroy, &request) < 0) {
         const int error = errno;
@@ -424,10 +480,15 @@ void KgslContext::release_noexcept() noexcept {
         return;
     }
 #if defined(__ANDROID__)
+    if (!pending_submissions_.empty()) {
+        (void)wait_timestamp(
+            pending_submissions_.back().timestamp, kKgslMaximumWaitMs);
+    }
     KgslDrawContextDestroy request{id_};
     (void)::ioctl(descriptor_, kIoctlDrawContextDestroy, &request);
     (void)::close(descriptor_);
 #endif
+    pending_submissions_.clear();
     descriptor_ = -1;
     owner_token_ = 0U;
     id_ = 0U;
