@@ -395,3 +395,17 @@ for every extracted file. The extractor intentionally labels every payload
 as an opaque vendor internal representation; it does not claim that a binary
 payload is native Adreno ISA. The extractor is an offline research utility,
 not a library or tool required by the shipped RIFT runtime.
+
+
+### EPROTO and device-kernel identity in v0.21.2
+
+The report records the running kernel's `uname` identity (`sysname`,
+`release`, `version`, `machine`) so KGSL behavior can be matched against
+the exact vendor source branch instead of inferred from the phone model alone.
+
+`kgsl_drawobj_accepted` means the KGSL ioctl transferred ownership of the
+draw object to the driver's software dispatch/retirement path. A context-faulted
+`EPROTO` can satisfy this condition while the hardware command processor skips
+the workload. `kgsl_timestamp_wait_succeeded` records only that the KGSL
+timestamp wait completed. The sentinel readback match is the evidence that the
+CP memory-write packet actually executed.

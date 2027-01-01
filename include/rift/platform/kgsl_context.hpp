@@ -41,9 +41,13 @@ struct KgslSubmissionResult final {
     std::uint32_t timestamp{0U};
     KgslSubmissionMechanism mechanism{KgslSubmissionMechanism::none};
 
-    // EPROTO on the OnePlus KGSL kernel means the command was queued but
-    // the context had previously faulted. It is accepted for lifetime and
-    // timestamp tracking, although the output workload may be skipped.
+    // The inspected SM8850 KGSL path can return EPROTO after assigning a
+    // context timestamp and queuing the draw object in software dispatch.
+    // The kernel retains ownership for retirement tracking, but this status
+    // does not prove that the GPU command processor executed the IB.
+    // True means KGSL accepted/owns the draw object (including EPROTO's
+    // context-faulted path), not that the hardware executed the command stream.
+    // Hardware execution is established only by workload-specific readback.
     [[nodiscard]] explicit operator bool() const noexcept {
         return status == KgslSubmissionStatus::success ||
                status == KgslSubmissionStatus::context_faulted;

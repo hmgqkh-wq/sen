@@ -6,6 +6,9 @@
 #include <cstring>
 #include <span>
 #include <array>
+#include <string>
+#include <string_view>
+#include <sys/utsname.h>
 
 #include "rift/platform/kgsl_probe.hpp"
 #include "rift/platform/kgsl_memory.hpp"
@@ -20,6 +23,32 @@ const char* json_bool(const bool value) noexcept {
     return value ? "true" : "false";
 }
 
+std::string json_escape(const std::string_view value) {
+    std::string escaped;
+    escaped.reserve(value.size());
+    for (const unsigned char ch : value) {
+        switch (ch) {
+            case '"': escaped += "\\\""; break;
+            case '\\': escaped += "\\\\"; break;
+            case '\n': escaped += "\\n"; break;
+            case '\r': escaped += "\\r"; break;
+            case '\t': escaped += "\\t"; break;
+            default:
+                if (ch < 0x20U) {
+                    char encoded[7]{};
+                    (void)std::snprintf(
+                        encoded, sizeof(encoded), "\\u%04x",
+                        static_cast<unsigned int>(ch));
+                    escaped += encoded;
+                } else {
+                    escaped.push_back(static_cast<char>(ch));
+                }
+                break;
+        }
+    }
+    return escaped;
+}
+
 }  // namespace
 
 extern "C" JNIEXPORT jstring JNICALL
@@ -29,6 +58,17 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
         rift::platform::probe_kgsl_device("/dev/kgsl-3d0");
     const rift::platform::KgslDeviceInfo& info = result.device_info;
     const rift::platform::KgslDriverVersion& version = result.version;
+
+    struct utsname kernel_uname {};
+    const bool kernel_uname_available = ::uname(&kernel_uname) == 0;
+    const std::string kernel_sysname = json_escape(
+        kernel_uname_available ? kernel_uname.sysname : "unavailable");
+    const std::string kernel_release = json_escape(
+        kernel_uname_available ? kernel_uname.release : "unavailable");
+    const std::string kernel_version = json_escape(
+        kernel_uname_available ? kernel_uname.version : "unavailable");
+    const std::string kernel_machine = json_escape(
+        kernel_uname_available ? kernel_uname.machine : "unavailable");
 
     // Exercise the new direct KGSL runtime with application-owned resources:
     // open the device, allocate/map a small buffer, clean/invalidate its cache,
@@ -238,8 +278,15 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
     char report[8192]{};
     const int written = std::snprintf(
         report, sizeof(report),
-        "{\"schema\":\"rift-kgsl-feasibility-v11\","
+        "{\"schema\":\"rift-kgsl-feasibility-v12\","
         "\"device_hint\":\"Adreno 840 / OnePlus 15\","
+        "\"kernel\":{"
+            "\"available\":%s,"
+            "\"sysname\":\"%s\","
+            "\"release\":\"%s\","
+            "\"version\":\"%s\","
+            "\"machine\":\"%s\""
+        "},"
         "\"kgsl\":{"
             "\"node\":\"/dev/kgsl-3d0\","
             "\"status\":\"%s\","
@@ -342,15 +389,15 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
             "\"command_buffer_sync_attempted\":%s,"
             "\"command_buffer_sync_succeeded\":%s,"
             "\"command_buffer_sync_errno\":%d,"
-            "\"gpu_command_submit_attempted\":%s,"
-            "\"gpu_command_submit_accepted\":%s,"
-            "\"gpu_command_submit_status\":%u,"
-            "\"gpu_command_context_faulted\":%s,"
-            "\"gpu_command_submit_errno\":%d,"
-            "\"gpu_command_timestamp\":%u,"
-            "\"gpu_command_submit_mechanism\":%u,"
-            "\"gpu_command_timestamp_retired\":%s,"
-            "\"gpu_command_wait_errno\":%d,"
+            "\"kgsl_submit_ioctl_attempted\":%s,"
+            "\"kgsl_drawobj_accepted\":%s,"
+            "\"kgsl_submit_status\":%u,"
+            "\"kgsl_context_faulted\":%s,"
+            "\"kgsl_submit_errno\":%d,"
+            "\"kgsl_context_timestamp\":%u,"
+            "\"kgsl_submit_mechanism\":%u,"
+            "\"kgsl_timestamp_wait_succeeded\":%s,"
+            "\"kgsl_timestamp_wait_errno\":%d,"
             "\"gpu_output_sync_after_attempted\":%s,"
             "\"gpu_output_sync_after_succeeded\":%s,"
             "\"gpu_output_sync_after_errno\":%d,"
@@ -361,6 +408,11 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
         "},"
         "\"vulkan_instance_created\":false,"
         "\"vulkan_device_created\":false}",
+        json_bool(kernel_uname_available),
+        kernel_sysname.c_str(),
+        kernel_release.c_str(),
+        kernel_version.c_str(),
+        kernel_machine.c_str(),
         rift::platform::kgsl_status_name(result.status),
         result.system_error,
         json_bool(result.node_opened),
@@ -472,7 +524,7 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
 
     if (written < 0 || static_cast<std::size_t>(written) >= sizeof(report)) {
         return env->NewStringUTF(
-            "{\"schema\":\"rift-kgsl-feasibility-v11\","
+            "{\"schema\":\"rift-kgsl-feasibility-v12\","
             "\"error\":\"report_format_failed\"}");
     }
     return env->NewStringUTF(report);
