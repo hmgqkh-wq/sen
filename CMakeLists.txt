@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(RIFT_A840 VERSION 0.2.0 LANGUAGES CXX)
+project(RIFT_A840 VERSION 0.3.0 LANGUAGES CXX)
 
 include(FetchContent)
 
@@ -167,7 +167,7 @@ if(ANDROID AND RIFT_BUILD_ANDROID_HAL)
  target_compile_features(rift_android_hal PRIVATE cxx_std_20)
  target_compile_options(rift_android_hal PRIVATE -Wall -Wextra -Wpedantic -Werror
   -Wshadow -Wconversion -Wsign-conversion)
- target_link_libraries(rift_android_hal PRIVATE ${CMAKE_DL_LIBS} log)
+ target_link_libraries(rift_android_hal PRIVATE ${CMAKE_DL_LIBS} log RIFT::Spirv)
  set_target_properties(rift_android_hal PROPERTIES
   PREFIX "" OUTPUT_NAME "vulkan.rift"
   CXX_VISIBILITY_PRESET hidden

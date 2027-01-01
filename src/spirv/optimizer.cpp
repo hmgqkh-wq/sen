@@ -26,6 +26,10 @@ constexpr std::uint16_t kOpIMul = 132U;
 constexpr std::uint16_t kOpBitwiseOr = 197U;
 constexpr std::uint16_t kOpBitwiseXor = 198U;
 constexpr std::uint16_t kOpBitwiseAnd = 199U;
+constexpr std::uint16_t kOpDecorate = 71U;
+constexpr std::uint16_t kOpGroupDecorate = 74U;
+constexpr std::uint16_t kOpGroupMemberDecorate = 75U;
+constexpr std::uint16_t kOpDecorateId = 332U;
 constexpr std::uint32_t kMaxIdBound = 1U << 20U;
 
 struct Instruction final {
@@ -129,13 +133,25 @@ ModuleOptimizationResult fold_integer_constants(
     std::unordered_set<std::uint32_t> scalar_i32_types;
     std::unordered_map<std::uint32_t, IntegerConstant> constants;
     std::unordered_map<std::uint64_t, std::uint32_t> constant_pool;
+    std::unordered_set<std::uint32_t> decorated_ids;
 
     // Collect only scalar 32-bit integer types and ordinary constants.
     // Specialization constants and aggregate/vector constants are excluded.
     for (const Instruction& instruction : instructions) {
         const std::size_t offset = instruction.offset;
         const std::size_t count = instruction.word_count;
-        if (instruction.opcode == kOpTypeInt && count == 4U) {
+        if ((instruction.opcode == kOpDecorate ||
+             instruction.opcode == kOpDecorateId) && count >= 3U) {
+            decorated_ids.insert(words[offset + 1U]);
+        } else if (instruction.opcode == kOpGroupDecorate && count >= 3U) {
+            for (std::size_t operand = 2U; operand < count; ++operand) {
+                decorated_ids.insert(words[offset + operand]);
+            }
+        } else if (instruction.opcode == kOpGroupMemberDecorate && count >= 4U) {
+            for (std::size_t operand = 2U; operand + 1U < count; operand += 2U) {
+                decorated_ids.insert(words[offset + operand]);
+            }
+        } else if (instruction.opcode == kOpTypeInt && count == 4U) {
             const std::uint32_t type_id = words[offset + 1U];
             const std::uint32_t width = words[offset + 2U];
             if (width == 32U) {
@@ -179,7 +195,8 @@ ModuleOptimizationResult fold_integer_constants(
             const std::uint32_t result_id = words[offset + 2U];
             const std::uint32_t lhs_id = words[offset + 3U];
             const std::uint32_t rhs_id = words[offset + 4U];
-            if (scalar_i32_types.contains(type_id)) {
+            if (scalar_i32_types.contains(type_id) &&
+                !decorated_ids.contains(result_id)) {
                 const auto lhs = constants.find(lhs_id);
                 const auto rhs = constants.find(rhs_id);
                 if (lhs != constants.end() && rhs != constants.end() &&

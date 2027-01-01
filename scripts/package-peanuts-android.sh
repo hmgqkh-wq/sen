@@ -26,7 +26,7 @@ assert data.get("libraryName") == library_path.name
 assert library_path.is_file() and library_path.stat().st_size > 0
 assert data.get("minApi", 0) >= 28
 PY
-PACKAGE="${OUT}/RIFT-A840-Peanuts-Android-ARM64-v0.2.0.zip"
+PACKAGE="${OUT}/RIFT-A840-Peanuts-Android-ARM64-v0.3.0.zip"
 rm -f "${PACKAGE}"
 (cd "${WORK}" && zip -q -X "${PACKAGE}" meta.json vulkan.rift.so libc++_shared.so)
 unzip -t "${PACKAGE}" >/dev/null

@@ -1,5 +1,6 @@
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
+#include "rift/spirv/optimizer.hpp"
 #include <android/log.h>
 #include <dlfcn.h>
 #include <sys/system_properties.h>
@@ -8,6 +9,8 @@
 #include <cstdint>
 #include <cstring>
 #include <mutex>
+#include <span>
+#include <unordered_map>
 #include <string>
 #include <vector>
 namespace rift_hal {
@@ -72,6 +75,11 @@ HwVulkanDevice g_proxy_device{};
 HwVulkanDevice* g_vendor_device = nullptr;
 void* g_vendor_library = nullptr;
 std::uint32_t g_open_count = 0U;
+PFN_vkGetDeviceProcAddr g_vendor_get_device_proc_addr = nullptr;
+PFN_vkCreateShaderModule g_vendor_create_shader_module_gipa = nullptr;
+std::unordered_map<VkDevice, PFN_vkCreateShaderModule>
+    g_vendor_create_shader_module_by_device;
+constexpr std::size_t kMaxShaderModuleBytes = 16U * 1024U * 1024U;
 void log_error(const char* message) noexcept {
     __android_log_write(ANDROID_LOG_ERROR, kTag, message);
 }
@@ -191,11 +199,170 @@ VkResult VKAPI_CALL proxy_create_instance(
     if (vendor == nullptr) return VK_ERROR_INITIALIZATION_FAILED;
     return vendor->CreateInstance(create_info, allocator, instance);
 }
+PFN_vkVoidFunction VKAPI_CALL proxy_get_device_proc_addr(
+    VkDevice device, const char* name);
+VkResult VKAPI_CALL proxy_create_shader_module(
+    VkDevice device, const VkShaderModuleCreateInfo* create_info,
+    const VkAllocationCallbacks* allocator, VkShaderModule* shader_module);
+
 PFN_vkVoidFunction VKAPI_CALL proxy_get_instance_proc_addr(
     VkInstance instance, const char* name) {
     HwVulkanDevice* vendor = get_vendor_device();
     if (vendor == nullptr || name == nullptr) return nullptr;
-    return vendor->GetInstanceProcAddr(instance, name);
+
+    PFN_vkVoidFunction function =
+        vendor->GetInstanceProcAddr(instance, name);
+    if (function == nullptr) return nullptr;
+
+    if (std::strcmp(name, "vkGetDeviceProcAddr") == 0) {
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            g_vendor_get_device_proc_addr =
+                reinterpret_cast<PFN_vkGetDeviceProcAddr>(function);
+        }
+        return reinterpret_cast<PFN_vkVoidFunction>(
+            &proxy_get_device_proc_addr);
+    }
+
+    // Android's Vulkan loader can query device commands through GIPA while
+    // building dispatch tables. Intercept this route as well as GdPA.
+    if (std::strcmp(name, "vkCreateShaderModule") == 0) {
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            g_vendor_create_shader_module_gipa =
+                reinterpret_cast<PFN_vkCreateShaderModule>(function);
+        }
+        return reinterpret_cast<PFN_vkVoidFunction>(
+            &proxy_create_shader_module);
+    }
+    return function;
+}
+
+PFN_vkVoidFunction VKAPI_CALL proxy_get_device_proc_addr(
+    VkDevice device, const char* name) {
+    PFN_vkGetDeviceProcAddr vendor_get_device_proc_addr = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        vendor_get_device_proc_addr = g_vendor_get_device_proc_addr;
+    }
+    if (vendor_get_device_proc_addr == nullptr || name == nullptr) {
+        return nullptr;
+    }
+
+    PFN_vkVoidFunction function =
+        vendor_get_device_proc_addr(device, name);
+    if (function == nullptr) return nullptr;
+    if (std::strcmp(name, "vkCreateShaderModule") != 0) {
+        return function;
+    }
+
+    try {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        g_vendor_create_shader_module_by_device.insert_or_assign(
+            device, reinterpret_cast<PFN_vkCreateShaderModule>(function));
+        return reinterpret_cast<PFN_vkVoidFunction>(
+            &proxy_create_shader_module);
+    } catch (...) {
+        // Allocation failure in the interception cache must not break Vulkan.
+        return function;
+    }
+}
+
+bool has_integer_fold_candidate(
+    const std::span<const std::uint32_t> words) noexcept {
+    if (words.size() < 5U || words[0U] != 0x07230203U) return false;
+    for (std::size_t offset = 5U; offset < words.size();) {
+        const std::uint32_t header = words[offset];
+        const std::size_t count =
+            static_cast<std::size_t>(header >> 16U);
+        if (count == 0U || count > words.size() - offset) return false;
+        const std::uint32_t opcode = header & 0xffffU;
+        if (opcode == 128U || opcode == 130U || opcode == 132U ||
+            opcode == 197U || opcode == 198U || opcode == 199U) {
+            return true;
+        }
+        offset += count;
+    }
+    return false;
+}
+
+VkResult VKAPI_CALL proxy_create_shader_module(
+    VkDevice device, const VkShaderModuleCreateInfo* create_info,
+    const VkAllocationCallbacks* allocator, VkShaderModule* shader_module) {
+    PFN_vkCreateShaderModule vendor_create_shader_module = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        const auto found =
+            g_vendor_create_shader_module_by_device.find(device);
+        if (found != g_vendor_create_shader_module_by_device.end()) {
+            vendor_create_shader_module = found->second;
+        } else {
+            vendor_create_shader_module =
+                g_vendor_create_shader_module_gipa;
+        }
+    }
+    if (vendor_create_shader_module == nullptr) {
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
+
+    if (create_info == nullptr || shader_module == nullptr ||
+        create_info->pCode == nullptr ||
+        create_info->codeSize < 5U * sizeof(std::uint32_t) ||
+        create_info->codeSize > kMaxShaderModuleBytes ||
+        (create_info->codeSize % sizeof(std::uint32_t)) != 0U) {
+        return vendor_create_shader_module(
+            device, create_info, allocator, shader_module);
+    }
+
+    try {
+        const std::span<const std::uint32_t> original_words(
+            create_info->pCode,
+            create_info->codeSize / sizeof(std::uint32_t));
+        if (!has_integer_fold_candidate(original_words)) {
+            return vendor_create_shader_module(
+                device, create_info, allocator, shader_module);
+        }
+
+        const rift::spirv::ModuleOptimizationResult optimized =
+            rift::spirv::fold_integer_constants(original_words);
+        if (!optimized.success ||
+            optimized.stats.folded_integer_operations == 0U ||
+            optimized.words.empty()) {
+            return vendor_create_shader_module(
+                device, create_info, allocator, shader_module);
+        }
+
+        VkShaderModuleCreateInfo transformed = *create_info;
+        transformed.codeSize =
+            optimized.words.size() * sizeof(std::uint32_t);
+        transformed.pCode = optimized.words.data();
+
+        const VkResult transformed_result = vendor_create_shader_module(
+            device, &transformed, allocator, shader_module);
+        if (transformed_result == VK_SUCCESS) {
+            __android_log_print(
+                ANDROID_LOG_DEBUG, kTag,
+                "SPIR-V integer fold: operations=%zu constants=%zu words=%zu->%zu",
+                optimized.stats.folded_integer_operations,
+                optimized.stats.inserted_integer_constants,
+                original_words.size(), optimized.words.size());
+            return VK_SUCCESS;
+        }
+
+        // A vendor-specific rejection must not make this shader unusable.
+        *shader_module = VK_NULL_HANDLE;
+        __android_log_print(
+            ANDROID_LOG_WARN, kTag,
+            "optimized shader rejected (VkResult=%d); retrying original SPIR-V",
+            static_cast<int>(transformed_result));
+        return vendor_create_shader_module(
+            device, create_info, allocator, shader_module);
+    } catch (...) {
+        // RIFT is optional: allocator or optimizer failure falls back to
+        // byte-for-byte original SPIR-V and leaves the downstream driver alive.
+        return vendor_create_shader_module(
+            device, create_info, allocator, shader_module);
+    }
 }
 int proxy_open_device(const HwModule* module, const char* id,
                       HwDevice** device) noexcept {
@@ -236,6 +403,9 @@ int proxy_close_device(HwDevice* device) noexcept {
         vendor_library = g_vendor_library;
         g_vendor_device = nullptr;
         g_vendor_library = nullptr;
+        g_vendor_get_device_proc_addr = nullptr;
+        g_vendor_create_shader_module_gipa = nullptr;
+        g_vendor_create_shader_module_by_device.clear();
     }
     int result = 0;
     if (vendor != nullptr && vendor->common.close != nullptr)
