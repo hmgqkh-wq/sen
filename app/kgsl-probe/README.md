@@ -240,3 +240,15 @@ The report includes the final output allocation and host-visibility results.
 The split-buffer mode is specific to the parallel diagnostic; the original
 single-buffer emitter behavior remains the default API behavior for other
 callers.
+
+
+## RIFT v0.16.0 — avoid redundant default subgroup pipelines
+
+The required-size sweep now excludes the subgroup size already used by the
+baseline pipeline. This avoids compiling and running a duplicate pipeline
+when the device exposes no alternative subgroup size. The JSON reports the
+baseline subgroup size, the supported minimum and maximum, the number of
+distinct alternate candidates, and whether no alternate size is available.
+A device reporting min=max=default (as this Adreno 840 does) will correctly
+report zero sweep variants; the baseline benchmark and correctness checks
+continue normally.

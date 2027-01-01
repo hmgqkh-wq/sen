@@ -795,7 +795,10 @@ void discover_pipeline_executable_support(State& s) {
             const std::uint32_t subgroup_count =
                 s.compiler_workgroup_size % size == 0U
                     ? s.compiler_workgroup_size / size : UINT32_MAX;
-            if (subgroup_count > 0U &&
+            // The baseline pipeline already measures the driver's default
+            // subgroup size. Only compile distinct required-size candidates.
+            if (size != s.subgroup_properties.subgroupSize &&
+                subgroup_count > 0U &&
                 subgroup_count <= s.subgroup_size_control_properties
                                       .maxComputeWorkgroupSubgroups) {
                 SubgroupSweepRecord record;
@@ -2404,6 +2407,20 @@ std::string make_report(const State& s) {
       << b(s.subgroup_size_control_enabled)
       << ",\"compute_full_subgroups_enabled\":"
       << b(s.compute_full_subgroups_supported)
+      << ",\"default_subgroup_size\":"
+      << s.subgroup_properties.subgroupSize
+      << ",\"minimum_supported_subgroup_size\":"
+      << s.subgroup_size_control_properties.minSubgroupSize
+      << ",\"maximum_supported_subgroup_size\":"
+      << s.subgroup_size_control_properties.maxSubgroupSize
+      << ",\"alternate_size_candidate_count\":"
+      << s.subgroup_sweep_records.size()
+      << ",\"no_alternate_size_available\":"
+      << b(s.subgroup_size_control_supported &&
+           s.subgroup_size_control_properties.minSubgroupSize ==
+               s.subgroup_properties.subgroupSize &&
+           s.subgroup_size_control_properties.maxSubgroupSize ==
+               s.subgroup_properties.subgroupSize)
       << ",\"variant_count\":" << s.subgroup_sweep_records.size()
       << ",\"dispatches_per_variant\":"
       << (1U + s.compiler_timestamp_sample_count *
