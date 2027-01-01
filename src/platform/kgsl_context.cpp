@@ -280,7 +280,7 @@ KgslContextResult KgslContext::wait_timestamp(
 
 KgslSubmissionResult KgslContext::submit(
     const std::span<const KgslIndirectBuffer> command_buffers,
-    const std::span<const KgslBuffer* const> memory_objects) {
+    const std::span<const KgslBuffer* const> memory_objects) try {
     if (!valid()) {
         return {KgslSubmissionStatus::context_not_created, 0, 0U};
     }
@@ -493,6 +493,8 @@ KgslSubmissionResult KgslContext::submit(
     (void)memory_objects;
     return {KgslSubmissionStatus::unsupported_platform, 0, 0U};
 #endif
+} catch (const std::bad_alloc&) {
+    return {KgslSubmissionStatus::system_error, ENOMEM, 0U};
 }
 
 KgslContextResult KgslContext::destroy() noexcept {
