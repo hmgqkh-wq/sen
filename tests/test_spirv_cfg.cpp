@@ -2,6 +2,7 @@
 
 #include "rift/ir/cfg.hpp"
 #include "rift/ir/cfg_passes.hpp"
+#include "rift/ir/uniformity.hpp"
 #include "rift/spirv/lower_cfg.hpp"
 #include "rift/spirv/emit_cfg.hpp"
 #include "rift/spirv/compile_cfg.hpp"
@@ -335,6 +336,40 @@ OpFunctionEnd
 %sum = OpFAdd %float %a %one
 %negated = OpFNegate %float %sum
 OpReturnValue %negated
+OpFunctionEnd
+)";
+
+constexpr std::string_view kBuiltinInputModule = R"(
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %main "main" %global_id %workgroup_id
+OpExecutionMode %main LocalSize 64 1 1
+OpName %main "main"
+OpName %read_ids "read_ids"
+OpDecorate %global_id BuiltIn GlobalInvocationId
+OpDecorate %workgroup_id BuiltIn WorkgroupId
+%void = OpTypeVoid
+%u32 = OpTypeInt 32 0
+%v3u32 = OpTypeVector %u32 3
+%ptr_input_v3u32 = OpTypePointer Input %v3u32
+%ptr_input_u32 = OpTypePointer Input %u32
+%void_fn = OpTypeFunction %void
+%read_ids_fn = OpTypeFunction %u32
+%zero = OpConstant %u32 0
+%global_id = OpVariable %ptr_input_v3u32 Input
+%workgroup_id = OpVariable %ptr_input_v3u32 Input
+%main = OpFunction %void None %void_fn
+%main_entry = OpLabel
+OpReturn
+OpFunctionEnd
+%read_ids = OpFunction %u32 None %read_ids_fn
+%entry = OpLabel
+%global_x_pointer = OpAccessChain %ptr_input_u32 %global_id %zero
+%global_x = OpLoad %u32 %global_x_pointer
+%workgroup_x_pointer = OpAccessChain %ptr_input_u32 %workgroup_id %zero
+%workgroup_x = OpLoad %u32 %workgroup_x_pointer
+%sum = OpIAdd %u32 %global_x %workgroup_x
+OpReturnValue %sum
 OpFunctionEnd
 )";
 
@@ -1146,4 +1181,43 @@ RIFT_TEST(test_emit_cfg_compute_array_module_separates_storage_read_and_write) {
     RIFT_CHECK(input_pointer != output_pointer);
     RIFT_CHECK(loaded_pointer == input_pointer);
     RIFT_CHECK(stored_pointer == output_pointer);
+}\nRIFT_TEST(test_spirv_cfg_lowers_compute_builtin_components_with_uniformity_seeds) {
+    const std::vector<std::uint32_t> words = assemble(kBuiltinInputModule);
+    RIFT_CHECK(!words.empty());
+
+    const auto lowered =
+        rift::spirv::lower_scalar_cfg_function(words, "read_ids");
+    if (!lowered.success) {
+        for (const auto& diagnostic : lowered.diagnostics) {
+            std::cerr << "BuiltIn CFG lowering diagnostic: "
+                      << diagnostic.message << '\\n';
+        }
+    }
+    RIFT_CHECK(lowered.success);
+    RIFT_CHECK(lowered.function.parameters.size() == 2U);
+    RIFT_CHECK(lowered.parameter_uniformity.size() == 2U);
+    RIFT_CHECK(lowered.parameter_uniformity[0U] ==
+               rift::ir::Uniformity::divergent);
+    RIFT_CHECK(lowered.parameter_uniformity[1U] ==
+               rift::ir::Uniformity::uniform);
+
+    const auto uniformity = rift::ir::analyze_uniformity(
+        lowered.function, lowered.parameter_uniformity);
+    RIFT_CHECK(uniformity.valid);
+    const auto& entry = lowered.function.blocks.front();
+    RIFT_CHECK(entry.instructions.size() == 3U);
+    RIFT_CHECK(entry.instructions[0U].opcode == rift::ir::Opcode::parameter_u32);
+    RIFT_CHECK(entry.instructions[1U].opcode == rift::ir::Opcode::parameter_u32);
+    RIFT_CHECK(entry.instructions[2U].opcode == rift::ir::Opcode::add_u32);
+    RIFT_CHECK(uniformity.value_of(entry.instructions[0U].result) ==
+               rift::ir::Uniformity::divergent);
+    RIFT_CHECK(uniformity.value_of(entry.instructions[1U].result) ==
+               rift::ir::Uniformity::uniform);
+    RIFT_CHECK(uniformity.value_of(
+                   lowered.function.blocks.front().terminator.return_value) ==
+               rift::ir::Uniformity::divergent);
+
+    const auto emitted = rift::spirv::emit_cfg_module(lowered.function);
+    RIFT_CHECK(emitted.success);
 }
+

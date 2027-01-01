@@ -58,3 +58,25 @@ value is uniform. These source facts are not yet wired to OpLoad lowering;
 the next stage must propagate pointer/index uniformity and preserve memory
 ordering, access qualifiers and subgroup participation before any wave-broadcast
 rewrite is enabled.
+
+## BuiltIn scalar-load lowering
+
+The CFG frontend now lifts direct scalar u32 BuiltIn input loads and constant
+component accesses to u32 vec3 Compute BuiltIns into synthetic scalar SSA
+parameters. `CfgLoweringResult::parameter_uniformity` carries one explicit
+seed for each transformed function parameter, allowing the existing
+`analyze_uniformity` pass to classify values originating from the shader.
+
+Supported component indices are compile-time u32 constants in the range [0, 2].
+GlobalInvocationId and LocalInvocationId components are divergent;
+WorkgroupId, WorkgroupSize and NumWorkgroups components are subgroup-uniform.
+Scalar SubgroupSize, NumSubgroups and SubgroupId values are subgroup-uniform;
+LocalInvocationIndex and SubgroupLocalInvocationId are divergent. Other
+BuiltIns remain unknown.
+
+This is a compiler analysis input transform, not executable entry-point
+binding: the emitted helper module validates, but does not yet invoke the helper
+or load BuiltIns from a Vulkan dispatch. Dynamic access chains, non-u32 values,
+non-BuiltIn pointers, and memory operands on OpLoad fail closed. SSBO/UBO
+loads, stores, alias analysis, atomics and Vulkan memory ordering remain a
+separate typed memory-IR milestone.

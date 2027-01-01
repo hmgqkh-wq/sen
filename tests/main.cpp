@@ -106,6 +106,7 @@ void test_spirv_cfg_compile_pipeline_validates_and_round_trips_switch();
 void test_spirv_cfg_compile_pipeline_fails_atomically_for_unknown_function();
 void test_spirv_cfg_switch_distinct_literals_share_one_phi_predecessor();
 void test_spirv_cfg_emission_rejects_invalid_graph();
+void test_spirv_cfg_lowers_compute_builtin_components_with_uniformity_seeds();
 
 int main() {
  RIFT_RUN(test_execution_graph_matches_randomized_hazard_oracle);
@@ -130,6 +131,7 @@ int main() {
  RIFT_RUN(test_spirv_cfg_f32_round_trips_without_rewriting_float_ops);
  RIFT_RUN(test_spirv_cfg_rejects_unknown_function_name);
  RIFT_RUN(test_spirv_cfg_emission_rejects_invalid_graph);
+ RIFT_RUN(test_spirv_cfg_lowers_compute_builtin_components_with_uniformity_seeds);
  RIFT_RUN(test_cfg_accepts_diamond_with_typed_phi);
  RIFT_RUN(test_cfg_rejects_phi_missing_predecessor_input);
  RIFT_RUN(test_cfg_rejects_value_that_does_not_dominate_join);
