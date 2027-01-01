@@ -262,7 +262,6 @@ ModuleReport validate_module(const std::span<const std::uint32_t> words) {
             }
             case SpvOpCapability: {
                 std::uint32_t capability = 0U;
-                std::uint32_t capability = 0U;
                 if (!read_operand_word(instruction, 0U, capability)) {
                     report.diagnostics.push_back(
                         {2U, 0U, "Malformed OpCapability operand"});
