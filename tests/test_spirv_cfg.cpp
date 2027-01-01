@@ -15,7 +15,8 @@
 #include <utility>
 #include <vector>
 
-#include <spirv-tools/libspirv.hpp>\n#include <spirv/unified1/spirv.h>
+#include <spirv-tools/libspirv.hpp>
+#include <spirv/unified1/spirv.h>
 
 namespace {
 
@@ -179,6 +180,15 @@ std::uint32_t execute_scalar_cfg(
             case Opcode::xor_u32: value = a() ^ b(); break;
             case Opcode::and_u32: value = a() & b(); break;
             case Opcode::or_u32: value = a() | b(); break;
+            case Opcode::dot_u8x4_unsigned: {
+                const std::uint32_t lhs = a();
+                const std::uint32_t rhs = b();
+                value = (lhs & 0xffU) * (rhs & 0xffU) +
+                        ((lhs >> 8U) & 0xffU) * ((rhs >> 8U) & 0xffU) +
+                        ((lhs >> 16U) & 0xffU) * ((rhs >> 16U) & 0xffU) +
+                        ((lhs >> 24U) & 0xffU) * ((rhs >> 24U) & 0xffU);
+                break;
+            }
             case Opcode::equal_u32: value = a() == b() ? 1U : 0U; break;
             case Opcode::unsigned_less_than_u32:
                 value = a() < b() ? 1U : 0U;

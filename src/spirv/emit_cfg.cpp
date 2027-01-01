@@ -85,6 +85,7 @@ bool result_type(const Opcode opcode, ValueType& type) noexcept {
     case Opcode::xor_u32:
     case Opcode::and_u32:
     case Opcode::or_u32:
+    case Opcode::dot_u8x4_unsigned:
     case Opcode::select_u32:
         type = ValueType::u32;
         return true;
