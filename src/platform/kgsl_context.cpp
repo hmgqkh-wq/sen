@@ -304,7 +304,7 @@ KgslSubmissionResult KgslContext::submit(
         if (buffer->owner_token_ != owner_token_) {
             return {KgslSubmissionStatus::wrong_device, 0, 0U};
         }
-        if (!valid_kgsl_command_range(buffer->size(), 0U, buffer->size()) ||
+        if (!valid_kgsl_memory_range(buffer->size(), 0U, buffer->size()) ||
             !object_ids.insert(buffer->id()).second) {
             return {KgslSubmissionStatus::invalid_argument, 0, 0U};
         }
