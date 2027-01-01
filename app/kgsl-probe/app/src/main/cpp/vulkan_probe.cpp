@@ -235,6 +235,7 @@ struct State final {
     void* mapped_output{nullptr};
     std::uint32_t readback{0U};
     std::uint32_t compiler_operation_count{0U};
+    std::uint32_t compiler_dot_product_weight{0U};
     std::uint32_t compiler_total_dispatch_count{0U};
     std::uint64_t compiler_measured_integer_ops{0U};
     std::size_t amd_shader_binary_size{0U};
@@ -255,6 +256,7 @@ struct State final {
     bool compiler_requested{false};
     bool compiler_input_from_buffer{false};
     bool compiler_parallel_invocations{false};
+    bool compiler_dot_product_workload{false};
     bool compiler_separate_input_output_buffers{false};
     bool final_output_is_output_buffer{false};
     bool compiler_input_uploaded{false};
@@ -442,7 +444,8 @@ bool prepare_rift_compiler_shader(State& s) {
     s.compiler_workgroup_size = 1U;
     s.compiler_group_count = 1U;
     s.buffer_bytes = kBufferBytes;
-    s.compiler_operation_count = chain_repetitions * 3U;
+    s.compiler_operation_count = chain_repetitions *
+        (packed_dot_product ? 1U : 3U);
     s.compiler_measured_integer_ops =
         static_cast<std::uint64_t>(s.compiler_operation_count) *
         static_cast<std::uint64_t>(kBenchmarkDispatchCount);
@@ -529,13 +532,15 @@ bool prepare_rift_compiler_shader(State& s) {
     return true;
 }
 
-bool prepare_rift_parallel_alu_shader(State& s) {
+bool prepare_rift_parallel_shader(State& s, const bool packed_dot_product) {
     constexpr std::uint32_t chain_repetitions = 64U;
     constexpr std::uint32_t multiplier = 1664525U;
     constexpr std::uint32_t increment = 1013904223U;
     constexpr std::uint32_t xor_mask = 0x9e3779b9U;
     s.compiler_requested = true;
     s.compiler_parallel_invocations = true;
+    s.compiler_dot_product_workload = packed_dot_product;
+    s.compiler_dot_product_weight = 0x7f3f1f0fU;
     s.compiler_separate_input_output_buffers = true;
     s.compiler_input_from_buffer = true;
     s.compiler_input = 17U;
@@ -567,7 +572,9 @@ bool prepare_rift_parallel_alu_shader(State& s) {
     s.compiler_input = s.compiler_input_values.front();
 
     rift::ir::GraphFunction function;
-    function.name = "rift_parallel_u32_invocation_chain";
+    function.name = packed_dot_product
+        ? "rift_parallel_packed_u8x4_dot_chain"
+        : "rift_parallel_u32_invocation_chain";
     function.parameters = {rift::ir::ValueType::u32};
     function.return_type = rift::ir::ValueType::u32;
 
@@ -576,30 +583,45 @@ bool prepare_rift_parallel_alu_shader(State& s) {
     block.instructions.emplace_back(
         1U, rift::ir::Opcode::parameter_u32,
         rift::ir::kInvalidValue, rift::ir::kInvalidValue, 0U);
-    block.instructions.emplace_back(
-        2U, rift::ir::Opcode::constant_u32,
-        rift::ir::kInvalidValue, rift::ir::kInvalidValue, multiplier);
-    block.instructions.emplace_back(
-        3U, rift::ir::Opcode::constant_u32,
-        rift::ir::kInvalidValue, rift::ir::kInvalidValue, increment);
-    block.instructions.emplace_back(
-        4U, rift::ir::Opcode::constant_u32,
-        rift::ir::kInvalidValue, rift::ir::kInvalidValue, xor_mask);
 
     rift::ir::ValueId current = 1U;
-    rift::ir::ValueId next_id = 5U;
-    for (std::uint32_t iteration = 0U;
-         iteration < chain_repetitions; ++iteration) {
-        const rift::ir::ValueId multiplied = next_id++;
+    rift::ir::ValueId next_id = 2U;
+    if (packed_dot_product) {
         block.instructions.emplace_back(
-            multiplied, rift::ir::Opcode::multiply_u32, current, 2U, 0U);
-        const rift::ir::ValueId added = next_id++;
+            next_id++, rift::ir::Opcode::constant_u32,
+            rift::ir::kInvalidValue, rift::ir::kInvalidValue,
+            s.compiler_dot_product_weight);
+        for (std::uint32_t iteration = 0U;
+             iteration < chain_repetitions; ++iteration) {
+            const rift::ir::ValueId dot_result = next_id++;
+            block.instructions.emplace_back(
+                dot_result, rift::ir::Opcode::dot_u8x4_unsigned,
+                current, 2U, 0U);
+            current = dot_result;
+        }
+    } else {
         block.instructions.emplace_back(
-            added, rift::ir::Opcode::add_u32, multiplied, 3U, 0U);
-        const rift::ir::ValueId mixed = next_id++;
+            next_id++, rift::ir::Opcode::constant_u32,
+            rift::ir::kInvalidValue, rift::ir::kInvalidValue, multiplier);
         block.instructions.emplace_back(
-            mixed, rift::ir::Opcode::xor_u32, added, 4U, 0U);
-        current = mixed;
+            next_id++, rift::ir::Opcode::constant_u32,
+            rift::ir::kInvalidValue, rift::ir::kInvalidValue, increment);
+        block.instructions.emplace_back(
+            next_id++, rift::ir::Opcode::constant_u32,
+            rift::ir::kInvalidValue, rift::ir::kInvalidValue, xor_mask);
+        for (std::uint32_t iteration = 0U;
+             iteration < chain_repetitions; ++iteration) {
+            const rift::ir::ValueId multiplied = next_id++;
+            block.instructions.emplace_back(
+                multiplied, rift::ir::Opcode::multiply_u32, current, 2U, 0U);
+            const rift::ir::ValueId added = next_id++;
+            block.instructions.emplace_back(
+                added, rift::ir::Opcode::add_u32, multiplied, 3U, 0U);
+            const rift::ir::ValueId mixed = next_id++;
+            block.instructions.emplace_back(
+                mixed, rift::ir::Opcode::xor_u32, added, 4U, 0U);
+            current = mixed;
+        }
     }
     block.terminator = rift::ir::Terminator{
         rift::ir::TerminatorKind::return_value,
@@ -639,14 +661,32 @@ bool prepare_rift_parallel_alu_shader(State& s) {
         for (std::uint32_t& expected : s.compiler_expected_values) {
             for (std::uint32_t iteration = 0U;
                  iteration < chain_repetitions; ++iteration) {
-                expected = expected * multiplier;
-                expected = expected + increment;
-                expected = expected ^ xor_mask;
+                if (packed_dot_product) {
+                    const std::uint32_t input = expected;
+                    const std::uint32_t weight = s.compiler_dot_product_weight;
+                    expected =
+                        (input & 0xffU) * (weight & 0xffU) +
+                        ((input >> 8U) & 0xffU) * ((weight >> 8U) & 0xffU) +
+                        ((input >> 16U) & 0xffU) * ((weight >> 16U) & 0xffU) +
+                        ((input >> 24U) & 0xffU) * ((weight >> 24U) & 0xffU);
+                } else {
+                    expected = expected * multiplier;
+                    expected = expected + increment;
+                    expected = expected ^ xor_mask;
+                }
             }
         }
     }
     s.expected_value = s.compiler_expected_values.front();
     return true;
+}
+
+bool prepare_rift_parallel_alu_shader(State& s) {
+    return prepare_rift_parallel_shader(s, false);
+}
+
+bool prepare_rift_packed_dot_product_shader(State& s) {
+    return prepare_rift_parallel_shader(s, true);
 }
 
 
@@ -781,6 +821,7 @@ void discover_pipeline_executable_support(State& s) {
     s.subgroup_sweep_records.clear();
     const bool required_compute_size_supported =
         s.compiler_parallel_invocations &&
+        !s.compiler_dot_product_workload &&
         s.subgroup_size_control_supported &&
         (s.subgroup_size_control_properties.requiredSubgroupSizeStages &
          VK_SHADER_STAGE_COMPUTE_BIT) != 0U;
@@ -1135,6 +1176,13 @@ bool execute(State& s) {
 
     if (!choose_compute_device(s)) return false;
     if (s.compiler_requested) discover_pipeline_executable_support(s);
+    if (s.compiler_dot_product_workload &&
+        (!s.integer_dot_product_supported ||
+         s.integer_dot_product_properties
+             .integerDotProduct4x8BitPackedUnsignedAccelerated != VK_TRUE)) {
+        s.stage = "packed_u8x4_unsigned_dot_product_not_accelerated";
+        return false;
+    }
     if (s.compiler_parallel_invocations &&
         (s.properties.limits.maxComputeWorkGroupSize[0] <
              s.compiler_workgroup_size ||
@@ -2217,9 +2265,11 @@ std::string make_report(const State& s) {
       << ",\"rift_alu_benchmark\":{\"applicable\":"
       << b(s.compiler_input_from_buffer)
       << ",\"kind\":\""
-      << (s.compiler_parallel_invocations
-              ? "parallel_u32_invocation_throughput"
-              : "serial_u32_dependency_chain")
+      << (s.compiler_dot_product_workload
+              ? "parallel_packed_u8x4_unsigned_dot_product_chain"
+              : s.compiler_parallel_invocations
+                    ? "parallel_u32_invocation_throughput"
+                    : "serial_u32_dependency_chain")
       << "\""
       << ",\"input_from_storage_buffer\":"
       << b(s.compiler_input_from_buffer)
@@ -2259,7 +2309,26 @@ std::string make_report(const State& s) {
       << ",\"timing_includes_sample_boundary_barriers\":false"
       << ",\"timing_includes_final_shader_to_host_barrier\":"
       << b(!s.compiler_parallel_invocations) << "}"
-      << ",\"rift_compiler\":{\"requested\":" << b(s.compiler_requested)
+      << ",\"rift_packed_u8x4_dot_product_benchmark\":{\"applicable\":"
+      << b(s.compiler_dot_product_workload)
+      << ",\"operation\":\"OpUDotKHR\",\"packed_vector_format\":\"4x8-bit unsigned\",\"packed_rhs_hex\":\"0x"
+      << std::hex << s.compiler_dot_product_weight << std::dec << "\""
+      << ",\"dot_products_per_invocation\":"
+      << (s.compiler_dot_product_workload ? s.compiler_operation_count : 0U)
+      << ",\"dot_products_per_timed_sample\":"
+      << (s.compiler_dot_product_workload ? source_ir_ops_per_sample : 0U)
+      << ",\"dot_products_per_second\":"
+      << (s.compiler_dot_product_workload ? source_ir_ops_per_second : 0U)
+      << ",\"feature_supported\":" << b(s.integer_dot_product_supported)
+      << ",\"feature_enabled\":" << b(s.integer_dot_product_enabled)
+      << ",\"packed_4x8_unsigned_accelerated\":"
+      << b(s.integer_dot_product_properties
+               .integerDotProduct4x8BitPackedUnsignedAccelerated == VK_TRUE)
+      << ",\"verified_elements\":"
+      << (s.compiler_dot_product_workload && s.verified
+              ? s.compiler_expected_values.size() : 0U)
+      << ",\"verified\":"
+      << b(s.compiler_dot_product_workload && s.verified) << "}\n      << ",\"rift_compiler\":{\"requested\":" << b(s.compiler_requested)
       << ",\"optimized\":" << b(s.compiler_optimized)
       << ",\"emitted\":" << b(s.compiler_emitted)
       << ",\"input\":" << s.compiler_input
@@ -2485,6 +2554,31 @@ Java_org_a840forge_riftprobe_MainActivity_nativeRiftCompilerProbeJson(
     State state;
     try {
         if (prepare_rift_compiler_shader(state)) {
+            (void)execute(state);
+        }
+    } catch (...) {
+        state.internal_error = true;
+        state.stage = "internal_exception";
+    }
+    cleanup(state);
+
+    try {
+        const std::string report = make_report(state);
+        return env->NewStringUTF(report.c_str());
+    } catch (...) {
+        return env->NewStringUTF(
+            "{\"schema\":\"rift-vulkan-compute-probe-v1\","
+            "\"stage\":\"report_allocation_failed\","
+            "\"internal_error\":true}");
+    }
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_a840forge_riftprobe_MainActivity_nativeRiftPackedDotProductProbeJson(
+    JNIEnv* env, jobject /* thiz */) {
+    State state;
+    try {
+        if (prepare_rift_packed_dot_product_shader(state)) {
             (void)execute(state);
         }
     } catch (...) {

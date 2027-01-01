@@ -26,6 +26,7 @@ public final class MainActivity extends Activity {
     private Button vulkanButton;
     private Button riftCompilerButton;
     private Button riftParallelAluButton;
+    private Button riftDotProductButton;
     private boolean probeRunning = false;
     private boolean probeBlocked = false;
 
@@ -33,6 +34,7 @@ public final class MainActivity extends Activity {
     private native String nativeVulkanComputeProbeJson();
     private native String nativeRiftCompilerProbeJson();
     private native String nativeRiftParallelAluProbeJson();
+    private native String nativeRiftPackedDotProductProbeJson();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -74,6 +76,10 @@ public final class MainActivity extends Activity {
         riftParallelAluButton.setText("بنچمارک موازی + کنترل خواندن/نوشتن حافظه مستقل — ۴۰۹۶ invocation");
         content.addView(riftParallelAluButton);
 
+        riftDotProductButton = new Button(this);
+        riftDotProductButton.setText("آزمون واقعی Packed Integer Dot Product — ۴۰۹۶ invocation");
+        content.addView(riftDotProductButton);
+
         LinearLayout actionRow = new LinearLayout(this);
         actionRow.setOrientation(LinearLayout.HORIZONTAL);
 
@@ -114,6 +120,7 @@ public final class MainActivity extends Activity {
         vulkanButton.setOnClickListener(view -> runProbe(1));
         riftCompilerButton.setOnClickListener(view -> runProbe(2));
         riftParallelAluButton.setOnClickListener(view -> runProbe(3));
+        riftDotProductButton.setOnClickListener(view -> runProbe(4));
 
         copyButton.setOnClickListener(view -> {
             ClipboardManager clipboard =
@@ -144,6 +151,7 @@ public final class MainActivity extends Activity {
         vulkanButton.setEnabled(enabled);
         riftCompilerButton.setEnabled(enabled);
         riftParallelAluButton.setEnabled(enabled);
+        riftDotProductButton.setEnabled(enabled);
     }
 
     private void showReport(String report) {
@@ -163,7 +171,9 @@ public final class MainActivity extends Activity {
                     ? "آزمون Vulkan در حال اجراست؛ تا پایان آن برنامه را نبند."
                     : mode == 2
                         ? "RIFT در حال اجرای زنجیرهٔ ترتیبی روی GPU است."
-                        : "RIFT در حال اجرای ۴۰۹۶ زنجیرهٔ مستقل روی GPU است؛ تا پایان آزمون برنامه را نبند.";
+                        : mode == 3
+                            ? "بنچمارک موازی ALU و کنترل دو بافر در حال اجراست."
+                            : "بنچمارک واقعی UDOT packed 4x8-bit در حال اجراست؛ تا پایان آزمون برنامه را نبند.";
         showReport(runningMessage);
 
         Thread worker = new Thread(() -> {
@@ -175,7 +185,9 @@ public final class MainActivity extends Activity {
                             ? nativeVulkanComputeProbeJson()
                             : mode == 2
                                 ? nativeRiftCompilerProbeJson()
-                                : nativeRiftParallelAluProbeJson();
+                                : mode == 3
+                                    ? nativeRiftParallelAluProbeJson()
+                                    : nativeRiftPackedDotProductProbeJson();
             } catch (Throwable error) {
                 report = "{\"schema\":\"rift-probe-java-error\","
                         + "\"message\":\"" + error.getClass().getSimpleName() + "\"}";
@@ -194,7 +206,8 @@ public final class MainActivity extends Activity {
             });
         }, mode == 0 ? "RIFT-KGSL-Probe"
                 : mode == 1 ? "RIFT-Vulkan-Probe"
-                : mode == 2 ? "RIFT-Compiler-Probe" : "RIFT-Parallel-ALU-Probe");
+                : mode == 2 ? "RIFT-Compiler-Probe"
+                : mode == 3 ? "RIFT-Parallel-ALU-Probe" : "RIFT-Packed-Dot-Probe");
         worker.start();
     }
 }

@@ -252,3 +252,24 @@ distinct alternate candidates, and whether no alternate size is available.
 A device reporting min=max=default (as this Adreno 840 does) will correctly
 report zero sweep variants; the baseline benchmark and correctness checks
 continue normally.
+
+
+## RIFT v0.17.0 — packed unsigned 4x8 integer dot-product probe
+
+A separate Android action builds a RIFT GraphFunction with 64 chained
+`dot_u8x4_unsigned` operations and emits SPIR-V `OpUDotKHR` using the packed
+4x8-bit format. The feature is enabled only through the reported
+`shaderIntegerDotProduct` support, and the benchmark is skipped with an
+explicit status when packed unsigned acceleration is not advertised.
+
+The workload processes 4096 independent input words in 64-lane workgroups,
+with one warm-up dispatch and five samples of eight timed dispatches. Input
+and output use separate StorageBuffers with ping-pong descriptor sets. The
+CPU oracle independently evaluates every packed byte-lane multiply and sum
+for every dispatch, then verifies every final output word. The report
+separately labels dot-product count and derives a packed-operation rate from
+GPU timestamps; this is not a native machine-instruction rate or game FPS.
+
+Subgroup-size variants are intentionally not run for this dot-product chain:
+packed dot product is not bijective, so a final-only oracle would not prove
+that each intermediate subgroup variant preserved the exact output.
