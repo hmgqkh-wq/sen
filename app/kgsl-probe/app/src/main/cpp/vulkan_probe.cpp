@@ -21,6 +21,9 @@ namespace {
 constexpr VkDeviceSize kBufferBytes = sizeof(std::uint32_t);
 constexpr std::uint64_t kFenceTimeoutNs = 5'000'000'000ULL;
 constexpr std::uint32_t kBenchmarkDispatchCount = 64U;
+constexpr std::uint32_t kParallelWorkgroupSize = 64U;
+constexpr std::uint32_t kParallelInvocationCount = 4096U;
+constexpr std::uint32_t kParallelTimedDispatchCount = 8U;
 
 const char* b(const bool value) noexcept { return value ? "true" : "false"; }
 
@@ -46,6 +49,13 @@ struct State final {
     std::string entry_point_name{"main"};
     std::uint32_t expected_value{rift::platform::kVulkanProbeExpectedValue};
     std::uint32_t compiler_input{0U};
+    VkDeviceSize buffer_bytes{kBufferBytes};
+    std::uint32_t compiler_timed_dispatch_count{kBenchmarkDispatchCount};
+    std::uint32_t compiler_invocation_count{1U};
+    std::uint32_t compiler_workgroup_size{1U};
+    std::uint32_t compiler_group_count{1U};
+    std::vector<std::uint32_t> compiler_input_values{};
+    std::vector<std::uint32_t> compiler_expected_values{};
 
     const char* stage{"start"};
     VkResult instance_result{VK_NOT_READY};
@@ -92,6 +102,7 @@ struct State final {
 
     bool compiler_requested{false};
     bool compiler_input_from_buffer{false};
+    bool compiler_parallel_invocations{false};
     bool compiler_input_uploaded{false};
     bool flush_attempted{false};
     bool compiler_optimized{false};
@@ -233,6 +244,11 @@ bool prepare_rift_compiler_shader(State& s) {
     s.compiler_input = input_value;
     s.compiler_input_from_buffer = true;
     s.compiler_total_dispatch_count = kBenchmarkDispatchCount + 1U;
+    s.compiler_timed_dispatch_count = kBenchmarkDispatchCount;
+    s.compiler_invocation_count = 1U;
+    s.compiler_workgroup_size = 1U;
+    s.compiler_group_count = 1U;
+    s.buffer_bytes = kBufferBytes;
     s.compiler_operation_count = chain_repetitions * 3U;
     s.compiler_measured_integer_ops =
         static_cast<std::uint64_t>(s.compiler_operation_count) *
@@ -315,7 +331,123 @@ bool prepare_rift_compiler_shader(State& s) {
             expected = expected ^ xor_mask;
         }
     }
+
     s.expected_value = expected;
+    return true;
+}
+
+bool prepare_rift_parallel_alu_shader(State& s) {
+    constexpr std::uint32_t chain_repetitions = 64U;
+    constexpr std::uint32_t multiplier = 1664525U;
+    constexpr std::uint32_t increment = 1013904223U;
+    constexpr std::uint32_t xor_mask = 0x9e3779b9U;
+    s.compiler_requested = true;
+    s.compiler_parallel_invocations = true;
+    s.compiler_input_from_buffer = true;
+    s.compiler_input = 17U;
+    s.compiler_invocation_count = kParallelInvocationCount;
+    s.compiler_workgroup_size = kParallelWorkgroupSize;
+    s.compiler_group_count =
+        s.compiler_invocation_count / s.compiler_workgroup_size;
+    s.compiler_timed_dispatch_count = kParallelTimedDispatchCount;
+    s.compiler_total_dispatch_count =
+        s.compiler_timed_dispatch_count + 1U;
+    s.compiler_operation_count = chain_repetitions * 3U;
+    s.compiler_measured_integer_ops =
+        static_cast<std::uint64_t>(s.compiler_operation_count) *
+        static_cast<std::uint64_t>(s.compiler_invocation_count) *
+        static_cast<std::uint64_t>(s.compiler_timed_dispatch_count);
+    s.buffer_bytes =
+        static_cast<VkDeviceSize>(s.compiler_invocation_count) *
+        sizeof(std::uint32_t);
+
+    s.compiler_input_values.resize(s.compiler_invocation_count);
+    for (std::uint32_t index = 0U;
+         index < s.compiler_invocation_count; ++index) {
+        s.compiler_input_values[index] =
+            index * 747796405U + 2891336453U;
+    }
+    s.compiler_input = s.compiler_input_values.front();
+
+    rift::ir::GraphFunction function;
+    function.name = "rift_parallel_u32_invocation_chain";
+    function.parameters = {rift::ir::ValueType::u32};
+    function.return_type = rift::ir::ValueType::u32;
+
+    rift::ir::BasicBlock block;
+    block.id = 1U;
+    block.instructions.emplace_back(
+        1U, rift::ir::Opcode::parameter_u32,
+        rift::ir::kInvalidValue, rift::ir::kInvalidValue, 0U);
+    block.instructions.emplace_back(
+        2U, rift::ir::Opcode::constant_u32,
+        rift::ir::kInvalidValue, rift::ir::kInvalidValue, multiplier);
+    block.instructions.emplace_back(
+        3U, rift::ir::Opcode::constant_u32,
+        rift::ir::kInvalidValue, rift::ir::kInvalidValue, increment);
+    block.instructions.emplace_back(
+        4U, rift::ir::Opcode::constant_u32,
+        rift::ir::kInvalidValue, rift::ir::kInvalidValue, xor_mask);
+
+    rift::ir::ValueId current = 1U;
+    rift::ir::ValueId next_id = 5U;
+    for (std::uint32_t iteration = 0U;
+         iteration < chain_repetitions; ++iteration) {
+        const rift::ir::ValueId multiplied = next_id++;
+        block.instructions.emplace_back(
+            multiplied, rift::ir::Opcode::multiply_u32, current, 2U, 0U);
+        const rift::ir::ValueId added = next_id++;
+        block.instructions.emplace_back(
+            added, rift::ir::Opcode::add_u32, multiplied, 3U, 0U);
+        const rift::ir::ValueId mixed = next_id++;
+        block.instructions.emplace_back(
+            mixed, rift::ir::Opcode::xor_u32, added, 4U, 0U);
+        current = mixed;
+    }
+    block.terminator = rift::ir::Terminator{
+        rift::ir::TerminatorKind::return_value,
+        rift::ir::kInvalidBlock, rift::ir::kInvalidBlock,
+        rift::ir::kInvalidBlock, rift::ir::kInvalidValue, current};
+    function.blocks.push_back(std::move(block));
+
+    if (!rift::ir::verify_cfg(function).empty()) {
+        s.stage = "rift_parallel_ir_verification_failed";
+        return false;
+    }
+    rift::ir::CfgOptimizationStats optimization_stats;
+    std::vector<rift::ir::CfgDiagnostic> optimization_diagnostics;
+    if (!rift::ir::optimize_cfg(
+            function, optimization_stats, optimization_diagnostics) ||
+        !optimization_diagnostics.empty()) {
+        s.stage = "rift_parallel_ir_optimization_failed";
+        return false;
+    }
+    s.compiler_optimized = true;
+
+    rift::spirv::CfgEmissionResult emitted =
+        rift::spirv::emit_cfg_compute_array_module(
+            function, s.compiler_workgroup_size);
+    if (!emitted.success || emitted.words.empty()) {
+        s.stage = "rift_parallel_spirv_emission_failed";
+        return false;
+    }
+    s.shader_words = std::move(emitted.words);
+    s.entry_point_name = "rift_probe_entry";
+    s.compiler_emitted = true;
+
+    s.compiler_expected_values = s.compiler_input_values;
+    for (std::uint32_t dispatch = 0U;
+         dispatch < s.compiler_total_dispatch_count; ++dispatch) {
+        for (std::uint32_t& expected : s.compiler_expected_values) {
+            for (std::uint32_t iteration = 0U;
+                 iteration < chain_repetitions; ++iteration) {
+                expected = expected * multiplier;
+                expected = expected + increment;
+                expected = expected ^ xor_mask;
+            }
+        }
+    }
+    s.expected_value = s.compiler_expected_values.front();
     return true;
 }
 
@@ -338,6 +470,17 @@ bool execute(State& s) {
     if (!s.instance_created) return false;
 
     if (!choose_compute_device(s)) return false;
+    if (s.compiler_parallel_invocations &&
+        (s.properties.limits.maxComputeWorkGroupSize[0] <
+             s.compiler_workgroup_size ||
+         s.properties.limits.maxComputeWorkGroupInvocations <
+             s.compiler_workgroup_size ||
+         s.properties.limits.maxComputeWorkGroupCount[0] <
+             s.compiler_group_count ||
+         s.properties.limits.maxStorageBufferRange < s.buffer_bytes)) {
+        s.stage = "parallel_workload_exceeds_device_limits";
+        return false;
+    }
 
     s.stage = "create_logical_device";
     const float priority = 1.0F;
@@ -364,7 +507,7 @@ bool execute(State& s) {
     s.stage = "create_storage_buffer";
     VkBufferCreateInfo buffer_info{};
     buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-    buffer_info.size = kBufferBytes;
+    buffer_info.size = s.buffer_bytes;
     buffer_info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     buffer_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     s.buffer_result = vkCreateBuffer(s.device, &buffer_info, nullptr, &s.buffer);
@@ -400,7 +543,20 @@ bool execute(State& s) {
             s.device, s.memory, 0U, VK_WHOLE_SIZE, 0U, &s.mapped);
         s.mapped_ok = s.map_result == VK_SUCCESS && s.mapped != nullptr;
         if (!s.mapped_ok) return false;
-        std::memcpy(s.mapped, &s.compiler_input, sizeof(s.compiler_input));
+        if (s.compiler_parallel_invocations) {
+            if (s.compiler_input_values.size() !=
+                    s.compiler_invocation_count ||
+                s.compiler_input_values.size() * sizeof(std::uint32_t) >
+                    static_cast<std::size_t>(s.buffer_bytes)) {
+                s.stage = "parallel_input_buffer_size_mismatch";
+                return false;
+            }
+            std::memcpy(
+                s.mapped, s.compiler_input_values.data(),
+                s.compiler_input_values.size() * sizeof(std::uint32_t));
+        } else {
+            std::memcpy(s.mapped, &s.compiler_input, sizeof(s.compiler_input));
+        }
         if (!s.memory_coherent) {
             VkMappedMemoryRange range{};
             range.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
@@ -460,7 +616,7 @@ bool execute(State& s) {
 
     VkDescriptorBufferInfo descriptor_buffer{};
     descriptor_buffer.buffer = s.buffer;
-    descriptor_buffer.range = kBufferBytes;
+    descriptor_buffer.range = s.buffer_bytes;
     VkWriteDescriptorSet write{};
     write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     write.dstSet = s.descriptor_set;
@@ -571,7 +727,7 @@ bool execute(State& s) {
         host_input_dependency.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         host_input_dependency.buffer = s.buffer;
         host_input_dependency.offset = 0U;
-        host_input_dependency.size = kBufferBytes;
+        host_input_dependency.size = s.buffer_bytes;
         vkCmdPipelineBarrier(
             s.command_buffer,
             VK_PIPELINE_STAGE_HOST_BIT,
@@ -580,7 +736,7 @@ bool execute(State& s) {
     }
 
     // One warm-up dispatch is excluded from the measured batch.
-    vkCmdDispatch(s.command_buffer, 1U, 1U, 1U);
+    vkCmdDispatch(s.command_buffer, s.compiler_group_count, 1U, 1U);
     VkMemoryBarrier warmup_dependency{};
     warmup_dependency.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
     warmup_dependency.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
@@ -599,9 +755,12 @@ bool execute(State& s) {
             s.timestamp_query_pool, 0U);
     }
 
-    for (std::uint32_t i = 0U; i < kBenchmarkDispatchCount; ++i) {
-        vkCmdDispatch(s.command_buffer, 1U, 1U, 1U);
-        if (i + 1U < kBenchmarkDispatchCount) {
+    const std::uint32_t timed_dispatches =
+        s.compiler_requested ? s.compiler_timed_dispatch_count
+                             : kBenchmarkDispatchCount;
+    for (std::uint32_t i = 0U; i < timed_dispatches; ++i) {
+        vkCmdDispatch(s.command_buffer, s.compiler_group_count, 1U, 1U);
+        if (i + 1U < timed_dispatches) {
             VkMemoryBarrier dependency{};
             dependency.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
             dependency.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
@@ -622,7 +781,7 @@ bool execute(State& s) {
     barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     barrier.buffer = s.buffer;
-    barrier.size = kBufferBytes;
+    barrier.size = s.buffer_bytes;
     vkCmdPipelineBarrier(
         s.command_buffer,
         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
@@ -716,9 +875,17 @@ bool execute(State& s) {
     if (!s.host_visible) return false;
 
     std::memcpy(&s.readback, s.mapped, sizeof(s.readback));
+    if (s.compiler_parallel_invocations) {
+        s.verified =
+            s.compiler_expected_values.size() == s.compiler_invocation_count &&
+            std::memcmp(
+                s.mapped, s.compiler_expected_values.data(),
+                s.compiler_expected_values.size() * sizeof(std::uint32_t)) == 0;
+    } else {
+        s.verified = s.readback == s.expected_value;
+    }
     vkUnmapMemory(s.device, s.memory);
     s.mapped = nullptr;
-    s.verified = s.readback == s.expected_value;
     s.stage = s.verified ? "verified" : "readback_mismatch";
     return s.verified;
 }
@@ -792,7 +959,7 @@ std::string make_report(const State& s) {
       << ",\"queue_retrieved\":" << b(s.queue_retrieved) << "}"
       << ",\"buffer\":{\"created\":" << b(s.buffer_created)
       << ",\"result\":" << static_cast<int>(s.buffer_result)
-      << ",\"bytes\":" << kBufferBytes
+      << ",\"bytes\":" << s.buffer_bytes
       << ",\"memory_type_found\":" << b(s.memory_type_found)
       << ",\"memory_type_index\":" << s.memory_type
       << ",\"memory_flags\":" << s.memory_flags
@@ -833,8 +1000,10 @@ std::string make_report(const State& s) {
       << ",\"submit_result\":" << static_cast<int>(s.submit_result)
       << ",\"fence_completed\":" << b(s.fence_completed)
       << ",\"wait_result\":" << static_cast<int>(s.wait_result)
-      << ",\"dispatch\":[1,1,1]}"
-      << ",\"benchmark\":{\"dispatch_count\":" << kBenchmarkDispatchCount
+      << ",\"dispatch\":[" << s.compiler_group_count << ",1,1]}"
+      << ",\"benchmark\":{\"dispatch_count\":"
+      << (s.compiler_requested ? s.compiler_timed_dispatch_count
+                               : kBenchmarkDispatchCount)
       << ",\"timestamps_supported\":" << b(s.timestamps_supported)
       << ",\"timestamp_compute_and_graphics\":" << b(s.timestamp_compute_and_graphics)
       << ",\"timestamp_valid_bits\":" << s.timestamp_valid_bits
@@ -848,19 +1017,29 @@ std::string make_report(const State& s) {
       << ",\"host_submit_wait_ns\":" << s.host_submit_wait_ns << "}"
       << ",\"rift_alu_benchmark\":{\"applicable\":"
       << b(s.compiler_input_from_buffer)
-      << ",\"kind\":\"serial_u32_dependency_chain\""
+      << ",\"kind\":\""
+      << (s.compiler_parallel_invocations
+              ? "parallel_u32_invocation_throughput"
+              : "serial_u32_dependency_chain")
+      << "\""
       << ",\"input_from_storage_buffer\":"
       << b(s.compiler_input_from_buffer)
       << ",\"warmup_dispatches\":1"
-      << ",\"timed_dispatches\":" << kBenchmarkDispatchCount
+      << ",\"timed_dispatches\":" << s.compiler_timed_dispatch_count
+      << ",\"invocations_per_dispatch\":" << s.compiler_invocation_count
+      << ",\"workgroup_size_x\":" << s.compiler_workgroup_size
+      << ",\"workgroups_x\":" << s.compiler_group_count
+      << ",\"unique_storage_element_per_invocation\":"
+      << b(s.compiler_parallel_invocations)
       << ",\"total_dispatches_including_warmup\":"
       << s.compiler_total_dispatch_count
       << ",\"source_ir_integer_operations_per_invocation\":"
       << s.compiler_operation_count
       << ",\"source_ir_integer_operations_in_timed_batch\":"
       << s.compiler_measured_integer_ops
-      << ",\"single_invocation_per_dispatch\":true"
-      << ",\"one_storage_read_and_write_per_dispatch\":true"
+      << ",\"single_invocation_per_dispatch\":"
+      << b(s.compiler_invocation_count == 1U)
+      << ",\"one_storage_read_and_write_per_invocation\":true"
       << ",\"timing_includes_inter_dispatch_barriers\":true"
       << ",\"timing_includes_final_shader_to_host_barrier\":true}"
       << ",\"rift_compiler\":{\"requested\":" << b(s.compiler_requested)
@@ -883,6 +1062,9 @@ std::string make_report(const State& s) {
       << ",\"invalidate_attempted\":" << b(s.invalidate_attempted)
       << ",\"invalidate_result\":" << static_cast<int>(s.invalidate_result)
       << ",\"host_visible\":" << b(s.host_visible)
+      << ",\"verified_elements\":"
+      << (s.compiler_parallel_invocations
+              ? s.compiler_expected_values.size() : 1U)
       << ",\"value\":\"0x" << std::hex << s.readback
       << "\",\"expected\":\"0x" << std::hex
       << s.expected_value << std::dec
@@ -926,6 +1108,31 @@ Java_org_a840forge_riftprobe_MainActivity_nativeRiftCompilerProbeJson(
     State state;
     try {
         if (prepare_rift_compiler_shader(state)) {
+            (void)execute(state);
+        }
+    } catch (...) {
+        state.internal_error = true;
+        state.stage = "internal_exception";
+    }
+    cleanup(state);
+
+    try {
+        const std::string report = make_report(state);
+        return env->NewStringUTF(report.c_str());
+    } catch (...) {
+        return env->NewStringUTF(
+            "{\"schema\":\"rift-vulkan-compute-probe-v1\","
+            "\"stage\":\"report_allocation_failed\","
+            "\"internal_error\":true}");
+    }
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_a840forge_riftprobe_MainActivity_nativeRiftParallelAluProbeJson(
+    JNIEnv* env, jobject /* thiz */) {
+    State state;
+    try {
+        if (prepare_rift_parallel_alu_shader(state)) {
             (void)execute(state);
         }
     } catch (...) {
