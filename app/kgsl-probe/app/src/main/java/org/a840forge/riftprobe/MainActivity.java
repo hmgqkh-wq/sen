@@ -53,9 +53,9 @@ public final class MainActivity extends Activity {
 
         TextView explanation = new TextView(this);
         explanation.setText(
-                "سه آزمون مستقل: چرخهٔ منابع KGSL؛ اجرای Compute و زمان‌سنجی GPU در Vulkan؛ "
-                + "ریز‌بنچمارک Shader تولیدشده توسط کامپایلر RIFT و آزمون موازی ALU با ۴۰۹۶ invocation مستقل در ۶۴ workgroup؛ همراه با فهرست کامل extensionهای Vulkan، Subgroup و Integer Dot Product؛ به‌علاوه آزمون StorageBuffer با ورودی و خروجی در دو بافر مستقل و جابه‌جایی جهت خواندن/نوشتن برای بررسی آمار حافظهٔ درایور. در آزمون موازی، هر invocation ورودی و خروجی جداگانه در آرایهٔ Storage Buffer دارد و همهٔ خروجی‌ها با Oracle پردازنده تطبیق داده می‌شوند.\n"
-                + "آزمون ترتیبی تأخیر زنجیره‌ای را اندازه می‌گیرد؛ آزمون موازی برای سنجش throughput محاسباتی است و هنوز معیار پهنای‌باند حافظه یا FPS بازی نیست. فقط از بافرهای متعلق به برنامه استفاده می‌شود. در صورت cleanup_deferred=true برنامه را ببند و دوباره باز کن.");
+                "مجموعه‌ای از آزمون‌های مستقل: چرخهٔ منابع KGSL؛ اجرای Compute و زمان‌سنجی GPU در Vulkan؛ "
+                + "کامپایل Shaderهای RIFT، سنجش موازی ALU و آزمون واقعی packed unsigned 4x8-bit dot product با ۴۰۹۶ invocation؛ همراه با کشف extensionهای Vulkan، قابلیت‌های Subgroup و Integer Dot Product و کنترل خواندن/نوشتن StorageBuffer در دو بافر مستقل. نتایج محاسباتی با Oracle پردازنده تطبیق داده می‌شوند.\n"
+                + "بنچمارک‌ها مسیر Compute را می‌سنجند، نه FPS بازی یا پهنای‌باند خالص حافظه. فقط از بافرهای متعلق به برنامه استفاده می‌شود. در صورت cleanup_deferred=true برنامه را ببند و دوباره باز کن.");
         explanation.setTextSize(13.0f);
         explanation.setPadding(0, pad / 3, 0, pad / 2);
         content.addView(explanation);
