@@ -7,7 +7,7 @@ namespace {
 
 constexpr std::uint32_t kType7Tag = 0x70000000U;
 constexpr std::uint32_t kType7TagMask = 0xF0000000U;
-constexpr std::uint32_t kType7ReservedMask = 0x0F000000U;
+constexpr std::uint32_t kType7ReservedMask = 0x0F004000U;
 constexpr std::uint32_t kPayloadCountMask = 0x00003FFFU;
 constexpr std::uint32_t kOpcodeMask = 0x0000007FU;
 constexpr std::uint32_t kCountParityShift = 15U;

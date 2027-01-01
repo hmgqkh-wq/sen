@@ -31,6 +31,7 @@ RIFT_TEST(test_adreno_type7_header_validator_rejects_bad_fields) {
     RIFT_CHECK(!validate_adreno_type7_header(0U));
     RIFT_CHECK(!validate_adreno_type7_header(0x70108001U));
     RIFT_CHECK(!validate_adreno_type7_header(0x71100001U));
+    RIFT_CHECK(!validate_adreno_type7_header(0x70104001U));
     RIFT_CHECK(!validate_adreno_type7_header(0x7F100001U));
 }
 
