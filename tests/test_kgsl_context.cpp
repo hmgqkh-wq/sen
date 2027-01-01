@@ -67,3 +67,15 @@ RIFT_TEST(test_host_kgsl_submit_requires_a_live_context) {
     RIFT_CHECK(result.timestamp == 0U);
 #endif
 }
+
+
+RIFT_TEST(test_kgsl_timestamp_sequence_comparison) {
+    using rift::platform::kgsl_timestamp_has_reached;
+
+    RIFT_CHECK(kgsl_timestamp_has_reached(7U, 7U));
+    RIFT_CHECK(kgsl_timestamp_has_reached(8U, 7U));
+    RIFT_CHECK(!kgsl_timestamp_has_reached(6U, 7U));
+    RIFT_CHECK(kgsl_timestamp_has_reached(1U, UINT32_MAX));
+    RIFT_CHECK(kgsl_timestamp_has_reached(0U, UINT32_MAX));
+    RIFT_CHECK(!kgsl_timestamp_has_reached(UINT32_MAX, 1U));
+}
