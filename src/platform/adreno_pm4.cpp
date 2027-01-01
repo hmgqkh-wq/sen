@@ -638,7 +638,6 @@ constexpr std::uint32_t kAdreno840R32UintFormat = 0x4BU; // FMT6_32_UINT
 constexpr std::uint32_t kAdreno840SwizzleZero = 0x1U;
 constexpr std::uint32_t kAdreno840SwizzleOne = 0x2U;
 constexpr std::uint32_t kAdreno840SwizzleX = 0x3U;
-constexpr std::uint32_t kAdreno840TileLinear = 0x0U;
 constexpr std::uint32_t kAdreno840StructSizeTexels = 1U;
 
 constexpr std::uint32_t kAdreno840SpUpdateCntlRegister = 0x0AB1FU;
@@ -689,7 +688,8 @@ bool make_adreno840_u32_uav_descriptor(
         (kAdreno840SwizzleZero << 13U) |
         (kAdreno840SwizzleZero << 16U) |
         (kAdreno840SwizzleOne << 19U);
-    output.words[4U] = kAdreno840TileLinear;
+    // DESC_BUFFER does not define the texture TILE_MODE fields; keep DW4 zero.
+    output.words[4U] = 0U;
     return true;
 }
 

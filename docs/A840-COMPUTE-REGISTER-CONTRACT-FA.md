@@ -135,7 +135,7 @@ hazard و synchronization همچنان بیرون از آن‌اند؛ بناب�
 - DW1: `INSTANCE_DESC_BASE_HI | TYPE=TEX_BUFFER | STRUCTSIZETEXELS=1`.
 - DW2: `NUM_ELEMENTS = size_bytes / 4`؛ فیلد ۳۲بیتی مستقل، نه WIDTH/HEIGHT.
 - DW3: `FMT=FMT6_32_UINT`, `SWAP=WZYX` و swizzle برابر X/0/0/1.
-- DW4: `TILE_MODE=LINEAR`; DW5..15 صفر.
+- DW4..15: صفر؛ فیلدهای `TILE_MODE` در metadata فقط برای variantهای texture/weight تعریف شده‌اند، نه `DESC_BUFFER`.
 
 این تفاوت مهم است: variant مربوط به `DESC_BUFFER` در A8XX، DW0 را با
 `INSTANCE_DESC_BASE_LO` به‌صورت byte address تفسیر می‌کند؛ بافر را نباید
