@@ -205,8 +205,7 @@ KgslProbeResult probe_kgsl_device(const std::string_view path) {
             version.device_minor};
     }
 
-    const auto query_optional_property = [&descriptor,
-                                          kKgslIoctlDeviceGetProperty](
+    const auto query_optional_property = [&descriptor](
         const std::uint32_t type, void* value,
         const std::size_t size_bytes) noexcept {
         KgslDeviceGetProperty property{type, value, size_bytes};
