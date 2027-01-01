@@ -913,3 +913,45 @@ RIFT_TEST(test_cfg_global_value_numbering_handles_loop_and_switch_edges) {
     RIFT_CHECK(result_phi.incoming[2U].value == 14U);
     RIFT_CHECK(verify_cfg(switch_function).empty());
 }
+
+RIFT_TEST(test_cfg_global_value_numbering_merges_dominated_literal_constants) {
+    using namespace rift::ir;
+
+    BasicBlock entry{
+        1U, {},
+        {{1U, Opcode::parameter_bool, kInvalidValue, kInvalidValue, 0U},
+         {2U, Opcode::constant_u32, kInvalidValue, kInvalidValue, 17U},
+         {3U, Opcode::constant_u32, kInvalidValue, kInvalidValue, 17U}},
+        {TerminatorKind::branch, 20U},
+        kInvalidBlock, kInvalidBlock};
+    BasicBlock child{
+        20U, {},
+        {{4U, Opcode::constant_u32, kInvalidValue, kInvalidValue, 17U},
+         {5U, Opcode::constant_u32, kInvalidValue, kInvalidValue, 23U},
+         {6U, Opcode::select_u32, 1U, 4U, 0U, 5U}},
+        {TerminatorKind::return_value, kInvalidBlock, kInvalidBlock,
+         kInvalidBlock, kInvalidValue, 6U},
+        kInvalidBlock, kInvalidBlock};
+    GraphFunction function{
+        "dominated_literal_gvn", {ValueType::boolean}, false,
+        ValueType::u32, {std::move(entry), std::move(child)}};
+
+    RIFT_CHECK(verify_cfg(function).empty());
+    CfgOptimizationStats stats;
+    std::vector<CfgDiagnostic> diagnostics;
+    RIFT_CHECK(optimize_cfg(function, stats, diagnostics));
+    RIFT_CHECK(diagnostics.empty());
+    RIFT_CHECK(stats.common_subexpressions_removed == 2U);
+    RIFT_CHECK(stats.instructions_removed == 2U);
+
+    const BasicBlock& optimized_entry = function.blocks[0U];
+    const BasicBlock& optimized_child = function.blocks[1U];
+    RIFT_CHECK(optimized_entry.instructions.size() == 2U);
+    RIFT_CHECK(optimized_child.instructions.size() == 2U);
+    RIFT_CHECK(optimized_entry.instructions[1U].result == 2U);
+    RIFT_CHECK(optimized_child.instructions[0U].result == 5U);
+    RIFT_CHECK(optimized_child.instructions[1U].result == 6U);
+    RIFT_CHECK(optimized_child.instructions[1U].src1 == 2U);
+    RIFT_CHECK(optimized_child.instructions[1U].src2 == 5U);
+    RIFT_CHECK(verify_cfg(function).empty());
+}
