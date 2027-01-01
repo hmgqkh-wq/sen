@@ -167,12 +167,6 @@ void clear_partial_result(CfgLoweringResult& result) {
     result.buffer_loads.clear();
     result.buffer_stores.clear();
     result.memory_barriers.clear();
-    for (std::size_t index = 0U; index < result.memory_barriers.size(); ++index) {
-        const MemoryBarrierInfo& barrier = result.memory_barriers[index];
-        if (!append_ref(barrier.source_block, barrier.source_instruction_index,
-                        MemoryEffectOperation::barrier, index)) return false;
-    }
-
     result.memory_effect_phis.clear();
     result.block_memory_effects.clear();
 }
@@ -272,6 +266,11 @@ bool build_memory_effect_ssa(
         const BufferStoreInfo& store = result.buffer_stores[index];
         if (!append_ref(store.source_block, store.source_instruction_index,
                         MemoryEffectOperation::store, index)) return false;
+    }
+    for (std::size_t index = 0U; index < result.memory_barriers.size(); ++index) {
+        const MemoryBarrierInfo& barrier = result.memory_barriers[index];
+        if (!append_ref(barrier.source_block, barrier.source_instruction_index,
+                        MemoryEffectOperation::barrier, index)) return false;
     }
 
     result.memory_effect_phis.clear();
