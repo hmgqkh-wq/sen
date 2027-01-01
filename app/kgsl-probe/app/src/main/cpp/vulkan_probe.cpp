@@ -937,6 +937,13 @@ void cleanup(State& s) noexcept {
 }
 
 std::string make_report(const State& s) {
+    const std::uint64_t source_ir_ops_per_second =
+        s.timestamp_result_available && s.gpu_elapsed_ns > 0U
+            ? static_cast<std::uint64_t>(
+                  static_cast<long double>(s.compiler_measured_integer_ops) *
+                  1'000'000'000.0L /
+                  static_cast<long double>(s.gpu_elapsed_ns))
+            : 0U;
     std::ostringstream o;
     o << "{\"schema\":\"rift-vulkan-compute-probe-v1\""
       << ",\"stage\":\"" << s.stage << "\""
@@ -1037,6 +1044,9 @@ std::string make_report(const State& s) {
       << s.compiler_operation_count
       << ",\"source_ir_integer_operations_in_timed_batch\":"
       << s.compiler_measured_integer_ops
+      << ",\"source_ir_integer_operations_per_second\":"
+      << source_ir_ops_per_second
+      << ",\"rate_is_native_machine_instruction_throughput\":false"
       << ",\"single_invocation_per_dispatch\":"
       << b(s.compiler_invocation_count == 1U)
       << ",\"one_storage_read_and_write_per_invocation\":true"
@@ -1063,8 +1073,10 @@ std::string make_report(const State& s) {
       << ",\"invalidate_result\":" << static_cast<int>(s.invalidate_result)
       << ",\"host_visible\":" << b(s.host_visible)
       << ",\"verified_elements\":"
-      << (s.compiler_parallel_invocations
-              ? s.compiler_expected_values.size() : 1U)
+      << (s.verified
+              ? (s.compiler_parallel_invocations
+                     ? s.compiler_expected_values.size() : 1U)
+              : 0U)
       << ",\"value\":\"0x" << std::hex << s.readback
       << "\",\"expected\":\"0x" << std::hex
       << s.expected_value << std::dec

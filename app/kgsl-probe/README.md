@@ -63,3 +63,27 @@ and the final shader-to-host visibility dependency. It is a single-invocation
 serial dependency-chain latency microbenchmark,
 not parallel ALU throughput, memory bandwidth, game FPS, or a claim of Adreno
 native-code generation. Vulkan still executes SPIR-V through the system driver.
+
+
+## RIFT-generated parallel ALU invocation benchmark v0.9.0
+
+The Android app adds a fourth action for a parallel RIFT-generated workload.
+RIFT builds a scalar 192-operation u32 dependency chain in IR, optimizes it,
+and emits a Vulkan 1.1 compute module with a runtime StorageBuffer array.
+The wrapper uses GlobalInvocationId.x so every invocation reads and writes
+exactly one distinct u32 array element.
+
+The current bounded configuration runs 4096 independent invocations in
+64 workgroups of 64 lanes, with one warm-up dispatch and eight timed dispatches.
+Input elements use a deterministic index-derived u32 pattern. A CPU oracle
+applies the same 192-operation chain across all nine dispatches and verifies
+every output element, not just the first one.
+
+The report includes elapsed GPU timestamp time and the derived source-IR
+integer-operation rate. This rate is a source-level workload metric, not a
+count or throughput claim for native GPU machine instructions. The timed scope
+includes per-invocation StorageBuffer reads and writes, inter-dispatch
+dependencies, and final shader-to-host visibility. It is a useful parallel
+compute-throughput proxy, but not a pure ALU-only result, memory-bandwidth
+benchmark, game-FPS result, or proof of native Adreno code generation.
+Vulkan still executes SPIR-V through the Android system driver.
