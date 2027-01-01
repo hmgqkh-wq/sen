@@ -53,7 +53,6 @@ struct HwVulkanDevice final {
     PFN_vkCreateInstance CreateInstance;
     PFN_vkGetInstanceProcAddr GetInstanceProcAddr;
 };
-using HwGetModule = int (*)(const char* id, const HwModule** module);
 static_assert(sizeof(void*) == 8U, "RIFT Android Vulkan HAL proxy is arm64-only");
 static_assert(sizeof(HwModule) == 248U, "Android LP64 hw_module_t ABI mismatch");
 static_assert(offsetof(HwDevice, close) == 112U,
@@ -72,7 +71,6 @@ std::mutex g_mutex;
 HwVulkanDevice g_proxy_device{};
 HwVulkanDevice* g_vendor_device = nullptr;
 void* g_vendor_library = nullptr;
-void* g_libhardware_library = nullptr;
 std::uint32_t g_open_count = 0U;
 void log_error(const char* message) noexcept {
     __android_log_write(ANDROID_LOG_ERROR, kTag, message);
@@ -113,32 +111,6 @@ bool open_vendor_module(const HwModule* module, void* library_handle) noexcept {
                         "opened downstream Android Vulkan HAL device");
     return true;
 }
-bool try_hw_get_module() noexcept {
-    auto get_module = reinterpret_cast<HwGetModule>(
-        dlsym(RTLD_DEFAULT, "hw_get_module"));
-    if (get_module == nullptr) {
-        if (g_libhardware_library == nullptr)
-            g_libhardware_library = dlopen("libhardware.so", RTLD_NOW | RTLD_LOCAL);
-        if (g_libhardware_library != nullptr)
-            get_module = reinterpret_cast<HwGetModule>(
-                dlsym(g_libhardware_library, "hw_get_module"));
-    }
-    if (get_module == nullptr) {
-        const char* error = dlerror();
-        if (error != nullptr)
-            __android_log_print(ANDROID_LOG_WARN, kTag,
-                                "hw_get_module unavailable: %s", error);
-        return false;
-    }
-    const HwModule* module = nullptr;
-    const int result = get_module("vulkan", &module);
-    if (result != 0 || !valid_module(module)) {
-        __android_log_print(ANDROID_LOG_WARN, kTag,
-                            "hw_get_module(vulkan) failed: result=%d", result);
-        return false;
-    }
-    return open_vendor_module(module, nullptr);
-}
 void append_candidate(std::vector<std::string>& candidates,
                       const std::string& candidate) {
     if (candidate.empty()) return;
@@ -156,15 +128,15 @@ bool try_direct_vendor_module() {
         const int length = __system_property_get(property, value.data());
         if (length <= 0) continue;
         const std::string filename = "vulkan." + std::string(value.data()) + ".so";
-        append_candidate(candidates, filename);
         append_candidate(candidates, "/vendor/lib64/hw/" + filename);
         append_candidate(candidates, "/odm/lib64/hw/" + filename);
+        append_candidate(candidates, filename);
     }
-    append_candidate(candidates, "vulkan.adreno.so");
     append_candidate(candidates, "/vendor/lib64/hw/vulkan.adreno.so");
     append_candidate(candidates, "/vendor/lib64/hw/vulkan.qcom.so");
     append_candidate(candidates, "/odm/lib64/hw/vulkan.adreno.so");
     append_candidate(candidates, "/system/vendor/lib64/hw/vulkan.adreno.so");
+    append_candidate(candidates, "vulkan.adreno.so");
     for (const std::string& path : candidates) {
         (void)dlerror();
         void* library = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
@@ -178,6 +150,11 @@ bool try_direct_vendor_module() {
         }
         const auto* module = reinterpret_cast<const HwModule*>(
             dlsym(library, "HMI"));
+        if (module == &::HMI.common) {
+            log_error("vendor HAL lookup resolved back to RIFT; rejected recursive proxy load");
+            (void)dlclose(library);
+            continue;
+        }
         if (open_vendor_module(module, library)) {
             __android_log_print(ANDROID_LOG_INFO, kTag,
                                 "vendor HAL resolved from %s", path.c_str());
@@ -188,9 +165,11 @@ bool try_direct_vendor_module() {
 }
 bool ensure_vendor_device_locked() {
     if (g_vendor_device != nullptr) return true;
-    if (try_hw_get_module()) return true;
+    // Do not call hw_get_module("vulkan") here: libadrenotools hooks the
+    // system loader's vendor-HAL lookup and may resolve it back to this HMI.
+    // Direct dlopen runs in the driver namespace created by libadrenotools.
     if (try_direct_vendor_module()) return true;
-    log_error("no accessible Qualcomm Android Vulkan HAL; GPU enumeration unavailable");
+    log_error("Qualcomm Vulkan HAL could not be opened from the RIFT driver namespace");
     return false;
 }
 HwVulkanDevice* get_vendor_device() noexcept {
