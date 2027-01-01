@@ -39,6 +39,7 @@ add_library(rift_core STATIC
  src/ir/cfg_passes.cpp
  src/platform/kgsl_probe.cpp
  src/platform/kgsl_memory.cpp
+ src/platform/kgsl_context.cpp
  src/runtime/execution_graph.cpp
 )
 add_library(RIFT::Core ALIAS rift_core)
@@ -89,6 +90,7 @@ if(RIFT_BUILD_TESTS AND NOT ANDROID)
   tests/test_ring_buffer.cpp
   tests/test_kgsl_probe.cpp
   tests/test_kgsl_memory.cpp
+  tests/test_kgsl_context.cpp
   tests/test_spirv.cpp
   tests/test_vulkan_probe_shader.cpp
   tests/test_spirv_lower.cpp
