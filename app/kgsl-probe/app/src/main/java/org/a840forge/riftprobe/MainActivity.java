@@ -166,14 +166,14 @@ public final class MainActivity extends Activity {
                             ? nativeVulkanComputeProbeJson()
                             : nativeRiftCompilerProbeJson();
             } catch (Throwable error) {
-                report = "{\\"schema\\":\\"rift-probe-java-error\\","
-                        + "\\"message\\":\\"" + error.getClass().getSimpleName() + "\\"}";
+                report = "{\"schema\":\"rift-probe-java-error\","
+                        + "\"message\":\"" + error.getClass().getSimpleName() + "\"}";
             }
             final String completedReport = report;
             runOnUiThread(() -> {
                 showReport(completedReport);
                 probeRunning = false;
-                if (mode != 0 && completedReport.contains("\\"cleanup_deferred\\":true")) {
+                if (mode != 0 && completedReport.contains("\"cleanup_deferred\":true")) {
                     reportView.append("\n\nمنابع Vulkan آزادسازی نشده‌اند؛ برنامه را ببند و دوباره باز کن.");
                     lastReport = reportView.getText().toString();
                     reportScroll.post(() -> reportScroll.fullScroll(View.FOCUS_DOWN));
