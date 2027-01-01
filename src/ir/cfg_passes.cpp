@@ -286,6 +286,7 @@ bool simplify_algebraic_identity(
         }
         break;
     }
+    case Opcode::logical_not:
     case Opcode::parameter_u32:
     case Opcode::parameter_bool:
     case Opcode::constant_u32:
