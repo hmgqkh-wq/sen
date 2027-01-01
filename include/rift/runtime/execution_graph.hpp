@@ -13,7 +13,16 @@ inline constexpr ExecutionNodeId kInvalidExecutionNode = UINT32_MAX;
 enum class MemoryDomain : std::uint8_t {
     host = 1U,
     vulkan_device = 2U,
-    shared = 3U,
+};
+
+// Describes the backing contract of one logical resource, not the agent
+// currently accessing it. Mirrored resources have distinct host/device
+// backing and require an explicit transfer when ownership crosses domains.
+enum class ResourceMemoryModel : std::uint8_t {
+    host_only = 1U,
+    device_only = 2U,
+    imported_shared = 3U,
+    mirrored = 4U,
 };
 
 enum class ExecutionNodeKind : std::uint8_t {
@@ -30,12 +39,20 @@ enum class ResourceAccessMode : std::uint8_t {
     read_write = 3U,
 };
 
+struct ExecutionResource final {
+    std::uint64_t id{0U};
+    std::uint64_t size_bytes{0U};
+    ResourceMemoryModel memory_model{ResourceMemoryModel::device_only};
+};
+
 struct ResourceAccess final {
     std::uint64_t resource_id{0U};
     std::uint64_t offset_bytes{0U};
     std::uint64_t size_bytes{0U};
     ResourceAccessMode mode{ResourceAccessMode::read};
-    MemoryDomain domain{MemoryDomain::host};
+    // The execution agent performing this access. Sharing is described by
+    // ExecutionResource::memory_model, never by this field.
+    MemoryDomain domain{MemoryDomain::vulkan_device};
 };
 
 struct ExecutionNode final {
@@ -47,6 +64,7 @@ struct ExecutionNode final {
 };
 
 struct ExecutionGraph final {
+    std::vector<ExecutionResource> resources;
     std::vector<ExecutionNode> nodes;
 };
 
@@ -77,6 +95,7 @@ enum class GraphCompileStatus : std::uint8_t {
 
 struct GraphCompileLimits final {
     std::size_t max_nodes{16384U};
+    std::size_t max_resources{65536U};
     std::size_t max_resource_accesses{65536U};
     std::size_t max_edges{262144U};
     std::size_t max_hazard_comparisons{2000000U};
@@ -93,10 +112,12 @@ struct GraphCompileResult final {
     std::vector<std::vector<ExecutionNodeId>> parallel_waves;
 };
 
-// Compiles a deterministic dependency DAG. Conflicting accesses are
-// serialized in graph insertion order; non-overlapping ranges and read/read
-// pairs remain independent. Host/GPU writes are marked for visibility
-// synchronization and, where memory is not shared, an explicit transfer.
+// Compiles a deterministic dependency DAG. Every accessed resource must be
+// declared with a nonzero allocation size, and each byte range must be in
+// bounds. Conflicting accesses are serialized in graph insertion order;
+// non-overlapping ranges and read/read pairs remain independent. Cross-domain
+// accesses to imported shared memory need visibility synchronization, while
+// mirrored host/device backing additionally requires an explicit transfer.
 [[nodiscard]] GraphCompileResult compile_execution_graph(
     const ExecutionGraph& graph,
     const GraphCompileLimits& limits = {});

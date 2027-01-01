@@ -17,7 +17,8 @@ struct AccessRef final {
     std::uint64_t begin{0U};
     std::uint64_t end{0U};
     ResourceAccessMode mode{ResourceAccessMode::read};
-    MemoryDomain domain{MemoryDomain::host};
+    MemoryDomain domain{MemoryDomain::vulkan_device};
+    ResourceMemoryModel memory_model{ResourceMemoryModel::device_only};
 };
 
 [[nodiscard]] bool valid_node_kind(const ExecutionNodeKind kind) noexcept {
@@ -33,11 +34,33 @@ struct AccessRef final {
 }
 
 [[nodiscard]] bool valid_domain(const MemoryDomain domain) noexcept {
-    switch (domain) {
-        case MemoryDomain::host:
-        case MemoryDomain::vulkan_device:
-        case MemoryDomain::shared:
+    return domain == MemoryDomain::host ||
+           domain == MemoryDomain::vulkan_device;
+}
+
+[[nodiscard]] bool valid_memory_model(
+    const ResourceMemoryModel model) noexcept {
+    switch (model) {
+        case ResourceMemoryModel::host_only:
+        case ResourceMemoryModel::device_only:
+        case ResourceMemoryModel::imported_shared:
+        case ResourceMemoryModel::mirrored:
             return true;
+    }
+    return false;
+}
+
+[[nodiscard]] bool domain_is_allowed(
+    const ResourceMemoryModel model,
+    const MemoryDomain domain) noexcept {
+    switch (model) {
+        case ResourceMemoryModel::host_only:
+            return domain == MemoryDomain::host;
+        case ResourceMemoryModel::device_only:
+            return domain == MemoryDomain::vulkan_device;
+        case ResourceMemoryModel::imported_shared:
+        case ResourceMemoryModel::mirrored:
+            return valid_domain(domain);
     }
     return false;
 }
@@ -77,11 +100,10 @@ struct AccessRef final {
 }
 
 [[nodiscard]] bool needs_transfer(
+    const ResourceMemoryModel model,
     const MemoryDomain earlier,
     const MemoryDomain later) noexcept {
-    return earlier != later &&
-           earlier != MemoryDomain::shared &&
-           later != MemoryDomain::shared;
+    return earlier != later && model == ResourceMemoryModel::mirrored;
 }
 
 }  // namespace
@@ -93,10 +115,24 @@ GraphCompileResult compile_execution_graph(
     result.status = GraphCompileStatus::invalid_node;
 
     const std::size_t node_count = graph.nodes.size();
-    if (node_count > limits.max_nodes) {
+    if (node_count > limits.max_nodes ||
+        graph.resources.size() > limits.max_resources) {
         result.status = GraphCompileStatus::resource_limit_exceeded;
-        result.diagnostic = "execution graph exceeds the configured node limit";
+        result.diagnostic = "execution graph exceeds the configured node or resource limit";
         return result;
+    }
+
+    std::unordered_map<std::uint64_t, ExecutionResource> resources_by_id;
+    resources_by_id.reserve(graph.resources.size());
+    for (const ExecutionResource& resource : graph.resources) {
+        if (resource.id == 0U || resource.size_bytes == 0U ||
+            !valid_memory_model(resource.memory_model) ||
+            !resources_by_id.emplace(resource.id, resource).second) {
+            result.status = GraphCompileStatus::invalid_resource_access;
+            result.diagnostic =
+                "resource declaration has an invalid ID, size, memory model, or duplicate ID";
+            return result;
+        }
     }
 
     std::unordered_map<ExecutionNodeId, std::size_t> node_indices;
@@ -110,12 +146,12 @@ GraphCompileResult compile_execution_graph(
         if (node.id == kInvalidExecutionNode || !valid_node_kind(node.kind) ||
             !node_indices.emplace(node.id, index).second) {
             result.status = GraphCompileStatus::invalid_node;
-            result.diagnostic = "execution node has an invalid ID, command kind, or duplicate ID";
+            result.diagnostic =
+                "execution node has an invalid ID, command kind, or duplicate ID";
             return result;
         }
-        if (node.resources.size() >
-            limits.max_resource_accesses -
-                std::min(access_count, limits.max_resource_accesses)) {
+        if (access_count > limits.max_resource_accesses ||
+            node.resources.size() > limits.max_resource_accesses - access_count) {
             result.status = GraphCompileStatus::resource_limit_exceeded;
             result.diagnostic = "execution graph exceeds the resource-access limit";
             return result;
@@ -123,18 +159,29 @@ GraphCompileResult compile_execution_graph(
         access_count += node.resources.size();
 
         for (const ResourceAccess& access : node.resources) {
-            if (access.resource_id == 0U || access.size_bytes == 0U ||
-                !valid_access_mode(access.mode) || !valid_domain(access.domain) ||
-                access.offset_bytes >
-                    std::numeric_limits<std::uint64_t>::max() - access.size_bytes) {
+            const auto resource_it = resources_by_id.find(access.resource_id);
+            if (resource_it == resources_by_id.end() || access.size_bytes == 0U ||
+                !valid_access_mode(access.mode) || !valid_domain(access.domain)) {
                 result.status = GraphCompileStatus::invalid_resource_access;
-                result.diagnostic = "resource access has invalid identity, range, mode, or memory domain";
+                result.diagnostic =
+                    "resource access references an undeclared resource or has invalid identity, range, mode, or domain";
                 return result;
             }
+
+            const ExecutionResource& resource = resource_it->second;
+            if (access.offset_bytes > resource.size_bytes ||
+                access.size_bytes > resource.size_bytes - access.offset_bytes ||
+                !domain_is_allowed(resource.memory_model, access.domain)) {
+                result.status = GraphCompileStatus::invalid_resource_access;
+                result.diagnostic =
+                    "resource access exceeds its allocation or violates its memory-domain contract";
+                return result;
+            }
+
             accesses_by_resource[access.resource_id].push_back(
                 {index, access.offset_bytes,
                  access.offset_bytes + access.size_bytes,
-                 access.mode, access.domain});
+                 access.mode, access.domain, resource.memory_model});
         }
     }
 
@@ -171,12 +218,14 @@ GraphCompileResult compile_execution_graph(
             if (found == node_indices.end() || dependency == node.id ||
                 !seen.insert(dependency).second) {
                 result.status = GraphCompileStatus::unknown_dependency;
-                result.diagnostic = "node dependency is missing, self-referential, or duplicated";
+                result.diagnostic =
+                    "node dependency is missing, self-referential, or duplicated";
                 return result;
             }
             if (!add_edge(found->second, index, dependency_explicit, false)) {
                 result.status = GraphCompileStatus::resource_limit_exceeded;
-                result.diagnostic = "execution graph exceeds the configured edge limit";
+                result.diagnostic =
+                    "execution graph exceeds the configured edge limit";
                 return result;
             }
         }
@@ -209,7 +258,8 @@ GraphCompileResult compile_execution_graph(
             for (const AccessRef& previous : candidates) {
                 if (hazard_comparisons >= limits.max_hazard_comparisons) {
                     result.status = GraphCompileStatus::resource_limit_exceeded;
-                    result.diagnostic = "execution graph exceeds the hazard-comparison limit";
+                    result.diagnostic =
+                        "execution graph exceeds the hazard-comparison limit";
                     return result;
                 }
                 ++hazard_comparisons;
@@ -233,9 +283,11 @@ GraphCompileResult compile_execution_graph(
                          : dependency_none);
                 if (!add_edge(earlier.node_index, later.node_index,
                               combined_reason,
-                              needs_transfer(earlier.domain, later.domain))) {
+                              needs_transfer(earlier.memory_model,
+                                             earlier.domain, later.domain))) {
                     result.status = GraphCompileStatus::resource_limit_exceeded;
-                    result.diagnostic = "execution graph exceeds the configured edge limit";
+                    result.diagnostic =
+                        "execution graph exceeds the configured edge limit";
                     return result;
                 }
             }
@@ -279,7 +331,8 @@ GraphCompileResult compile_execution_graph(
             for (const std::size_t next : successors[index]) {
                 if (indegree[next] == 0U) {
                     result.status = GraphCompileStatus::cycle_detected;
-                    result.diagnostic = "internal dependency accounting underflow";
+                    result.diagnostic =
+                        "internal dependency accounting underflow";
                     result.topological_order.clear();
                     result.parallel_waves.clear();
                     return result;
@@ -288,15 +341,14 @@ GraphCompileResult compile_execution_graph(
                 if (indegree[next] == 0U) next_wave.push_back(next);
             }
         }
-        // Every node becomes ready exactly once, on its final incoming edge.
-        // Sorting keeps results deterministic without rescanning all visited nodes.
         std::sort(next_wave.begin(), next_wave.end());
         ready = std::move(next_wave);
     }
 
     if (visited != node_count) {
         result.status = GraphCompileStatus::cycle_detected;
-        result.diagnostic = "explicit and resource dependencies form a cycle";
+        result.diagnostic =
+            "explicit and resource dependencies form a cycle";
         result.topological_order.clear();
         result.parallel_waves.clear();
         return result;

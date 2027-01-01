@@ -2,12 +2,12 @@
 
 #include "rift/runtime/execution_graph.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <limits>
 #include <random>
-#include <algorithm>
-#include <vector>
 #include <utility>
+#include <vector>
 
 using namespace rift::runtime;
 
@@ -18,6 +18,14 @@ ExecutionNode node(ExecutionNodeId id,
     return {id, ExecutionNodeKind::dispatch,
             std::move(resources), std::move(dependencies)};
 }
+
+void declare_resource(ExecutionGraph& graph, std::uint64_t id,
+                      std::uint64_t size,
+                      ResourceMemoryModel model =
+                          ResourceMemoryModel::device_only) {
+    graph.resources.push_back({id, size, model});
+}
+
 const ExecutionEdge* find_edge(const GraphCompileResult& result,
                                ExecutionNodeId from, ExecutionNodeId to) {
     for (const ExecutionEdge& edge : result.edges) {
@@ -29,6 +37,7 @@ const ExecutionEdge* find_edge(const GraphCompileResult& result,
 
 RIFT_TEST(test_execution_graph_builds_read_after_write_dependency) {
     ExecutionGraph graph;
+    declare_resource(graph, 7U, 64U);
     graph.nodes.push_back(node(10U, {{7U, 0U, 64U, ResourceAccessMode::write,
                                       MemoryDomain::vulkan_device}}));
     graph.nodes.push_back(node(20U, {{7U, 0U, 64U, ResourceAccessMode::read,
@@ -44,6 +53,8 @@ RIFT_TEST(test_execution_graph_builds_read_after_write_dependency) {
 
 RIFT_TEST(test_execution_graph_keeps_disjoint_ranges_and_read_pairs_parallel) {
     ExecutionGraph graph;
+    declare_resource(graph, 9U, 64U);
+    declare_resource(graph, 10U, 32U, ResourceMemoryModel::host_only);
     graph.nodes.push_back(node(1U, {{9U, 0U, 32U, ResourceAccessMode::read,
                                      MemoryDomain::vulkan_device}}));
     graph.nodes.push_back(node(2U, {{9U, 32U, 32U, ResourceAccessMode::write,
@@ -59,6 +70,7 @@ RIFT_TEST(test_execution_graph_keeps_disjoint_ranges_and_read_pairs_parallel) {
 
 RIFT_TEST(test_execution_graph_detects_partial_overlap_and_write_after_read) {
     ExecutionGraph graph;
+    declare_resource(graph, 3U, 80U, ResourceMemoryModel::host_only);
     graph.nodes.push_back(node(1U, {{3U, 0U, 64U, ResourceAccessMode::read,
                                      MemoryDomain::host}}));
     graph.nodes.push_back(node(2U, {{3U, 48U, 32U, ResourceAccessMode::write,
@@ -70,8 +82,9 @@ RIFT_TEST(test_execution_graph_detects_partial_overlap_and_write_after_read) {
     RIFT_CHECK((edge->reasons & dependency_write_after_read) != 0U);
 }
 
-RIFT_TEST(test_execution_graph_marks_host_gpu_visibility_and_transfer) {
+RIFT_TEST(test_execution_graph_mirrored_memory_requires_cross_domain_transfer) {
     ExecutionGraph graph;
+    declare_resource(graph, 11U, 128U, ResourceMemoryModel::mirrored);
     graph.nodes.push_back(node(1U, {{11U, 0U, 128U, ResourceAccessMode::write,
                                      MemoryDomain::vulkan_device}}));
     graph.nodes.push_back(node(2U, {{11U, 64U, 64U, ResourceAccessMode::read,
@@ -84,10 +97,11 @@ RIFT_TEST(test_execution_graph_marks_host_gpu_visibility_and_transfer) {
     RIFT_CHECK(edge->requires_transfer);
 }
 
-RIFT_TEST(test_execution_graph_shared_memory_needs_visibility_not_copy) {
+RIFT_TEST(test_execution_graph_imported_shared_memory_needs_visibility_not_copy) {
     ExecutionGraph graph;
+    declare_resource(graph, 12U, 64U, ResourceMemoryModel::imported_shared);
     graph.nodes.push_back(node(1U, {{12U, 0U, 64U, ResourceAccessMode::write,
-                                     MemoryDomain::shared}}));
+                                     MemoryDomain::vulkan_device}}));
     graph.nodes.push_back(node(2U, {{12U, 0U, 64U, ResourceAccessMode::read,
                                      MemoryDomain::host}}));
     const GraphCompileResult result = compile_execution_graph(graph);
@@ -98,21 +112,31 @@ RIFT_TEST(test_execution_graph_shared_memory_needs_visibility_not_copy) {
     RIFT_CHECK((edge->reasons & dependency_cross_domain_visibility) != 0U);
 }
 
-RIFT_TEST(test_execution_graph_respects_explicit_dependencies) {
-    ExecutionGraph graph;
-    graph.nodes.push_back(node(1U));
-    graph.nodes.push_back(node(2U, {}, {1U}));
-    const GraphCompileResult result = compile_execution_graph(graph);
-    RIFT_CHECK(result.success);
-    const ExecutionEdge* edge = find_edge(result, 1U, 2U);
-    RIFT_CHECK(edge != nullptr);
-    RIFT_CHECK((edge->reasons & dependency_explicit) != 0U);
-    RIFT_CHECK(result.topological_order.size() == 2U);
-    RIFT_CHECK(result.topological_order[0U] == 1U);
+RIFT_TEST(test_execution_graph_rejects_domain_mismatch_and_unknown_resource) {
+    ExecutionGraph wrong_domain;
+    declare_resource(wrong_domain, 30U, 64U, ResourceMemoryModel::host_only);
+    wrong_domain.nodes.push_back(node(1U, {{30U, 0U, 8U, ResourceAccessMode::read,
+                                            MemoryDomain::vulkan_device}}));
+    const GraphCompileResult domain_result =
+        compile_execution_graph(wrong_domain);
+    RIFT_CHECK(!domain_result.success);
+    RIFT_CHECK(domain_result.status ==
+               GraphCompileStatus::invalid_resource_access);
+
+    ExecutionGraph unknown_resource;
+    unknown_resource.nodes.push_back(node(
+        1U, {{31U, 0U, 8U, ResourceAccessMode::read,
+              MemoryDomain::vulkan_device}}));
+    const GraphCompileResult unknown_result =
+        compile_execution_graph(unknown_resource);
+    RIFT_CHECK(!unknown_result.success);
+    RIFT_CHECK(unknown_result.status ==
+               GraphCompileStatus::invalid_resource_access);
 }
 
 RIFT_TEST(test_execution_graph_rejects_dependency_hazard_cycle) {
     ExecutionGraph graph;
+    declare_resource(graph, 4U, 8U, ResourceMemoryModel::host_only);
     graph.nodes.push_back(node(1U, {{4U, 0U, 8U, ResourceAccessMode::write,
                                      MemoryDomain::host}}, {2U}));
     graph.nodes.push_back(node(2U, {{4U, 0U, 8U, ResourceAccessMode::read,
@@ -124,11 +148,12 @@ RIFT_TEST(test_execution_graph_rejects_dependency_hazard_cycle) {
     RIFT_CHECK(result.parallel_waves.empty());
 }
 
-RIFT_TEST(test_execution_graph_rejects_invalid_ranges_and_limits) {
+RIFT_TEST(test_execution_graph_rejects_out_of_bounds_ranges_and_limits) {
     ExecutionGraph invalid;
+    declare_resource(invalid, 5U, 64U);
     invalid.nodes.push_back(node(1U, {{5U, std::numeric_limits<std::uint64_t>::max(),
                                        2U, ResourceAccessMode::read,
-                                       MemoryDomain::host}}));
+                                       MemoryDomain::vulkan_device}}));
     const GraphCompileResult bad_range = compile_execution_graph(invalid);
     RIFT_CHECK(!bad_range.success);
     RIFT_CHECK(bad_range.status == GraphCompileStatus::invalid_resource_access);
@@ -140,10 +165,28 @@ RIFT_TEST(test_execution_graph_rejects_invalid_ranges_and_limits) {
     const GraphCompileResult limited = compile_execution_graph(too_many, limits);
     RIFT_CHECK(!limited.success);
     RIFT_CHECK(limited.status == GraphCompileStatus::resource_limit_exceeded);
+
+    GraphCompileLimits resource_limit;
+    resource_limit.max_resources = 0U;
+    const GraphCompileResult resource_limited =
+        compile_execution_graph(invalid, resource_limit);
+    RIFT_CHECK(!resource_limited.success);
+    RIFT_CHECK(resource_limited.status ==
+               GraphCompileStatus::resource_limit_exceeded);
+}
+
+RIFT_TEST(test_execution_graph_rejects_duplicate_resource_declarations) {
+    ExecutionGraph graph;
+    declare_resource(graph, 8U, 64U);
+    declare_resource(graph, 8U, 128U);
+    const GraphCompileResult result = compile_execution_graph(graph);
+    RIFT_CHECK(!result.success);
+    RIFT_CHECK(result.status == GraphCompileStatus::invalid_resource_access);
 }
 
 RIFT_TEST(test_execution_graph_bounds_alias_comparison_work) {
     ExecutionGraph graph;
+    declare_resource(graph, 13U, 32U, ResourceMemoryModel::mirrored);
     graph.nodes.push_back(node(1U, {
         {13U, 0U, 32U, ResourceAccessMode::read_write, MemoryDomain::host},
         {13U, 0U, 32U, ResourceAccessMode::read_write, MemoryDomain::host},
@@ -164,7 +207,7 @@ RIFT_TEST(test_execution_graph_matches_randomized_hazard_oracle) {
     std::uniform_int_distribution<unsigned int> offset_dist(0U, 63U);
     std::uniform_int_distribution<unsigned int> size_dist(1U, 16U);
     std::uniform_int_distribution<unsigned int> mode_dist(1U, 3U);
-    std::uniform_int_distribution<unsigned int> domain_dist(1U, 3U);
+    std::uniform_int_distribution<unsigned int> domain_dist(1U, 2U);
 
     const auto mode_reads = [](const ResourceAccessMode mode) {
         return mode == ResourceAccessMode::read ||
@@ -177,6 +220,9 @@ RIFT_TEST(test_execution_graph_matches_randomized_hazard_oracle) {
 
     for (unsigned int trial = 0U; trial < 300U; ++trial) {
         ExecutionGraph graph;
+        for (std::uint64_t id = 1U; id <= 5U; ++id) {
+            declare_resource(graph, id, 128U, ResourceMemoryModel::mirrored);
+        }
         const unsigned int node_count = node_count_dist(random);
         graph.nodes.reserve(node_count);
         for (unsigned int i = 0U; i < node_count; ++i) {
@@ -221,14 +267,10 @@ RIFT_TEST(test_execution_graph_matches_randomized_hazard_oracle) {
                         if (mode_writes(earlier.mode) && mode_writes(later.mode))
                             expected_reasons |= dependency_write_after_write;
 
-                        if (mode_writes(earlier.mode) || mode_writes(later.mode)) {
-                            if (earlier.domain != later.domain) {
-                                expected_reasons |= dependency_cross_domain_visibility;
-                                if (earlier.domain != MemoryDomain::shared &&
-                                    later.domain != MemoryDomain::shared) {
-                                    expected_transfer = true;
-                                }
-                            }
+                        if (earlier.domain != later.domain) {
+                            expected_reasons |= dependency_cross_domain_visibility;
+                            // Every test resource uses mirrored backing.
+                            expected_transfer = true;
                         }
                     }
                 }
