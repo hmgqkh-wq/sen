@@ -31,7 +31,8 @@ enum class KgslSubmissionStatus : std::uint8_t {
     invalid_argument,
     unsupported_ioctl,
     timeout,
-    system_error
+    system_error,
+    context_faulted
 };
 
 struct KgslSubmissionResult final {
@@ -40,8 +41,12 @@ struct KgslSubmissionResult final {
     std::uint32_t timestamp{0U};
     KgslSubmissionMechanism mechanism{KgslSubmissionMechanism::none};
 
+    // EPROTO on the OnePlus KGSL kernel means the command was queued but
+    // the context had previously faulted. It is accepted for lifetime and
+    // timestamp tracking, although the output workload may be skipped.
     [[nodiscard]] explicit operator bool() const noexcept {
-        return status == KgslSubmissionStatus::success;
+        return status == KgslSubmissionStatus::success ||
+               status == KgslSubmissionStatus::context_faulted;
     }
 };
 
