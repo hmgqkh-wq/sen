@@ -42,6 +42,7 @@ RIFT_TEST(test_adreno_type7_cp_nop_emission) {
     std::size_t written = 99U;
     RIFT_CHECK(emit_adreno_type7_cp_nop(packet, written));
     RIFT_CHECK(written == 2U);
+    RIFT_CHECK(packet[0] == 0x70100001U);
     RIFT_CHECK(validate_adreno_type7_header(packet[0]));
     RIFT_CHECK(packet[1] == 0U);
 
