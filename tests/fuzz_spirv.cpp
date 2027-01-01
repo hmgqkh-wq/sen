@@ -4,6 +4,7 @@
 #include "rift/spirv/emit_cfg.hpp"
 #include "rift/spirv/compile_cfg.hpp"
 #include "rift/ir/cfg_passes.hpp"
+#include "rift/ir/uniformity.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -65,6 +66,47 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
                              function_name.data());
                 std::abort();
             }
+
+            const auto exercise_uniformity = [&lowered](
+                const std::vector<rift::ir::Uniformity>& seeds) {
+                const auto analysis =
+                    rift::ir::analyze_uniformity(lowered.function, seeds);
+                if (!analysis.valid ||
+                    analysis.blocks.size() != lowered.function.blocks.size()) {
+                    std::fprintf(stderr, "uniformity analysis failed for a verified CFG\\n");
+                    for (const rift::ir::CfgDiagnostic& diagnostic : analysis.diagnostics) {
+                        std::fprintf(stderr, "  block=%u instruction=%zu: %s\\n",
+                                     diagnostic.block_id, diagnostic.instruction_index,
+                                     diagnostic.message.c_str());
+                    }
+                    std::abort();
+                }
+                std::size_t expected_values = 0U;
+                for (const rift::ir::BasicBlock& block : lowered.function.blocks)
+                    expected_values += block.phis.size() + block.instructions.size();
+                if (analysis.values.size() != expected_values) {
+                    std::fprintf(stderr, "uniformity analysis returned an incomplete value map\\n");
+                    std::abort();
+                }
+            };
+            const std::size_t parameter_count = lowered.function.parameters.size();
+            exercise_uniformity(std::vector<rift::ir::Uniformity>(
+                parameter_count, rift::ir::Uniformity::uniform));
+            exercise_uniformity(std::vector<rift::ir::Uniformity>(
+                parameter_count, rift::ir::Uniformity::divergent));
+            exercise_uniformity(std::vector<rift::ir::Uniformity>(
+                parameter_count, rift::ir::Uniformity::unknown));
+            std::vector<rift::ir::Uniformity> mixed_seeds;
+            mixed_seeds.reserve(parameter_count);
+            for (std::size_t index = 0U; index < parameter_count; ++index) {
+                const std::uint8_t sample = size == 0U ? 0U : data[index % size];
+                switch (sample % 3U) {
+                case 0U: mixed_seeds.push_back(rift::ir::Uniformity::uniform); break;
+                case 1U: mixed_seeds.push_back(rift::ir::Uniformity::divergent); break;
+                default: mixed_seeds.push_back(rift::ir::Uniformity::unknown); break;
+                }
+            }
+            exercise_uniformity(mixed_seeds);
 
             const auto emitted = rift::spirv::emit_cfg_module(lowered.function);
             if (!emitted.success || emitted.words.empty()) {

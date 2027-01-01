@@ -117,12 +117,13 @@ if(RIFT_BUILD_FUZZERS AND NOT ANDROID)
 
  # Keep the production RIFT::Core uninstrumented. Build a dedicated copy of
  # the in-tree IR/CFG implementation so libFuzzer can guide mutations through
- # verify_cfg and CFG DCE as well as through the SPIR-V adapter.
+ # verify_cfg, CFG DCE and uniformity analysis as well as through the SPIR-V adapter.
  add_library(rift_core_fuzz STATIC
   src/ir/ir.cpp
   src/ir/passes.cpp
   src/ir/cfg.cpp
   src/ir/cfg_passes.cpp
+  src/ir/uniformity.cpp
  )
  target_include_directories(rift_core_fuzz PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
