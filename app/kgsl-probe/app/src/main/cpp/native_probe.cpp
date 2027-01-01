@@ -226,7 +226,7 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
     char report[6144]{};
     const int written = std::snprintf(
         report, sizeof(report),
-        "{\"schema\":\"rift-kgsl-feasibility-v8\","
+        "{\"schema\":\"rift-kgsl-feasibility-v9\","
         "\"device_hint\":\"Adreno 840 / OnePlus 15\","
         "\"kgsl\":{"
             "\"node\":\"/dev/kgsl-3d0\","
@@ -330,8 +330,9 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
             "\"command_buffer_sync_succeeded\":%s,"
             "\"command_buffer_sync_errno\":%d,"
             "\"gpu_command_submit_attempted\":%s,"
-            "\"gpu_command_submit_succeeded\":%s,"
+            "\"gpu_command_submit_accepted\":%s,"
             "\"gpu_command_submit_status\":%u,"
+            "\"gpu_command_context_faulted\":%s,"
             "\"gpu_command_submit_errno\":%d,"
             "\"gpu_command_timestamp\":%u,"
             "\"gpu_command_submit_mechanism\":%u,"
@@ -441,6 +442,8 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
         json_bool(runtime_command_submit_attempted),
         json_bool(static_cast<bool>(runtime_command_submit)),
         static_cast<unsigned int>(runtime_command_submit.status),
+        json_bool(runtime_command_submit.status ==
+                  rift::platform::KgslSubmissionStatus::context_faulted),
         runtime_command_submit.system_error,
         static_cast<unsigned int>(runtime_command_submit.timestamp),
         static_cast<unsigned int>(runtime_command_submit.mechanism),
@@ -455,7 +458,7 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
 
     if (written < 0 || static_cast<std::size_t>(written) >= sizeof(report)) {
         return env->NewStringUTF(
-            "{\"schema\":\"rift-kgsl-feasibility-v8\","
+            "{\"schema\":\"rift-kgsl-feasibility-v9\","
             "\"error\":\"report_format_failed\"}");
     }
     return env->NewStringUTF(report);
