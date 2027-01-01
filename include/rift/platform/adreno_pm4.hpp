@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -81,6 +82,50 @@ inline constexpr std::uint32_t kAdreno840ChipId = 0x44050A31U;
 // Strict offline validator for Type-4 compute-context register writes only.
 // This does not certify register values, shader ABI, or a runnable dispatch.
 [[nodiscard]] bool validate_adreno840_type4_compute_register_stream(
+    std::span<const std::uint32_t> stream,
+    std::uint32_t chip_id) noexcept;
+
+
+inline constexpr std::uint32_t kAdrenoCpExecCsOpcode = 0x33U;
+
+struct Adreno840ComputeRegisterWrite final {
+    std::uint32_t register_offset{0U};
+    std::uint32_t value{0U};
+};
+
+struct Adreno840ComputeGeometryPlan final {
+    std::uint32_t dimension{0U};
+    std::array<std::uint32_t, 3U> local_size{1U, 1U, 1U};
+    std::array<std::uint32_t, 3U> workgroup_count{1U, 1U, 1U};
+    std::array<std::uint32_t, 3U> global_size{1U, 1U, 1U};
+    // NDRange[0..7] plus kernel-group X/Y/Z.
+    std::array<Adreno840ComputeRegisterWrite, 11U> register_writes{};
+    // CP_EXEC_CS payload: reserved zero followed by workgroup counts X/Y/Z.
+    std::array<std::uint32_t, 4U> cp_exec_cs_payload{};
+};
+
+// Builds only the NDRange/workgroup geometry required immediately around
+// CP_EXEC_CS. It does not load a shader, descriptors, UAVs, or scratch memory.
+[[nodiscard]] bool make_adreno840_compute_geometry_plan(
+    std::uint32_t chip_id,
+    std::uint32_t dimension,
+    const std::array<std::uint32_t, 3U>& local_size,
+    const std::array<std::uint32_t, 3U>& workgroup_count,
+    Adreno840ComputeGeometryPlan& output) noexcept;
+
+[[nodiscard]] bool validate_adreno840_compute_geometry_plan(
+    const Adreno840ComputeGeometryPlan& plan,
+    std::uint32_t chip_id) noexcept;
+
+// Emits 11 bounded Type-4 context-register writes plus CP_EXEC_CS.
+// The result is a geometry-only fragment, NOT a submit-ready compute IB.
+[[nodiscard]] bool emit_adreno840_compute_geometry_fragment(
+    std::span<std::uint32_t> destination,
+    std::size_t& written_dwords,
+    std::uint32_t chip_id,
+    const Adreno840ComputeGeometryPlan& plan) noexcept;
+
+[[nodiscard]] bool validate_adreno840_compute_geometry_fragment(
     std::span<const std::uint32_t> stream,
     std::uint32_t chip_id) noexcept;
 

@@ -338,6 +338,235 @@ bool emit_adreno_type7_cp_mem_write(
     return true;
 }
 
+
+namespace {
+
+constexpr std::uint32_t kA840CsNdrange0 = 0x0A9D4U;
+constexpr std::uint32_t kA840CsNdrange7 = 0x0A9DFU;
+constexpr std::uint32_t kA840CsKernelGroupX = 0x0A9DCU;
+constexpr std::uint32_t kA840NdrangeKernelDimMask = 0x00000003U;
+constexpr std::uint32_t kA840NdrangeLocalXShift = 2U;
+constexpr std::uint32_t kA840NdrangeLocalYShift = 12U;
+constexpr std::uint32_t kA840NdrangeLocalZShift = 22U;
+constexpr std::uint32_t kA840NdrangeLocalMask = 0x3FFU;
+constexpr std::size_t kA840GeometryRegisterCount = 11U;
+constexpr std::size_t kA840GeometryFragmentDwords =
+    kA840GeometryRegisterCount * 2U + 5U;
+
+constexpr std::uint32_t encode_local_size_minus_one(
+    const std::array<std::uint32_t, 3U>& local) noexcept {
+    return ((local[0] - 1U) << kA840NdrangeLocalXShift) |
+        ((local[1] - 1U) << kA840NdrangeLocalYShift) |
+        ((local[2] - 1U) << kA840NdrangeLocalZShift);
+}
+
+bool same_geometry_registers(
+    const std::array<Adreno840ComputeRegisterWrite, 11U>& lhs,
+    const std::array<Adreno840ComputeRegisterWrite, 11U>& rhs) noexcept {
+    for (std::size_t i = 0U; i < lhs.size(); ++i) {
+        if (lhs[i].register_offset != rhs[i].register_offset ||
+            lhs[i].value != rhs[i].value) return false;
+    }
+    return true;
+}
+
+} // namespace
+
+bool make_adreno840_compute_geometry_plan(
+    const std::uint32_t chip_id,
+    const std::uint32_t dimension,
+    const std::array<std::uint32_t, 3U>& local_size,
+    const std::array<std::uint32_t, 3U>& workgroup_count,
+    Adreno840ComputeGeometryPlan& output) noexcept {
+    output = {};
+    if (chip_id != kAdreno840ChipId || dimension < 1U || dimension > 3U) {
+        return false;
+    }
+
+    std::uint64_t local_invocations = 1U;
+    std::array<std::uint32_t, 3U> global_size{};
+    for (std::size_t axis = 0U; axis < 3U; ++axis) {
+        if (local_size[axis] == 0U || local_size[axis] > 1024U ||
+            workgroup_count[axis] == 0U) {
+            return false;
+        }
+        if (axis >= dimension &&
+            (local_size[axis] != 1U || workgroup_count[axis] != 1U)) {
+            return false;
+        }
+        local_invocations *= local_size[axis];
+        const std::uint64_t global =
+            static_cast<std::uint64_t>(local_size[axis]) *
+            workgroup_count[axis];
+        if (global == 0U || global > UINT32_MAX) return false;
+        global_size[axis] = static_cast<std::uint32_t>(global);
+    }
+    if (local_invocations > 1024U) return false;
+
+    const std::uint32_t ndrange0 =
+        dimension | encode_local_size_minus_one(local_size);
+    const std::uint32_t ndrange7 =
+        encode_local_size_minus_one(local_size);
+    const std::array<Adreno840ComputeRegisterWrite, 11U> writes{{
+        {kA840CsNdrange0 + 0U, ndrange0},
+        {kA840CsNdrange0 + 1U, global_size[0U]},
+        {kA840CsNdrange0 + 2U, 0U},
+        {kA840CsNdrange0 + 3U, global_size[1U]},
+        {kA840CsNdrange0 + 4U, 0U},
+        {kA840CsNdrange0 + 5U, global_size[2U]},
+        {kA840CsNdrange0 + 6U, 0U},
+        {kA840CsNdrange7, ndrange7},
+        {kA840CsKernelGroupX + 0U, workgroup_count[0U]},
+        {kA840CsKernelGroupX + 1U, workgroup_count[1U]},
+        {kA840CsKernelGroupX + 2U, workgroup_count[2U]}
+    }};
+
+    for (const Adreno840ComputeRegisterWrite& write : writes) {
+        if (!is_adreno840_compute_context_register_write(
+                chip_id, write.register_offset, 1U)) {
+            return false;
+        }
+    }
+
+    output.dimension = dimension;
+    output.local_size = local_size;
+    output.workgroup_count = workgroup_count;
+    output.global_size = global_size;
+    output.register_writes = writes;
+    output.cp_exec_cs_payload = {
+        0U, workgroup_count[0U], workgroup_count[1U], workgroup_count[2U]};
+    return true;
+}
+
+bool validate_adreno840_compute_geometry_plan(
+    const Adreno840ComputeGeometryPlan& plan,
+    const std::uint32_t chip_id) noexcept {
+    Adreno840ComputeGeometryPlan expected{};
+    if (!make_adreno840_compute_geometry_plan(
+            chip_id, plan.dimension, plan.local_size,
+            plan.workgroup_count, expected)) {
+        return false;
+    }
+    return plan.global_size == expected.global_size &&
+        same_geometry_registers(plan.register_writes, expected.register_writes) &&
+        plan.cp_exec_cs_payload == expected.cp_exec_cs_payload;
+}
+
+bool emit_adreno840_compute_geometry_fragment(
+    const std::span<std::uint32_t> destination,
+    std::size_t& written_dwords,
+    const std::uint32_t chip_id,
+    const Adreno840ComputeGeometryPlan& plan) noexcept {
+    written_dwords = 0U;
+    if (!validate_adreno840_compute_geometry_plan(plan, chip_id) ||
+        destination.size() < kA840GeometryFragmentDwords) {
+        return false;
+    }
+
+    std::size_t cursor = 0U;
+    for (const Adreno840ComputeRegisterWrite& write : plan.register_writes) {
+        const std::array<std::uint32_t, 1U> value{write.value};
+        std::size_t packet_dwords = 0U;
+        if (!emit_adreno840_type4_compute_context_register_write(
+                destination.subspan(cursor), packet_dwords,
+                chip_id, write.register_offset, value) ||
+            packet_dwords != 2U) {
+            return false;
+        }
+        cursor += packet_dwords;
+    }
+
+    std::uint32_t exec_header = 0U;
+    if (!make_adreno_type7_header(
+            kAdrenoCpExecCsOpcode, 4U, exec_header)) {
+        return false;
+    }
+    destination[cursor++] = exec_header;
+    for (const std::uint32_t value : plan.cp_exec_cs_payload) {
+        destination[cursor++] = value;
+    }
+    if (cursor != kA840GeometryFragmentDwords) return false;
+    written_dwords = cursor;
+    return true;
+}
+
+bool validate_adreno840_compute_geometry_fragment(
+    const std::span<const std::uint32_t> stream,
+    const std::uint32_t chip_id) noexcept {
+    if (chip_id != kAdreno840ChipId ||
+        stream.size() != kA840GeometryFragmentDwords) {
+        return false;
+    }
+
+    std::array<Adreno840ComputeRegisterWrite, 11U> writes{};
+    std::uint32_t seen = 0U;
+    std::size_t cursor = 0U;
+    for (std::size_t packet = 0U; packet < writes.size(); ++packet) {
+        const std::uint32_t header = stream[cursor];
+        if (!validate_adreno_type4_header(header) ||
+            (header & kType4CountMask) != 1U) {
+            return false;
+        }
+        const std::uint32_t reg =
+            (header >> 8U) & kType4RegisterMask;
+        std::size_t write_index = writes.size();
+        if (reg >= kA840CsNdrange0 &&
+            reg <= kA840CsNdrange0 + 6U) {
+            write_index = static_cast<std::size_t>(reg - kA840CsNdrange0);
+        } else if (reg == kA840CsNdrange7) {
+            write_index = 7U;
+        } else if (reg >= kA840CsKernelGroupX &&
+                   reg <= kA840CsKernelGroupX + 2U) {
+            write_index = 8U + static_cast<std::size_t>(
+                reg - kA840CsKernelGroupX);
+        }
+        if (write_index >= writes.size() ||
+            (seen & (1U << write_index)) != 0U ||
+            !is_adreno840_compute_context_register_write(
+                chip_id, reg, 1U)) {
+            return false;
+        }
+        seen |= 1U << write_index;
+        writes[write_index] = {reg, stream[cursor + 1U]};
+        cursor += 2U;
+    }
+    if (seen != 0x7FFU || cursor + 5U != stream.size()) return false;
+
+    const std::uint32_t exec_header = stream[cursor++];
+    if (!validate_adreno_type7_header(exec_header) ||
+        ((exec_header >> kOpcodeShift) & kOpcodeMask) !=
+            kAdrenoCpExecCsOpcode ||
+        (exec_header & kPayloadCountMask) != 4U) {
+        return false;
+    }
+    std::array<std::uint32_t, 4U> payload{};
+    for (std::uint32_t& word : payload) word = stream[cursor++];
+    if (cursor != stream.size() || payload[0U] != 0U) return false;
+
+    const std::uint32_t ndrange0 = writes[0U].value;
+    const std::uint32_t dimension = ndrange0 & kA840NdrangeKernelDimMask;
+    const std::array<std::uint32_t, 3U> local_size{
+        ((ndrange0 >> kA840NdrangeLocalXShift) & kA840NdrangeLocalMask) + 1U,
+        ((ndrange0 >> kA840NdrangeLocalYShift) & kA840NdrangeLocalMask) + 1U,
+        ((ndrange0 >> kA840NdrangeLocalZShift) & kA840NdrangeLocalMask) + 1U};
+    const std::array<std::uint32_t, 3U> groups{
+        writes[8U].value, writes[9U].value, writes[10U].value};
+    if (payload[1U] != groups[0U] ||
+        payload[2U] != groups[1U] ||
+        payload[3U] != groups[2U]) {
+        return false;
+    }
+
+    Adreno840ComputeGeometryPlan expected{};
+    if (!make_adreno840_compute_geometry_plan(
+            chip_id, dimension, local_size, groups, expected)) {
+        return false;
+    }
+    return same_geometry_registers(writes, expected.register_writes) &&
+        payload == expected.cp_exec_cs_payload;
+}
+
+
 bool emit_adreno_type7_cp_wait_mem_writes(
     const std::span<std::uint32_t> destination,
     std::size_t& written_dwords) noexcept {

@@ -53,3 +53,23 @@ RIFT اکنون:
 ## گام لازم برای اولین compute
 
 پیش از ساخت stream قابل‌اجرا باید native shader binary با encoding و ABI تأییدشده داشته باشیم؛ سپس باید مجموعهٔ دقیق state registerها، بارگذاری shader از مسیر `CP_LOAD_STATE6`، setup حافظهٔ خروجی و descriptorها، NDRange و `CP_EXEC_CS` را با یک kernel sentinel کوچک روی همین دستگاه ثابت کنیم. فقط پذیرش ioctl یا کامل‌شدن timestamp کافی نیست؛ خروجی GPU باید با CPU oracle برابر باشد.
+
+
+## NDRange و CP_EXEC_CS: fragment هندسهٔ dispatch
+
+مرحلهٔ بعد، یک builder و validator مستقل برای fragment هندسه اضافه کرده است. قرارداد فعلی شامل ۱۱ نوشتن register است:
+`SP_CS_NDRANGE_0..7` و `SP_CS_KERNEL_GROUP_X/Y/Z`. سپس packet
+`CP_EXEC_CS` با payload چهار dword (dword صفر رزرو و سه workgroup count)
+قرار می‌گیرد.
+
+این builder:
+- فقط chip ID برابر `0x44050A31` را می‌پذیرد.
+- dimension را 1 تا 3، اندازهٔ هر محور local را 1 تا 1024، و حاصل‌ضرب کل invocationها را حداکثر 1024 محدود می‌کند.
+- برای محورهای خارج از dimension، local size و workgroup count را دقیقاً 1 می‌خواهد.
+- global size را با ضرب 64بیتی محاسبه و overflow سی‌ودوبیتی را رد می‌کند.
+- با مقایسهٔ تمام register writes و payloadِ `CP_EXEC_CS`، نسخهٔ serialized را مستقل اعتبارسنجی می‌کند.
+
+این fragment تنها هندسه را پوشش می‌دهد؛ **هیچ shader code، program base، constant/UAV descriptor، private memory یا synchronization قبل از dispatch را بارگذاری نمی‌کند** و بنابراین IB قابل‌ارسال نیست. کد عمداً آن را به runtime KGSL متصل نکرده است.
+
+منطق تطبیق NDRange و سه workgroup register با packet `CP_EXEC_CS` از metadata A8XX و یک validator مستقل A8XX به‌عنوان reference ساختاری استخراج شده است؛ هنوز روی Adreno 840 اجرا نشده است. منبع validator مرجع:
+https://github.com/Snapintosh/Snapintosh/blob/940eeb95ba637528dc45ba098e6b8091163dd489/compat/adreno-ib-command/validate.c
