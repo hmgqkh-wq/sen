@@ -929,3 +929,103 @@ RIFT_TEST(test_emit_cfg_compute_array_module_supports_global_invocation_id) {
     RIFT_CHECK(!invalid_size.success);
     RIFT_CHECK(!invalid_size.diagnostics.empty());
 }
+
+
+RIFT_TEST(test_emit_cfg_compute_array_module_separates_storage_read_and_write) {
+    using rift::ir::BasicBlock;
+    using rift::ir::GraphFunction;
+    using rift::ir::Opcode;
+    using rift::ir::Terminator;
+    using rift::ir::TerminatorKind;
+    using rift::ir::ValueType;
+    using rift::ir::kInvalidBlock;
+    using rift::ir::kInvalidValue;
+
+    BasicBlock entry{
+        1U, {},
+        {{1U, Opcode::parameter_u32, kInvalidValue, kInvalidValue, 0U},
+         {2U, Opcode::constant_u32, kInvalidValue, kInvalidValue, 1664525U},
+         {3U, Opcode::multiply_u32, 1U, 2U, 0U},
+         {4U, Opcode::constant_u32, kInvalidValue, kInvalidValue, 1013904223U},
+         {5U, Opcode::add_u32, 3U, 4U, 0U}},
+        Terminator{TerminatorKind::return_value, kInvalidBlock,
+                   kInvalidBlock, kInvalidBlock, kInvalidValue, 5U},
+        kInvalidBlock, kInvalidBlock};
+    GraphFunction function{
+        "parallel_split_buffer_test", {ValueType::u32}, false,
+        ValueType::u32, {std::move(entry)}};
+
+    const auto emitted =
+        rift::spirv::emit_cfg_compute_array_module(function, 64U, true);
+    RIFT_CHECK(emitted.success);
+    RIFT_CHECK(emitted.diagnostics.empty());
+
+    spvtools::SpirvTools vulkan11(SPV_ENV_VULKAN_1_1);
+    RIFT_CHECK(vulkan11.Validate(
+        emitted.words.data(), emitted.words.size()));
+
+    constexpr std::uint32_t kOpDecorate = 71U;
+    constexpr std::uint32_t kOpVariable = 59U;
+    constexpr std::uint32_t kOpAccessChain = 65U;
+    constexpr std::uint32_t kOpLoad = 61U;
+    constexpr std::uint32_t kOpStore = 62U;
+    constexpr std::uint32_t kDecorationBinding = 33U;
+    constexpr std::uint32_t kStorageBuffer = 12U;
+
+    std::uint32_t input_variable = 0U;
+    std::uint32_t output_variable = 0U;
+    std::uint32_t input_pointer = 0U;
+    std::uint32_t output_pointer = 0U;
+    std::uint32_t loaded_pointer = 0U;
+    std::uint32_t stored_pointer = 0U;
+    std::uint32_t storage_variables = 0U;
+
+    for (std::size_t offset = 5U; offset < emitted.words.size();) {
+        const std::uint32_t header = emitted.words[offset];
+        const std::size_t word_count =
+            static_cast<std::size_t>(header >> 16U);
+        const std::uint32_t opcode = header & 0xffffU;
+        RIFT_CHECK(word_count > 0U);
+        RIFT_CHECK(word_count <= emitted.words.size() - offset);
+
+        if (opcode == kOpVariable && word_count >= 4U &&
+            emitted.words[offset + 3U] == kStorageBuffer) {
+            ++storage_variables;
+        }
+        if (opcode == kOpDecorate && word_count == 4U &&
+            emitted.words[offset + 2U] == kDecorationBinding) {
+            const std::uint32_t variable = emitted.words[offset + 1U];
+            const std::uint32_t binding = emitted.words[offset + 3U];
+            if (binding == 0U) input_variable = variable;
+            if (binding == 1U) output_variable = variable;
+        }
+        if (opcode == kOpAccessChain && word_count == 6U) {
+            const std::uint32_t result_id = emitted.words[offset + 2U];
+            const std::uint32_t base_id = emitted.words[offset + 3U];
+            if (base_id == input_variable) input_pointer = result_id;
+            if (base_id == output_variable) output_pointer = result_id;
+        }
+        if (opcode == kOpLoad && word_count >= 4U &&
+            emitted.words[offset + 3U] == input_pointer &&
+            input_pointer != 0U) {
+            loaded_pointer = emitted.words[offset + 3U];
+        }
+        if (opcode == kOpStore && word_count >= 3U) {
+            const std::uint32_t pointer = emitted.words[offset + 1U];
+            if (pointer == output_pointer && output_pointer != 0U) {
+                stored_pointer = pointer;
+            }
+        }
+        offset += word_count;
+    }
+
+    RIFT_CHECK(storage_variables == 2U);
+    RIFT_CHECK(input_variable != 0U);
+    RIFT_CHECK(output_variable != 0U);
+    RIFT_CHECK(input_variable != output_variable);
+    RIFT_CHECK(input_pointer != 0U);
+    RIFT_CHECK(output_pointer != 0U);
+    RIFT_CHECK(input_pointer != output_pointer);
+    RIFT_CHECK(loaded_pointer == input_pointer);
+    RIFT_CHECK(stored_pointer == output_pointer);
+}

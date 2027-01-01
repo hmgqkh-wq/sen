@@ -219,3 +219,24 @@ The report keeps baseline timings separate from per-size timings and includes
 the pipeline creation status for every requested size. Unsupported devices
 skip this sweep without aborting the baseline benchmark. Host fence-wait time
 includes all sweep work; baseline GPU timestamp intervals remain isolated.
+
+
+## RIFT v0.15.0 — independent StorageBuffer read/write control
+
+The parallel ALU diagnostic now emits two distinct StorageBuffer variables:
+set 0/binding 0 is read-only and set 0/binding 1 is write-only. The Android
+probe backs those descriptors with separate VkBuffer objects and separate
+VkDeviceMemory allocations. Two descriptor sets reverse the bindings so
+successive dispatches ping-pong between the allocations; the original
+41-dispatch dependency chain is preserved, including across subgroup-size
+variants. Every final output word is checked against the CPU oracle.
+
+This control investigates the Adreno executable statistic that reported zero
+memory-read instructions for a shader consuming dynamic StorageBuffer input.
+The benchmark keeps the arithmetic chain, 4096 independent invocations,
+64-lane workgroups, dispatch schedule, barriers and timestamp sample windows.
+The report includes the final output allocation and host-visibility results.
+
+The split-buffer mode is specific to the parallel diagnostic; the original
+single-buffer emitter behavior remains the default API behavior for other
+callers.

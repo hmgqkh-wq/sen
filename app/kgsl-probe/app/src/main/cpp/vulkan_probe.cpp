@@ -128,9 +128,12 @@ struct State final {
     VkQueue queue{VK_NULL_HANDLE};
     VkBuffer buffer{VK_NULL_HANDLE};
     VkDeviceMemory memory{VK_NULL_HANDLE};
+    VkBuffer output_buffer{VK_NULL_HANDLE};
+    VkDeviceMemory output_memory{VK_NULL_HANDLE};
     VkDescriptorSetLayout set_layout{VK_NULL_HANDLE};
     VkDescriptorPool descriptor_pool{VK_NULL_HANDLE};
     VkDescriptorSet descriptor_set{VK_NULL_HANDLE};
+    VkDescriptorSet descriptor_set_reverse{VK_NULL_HANDLE};
     VkShaderModule shader{VK_NULL_HANDLE};
     VkPipelineLayout pipeline_layout{VK_NULL_HANDLE};
     VkPipeline pipeline{VK_NULL_HANDLE};
@@ -163,6 +166,11 @@ struct State final {
     VkResult buffer_result{VK_NOT_READY};
     VkResult memory_result{VK_NOT_READY};
     VkResult bind_result{VK_NOT_READY};
+    VkResult output_buffer_result{VK_NOT_READY};
+    VkResult output_memory_result{VK_NOT_READY};
+    VkResult output_bind_result{VK_NOT_READY};
+    VkResult output_map_result{VK_NOT_READY};
+    VkResult output_invalidate_result{VK_NOT_READY};
     VkResult set_layout_result{VK_NOT_READY};
     VkResult descriptor_pool_result{VK_NOT_READY};
     VkResult descriptor_set_result{VK_NOT_READY};
@@ -198,6 +206,7 @@ struct State final {
     std::uint32_t instance_api_version{VK_API_VERSION_1_1};
     std::uint32_t timestamp_valid_bits{0U};
     std::uint32_t memory_type{UINT32_MAX};
+    std::uint32_t output_memory_type{UINT32_MAX};
     std::vector<std::uint64_t> timestamp_values{};
     std::vector<std::uint64_t> gpu_elapsed_ticks_samples{};
     std::vector<std::uint64_t> gpu_elapsed_ns_samples{};
@@ -219,8 +228,11 @@ struct State final {
     std::uint64_t host_submit_wait_ns{0U};
     float timestamp_period_ns{0.0F};
     VkMemoryPropertyFlags memory_flags{0U};
+    VkMemoryPropertyFlags output_memory_flags{0U};
     bool memory_coherent{false};
+    bool output_memory_coherent{false};
     void* mapped{nullptr};
+    void* mapped_output{nullptr};
     std::uint32_t readback{0U};
     std::uint32_t compiler_operation_count{0U};
     std::uint32_t compiler_total_dispatch_count{0U};
@@ -243,6 +255,8 @@ struct State final {
     bool compiler_requested{false};
     bool compiler_input_from_buffer{false};
     bool compiler_parallel_invocations{false};
+    bool compiler_separate_input_output_buffers{false};
+    bool final_output_is_output_buffer{false};
     bool compiler_input_uploaded{false};
     bool flush_attempted{false};
     bool compiler_optimized{false};
@@ -283,6 +297,13 @@ struct State final {
     bool memory_type_found{false};
     bool memory_allocated{false};
     bool buffer_bound{false};
+    bool output_buffer_created{false};
+    bool output_memory_type_found{false};
+    bool output_memory_allocated{false};
+    bool output_buffer_bound{false};
+    bool output_mapped_ok{false};
+    bool output_invalidate_attempted{false};
+    bool output_host_visible{false};
     bool set_layout_created{false};
     bool descriptor_pool_created{false};
     bool descriptor_set_allocated{false};
@@ -515,6 +536,7 @@ bool prepare_rift_parallel_alu_shader(State& s) {
     constexpr std::uint32_t xor_mask = 0x9e3779b9U;
     s.compiler_requested = true;
     s.compiler_parallel_invocations = true;
+    s.compiler_separate_input_output_buffers = true;
     s.compiler_input_from_buffer = true;
     s.compiler_input = 17U;
     s.compiler_invocation_count = kParallelInvocationCount;
@@ -601,7 +623,8 @@ bool prepare_rift_parallel_alu_shader(State& s) {
 
     rift::spirv::CfgEmissionResult emitted =
         rift::spirv::emit_cfg_compute_array_module(
-            function, s.compiler_workgroup_size);
+            function, s.compiler_workgroup_size,
+            s.compiler_separate_input_output_buffers);
     if (!emitted.success || emitted.words.empty()) {
         s.stage = "rift_parallel_spirv_emission_failed";
         return false;
@@ -1239,6 +1262,42 @@ bool execute(State& s) {
     s.buffer_bound = s.bind_result == VK_SUCCESS;
     if (!s.buffer_bound) return false;
 
+    if (s.compiler_separate_input_output_buffers) {
+        s.stage = "create_separate_output_buffer";
+        s.output_buffer_result = vkCreateBuffer(
+            s.device, &buffer_info, nullptr, &s.output_buffer);
+        s.output_buffer_created =
+            s.output_buffer_result == VK_SUCCESS &&
+            s.output_buffer != VK_NULL_HANDLE;
+        if (!s.output_buffer_created) return false;
+
+        VkMemoryRequirements output_requirements{};
+        vkGetBufferMemoryRequirements(
+            s.device, s.output_buffer, &output_requirements);
+        s.output_memory_type = select_host_memory(
+            memory_props, output_requirements.memoryTypeBits,
+            s.output_memory_flags, s.output_memory_coherent);
+        s.output_memory_type_found =
+            s.output_memory_type != UINT32_MAX;
+        if (!s.output_memory_type_found) return false;
+
+        VkMemoryAllocateInfo output_allocate_info{};
+        output_allocate_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+        output_allocate_info.allocationSize = output_requirements.size;
+        output_allocate_info.memoryTypeIndex = s.output_memory_type;
+        s.output_memory_result = vkAllocateMemory(
+            s.device, &output_allocate_info, nullptr, &s.output_memory);
+        s.output_memory_allocated =
+            s.output_memory_result == VK_SUCCESS &&
+            s.output_memory != VK_NULL_HANDLE;
+        if (!s.output_memory_allocated) return false;
+
+        s.output_bind_result = vkBindBufferMemory(
+            s.device, s.output_buffer, s.output_memory, 0U);
+        s.output_buffer_bound = s.output_bind_result == VK_SUCCESS;
+        if (!s.output_buffer_bound) return false;
+    }
+
     if (s.compiler_input_from_buffer) {
         s.stage = "upload_compiler_input";
         s.map_result = vkMapMemory(
@@ -1274,15 +1333,23 @@ bool execute(State& s) {
     }
 
     s.stage = "create_descriptor";
-    VkDescriptorSetLayoutBinding binding{};
-    binding.binding = 0U;
-    binding.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    binding.descriptorCount = 1U;
-    binding.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+    const std::uint32_t descriptor_binding_count =
+        s.compiler_separate_input_output_buffers ? 2U : 1U;
+    const std::uint32_t descriptor_set_count =
+        s.compiler_separate_input_output_buffers ? 2U : 1U;
+    VkDescriptorSetLayoutBinding bindings[2]{};
+    for (std::uint32_t binding_index = 0U;
+         binding_index < descriptor_binding_count; ++binding_index) {
+        bindings[binding_index].binding = binding_index;
+        bindings[binding_index].descriptorType =
+            VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        bindings[binding_index].descriptorCount = 1U;
+        bindings[binding_index].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+    }
     VkDescriptorSetLayoutCreateInfo layout_info{};
     layout_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    layout_info.bindingCount = 1U;
-    layout_info.pBindings = &binding;
+    layout_info.bindingCount = descriptor_binding_count;
+    layout_info.pBindings = bindings;
     s.set_layout_result = vkCreateDescriptorSetLayout(
         s.device, &layout_info, nullptr, &s.set_layout);
     s.set_layout_created =
@@ -1291,10 +1358,11 @@ bool execute(State& s) {
 
     VkDescriptorPoolSize pool_size{};
     pool_size.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    pool_size.descriptorCount = 1U;
+    pool_size.descriptorCount =
+        descriptor_binding_count * descriptor_set_count;
     VkDescriptorPoolCreateInfo pool_info{};
     pool_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-    pool_info.maxSets = 1U;
+    pool_info.maxSets = descriptor_set_count;
     pool_info.poolSizeCount = 1U;
     pool_info.pPoolSizes = &pool_size;
     s.descriptor_pool_result = vkCreateDescriptorPool(
@@ -1304,29 +1372,60 @@ bool execute(State& s) {
         s.descriptor_pool != VK_NULL_HANDLE;
     if (!s.descriptor_pool_created) return false;
 
+    VkDescriptorSetLayout set_layouts[2] = {s.set_layout, s.set_layout};
+    VkDescriptorSet descriptor_sets[2] = {
+        VK_NULL_HANDLE, VK_NULL_HANDLE};
     VkDescriptorSetAllocateInfo set_info{};
     set_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
     set_info.descriptorPool = s.descriptor_pool;
-    set_info.descriptorSetCount = 1U;
-    set_info.pSetLayouts = &s.set_layout;
+    set_info.descriptorSetCount = descriptor_set_count;
+    set_info.pSetLayouts = set_layouts;
     s.descriptor_set_result =
-        vkAllocateDescriptorSets(s.device, &set_info, &s.descriptor_set);
+        vkAllocateDescriptorSets(s.device, &set_info, descriptor_sets);
+    s.descriptor_set = descriptor_sets[0];
+    s.descriptor_set_reverse = descriptor_set_count == 2U
+        ? descriptor_sets[1] : descriptor_sets[0];
     s.descriptor_set_allocated =
         s.descriptor_set_result == VK_SUCCESS &&
-        s.descriptor_set != VK_NULL_HANDLE;
+        s.descriptor_set != VK_NULL_HANDLE &&
+        s.descriptor_set_reverse != VK_NULL_HANDLE;
     if (!s.descriptor_set_allocated) return false;
 
-    VkDescriptorBufferInfo descriptor_buffer{};
-    descriptor_buffer.buffer = s.buffer;
-    descriptor_buffer.range = s.buffer_bytes;
-    VkWriteDescriptorSet write{};
-    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    write.dstSet = s.descriptor_set;
-    write.dstBinding = 0U;
-    write.descriptorCount = 1U;
-    write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    write.pBufferInfo = &descriptor_buffer;
-    vkUpdateDescriptorSets(s.device, 1U, &write, 0U, nullptr);
+    VkDescriptorBufferInfo descriptor_buffers[4]{};
+    descriptor_buffers[0].buffer = s.buffer;
+    descriptor_buffers[0].range = s.buffer_bytes;
+    descriptor_buffers[1].buffer =
+        s.compiler_separate_input_output_buffers
+            ? s.output_buffer : s.buffer;
+    descriptor_buffers[1].range = s.buffer_bytes;
+    descriptor_buffers[2].buffer =
+        s.compiler_separate_input_output_buffers
+            ? s.output_buffer : s.buffer;
+    descriptor_buffers[2].range = s.buffer_bytes;
+    descriptor_buffers[3].buffer = s.buffer;
+    descriptor_buffers[3].range = s.buffer_bytes;
+
+    const std::uint32_t descriptor_write_count =
+        descriptor_binding_count * descriptor_set_count;
+    VkWriteDescriptorSet writes[4]{};
+    for (std::uint32_t write_index = 0U;
+         write_index < descriptor_write_count; ++write_index) {
+        const std::uint32_t set_index =
+            write_index / descriptor_binding_count;
+        const std::uint32_t binding_index =
+            write_index % descriptor_binding_count;
+        writes[write_index].sType =
+            VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        writes[write_index].dstSet =
+            set_index == 0U ? s.descriptor_set : s.descriptor_set_reverse;
+        writes[write_index].dstBinding = binding_index;
+        writes[write_index].descriptorCount = 1U;
+        writes[write_index].descriptorType =
+            VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        writes[write_index].pBufferInfo = &descriptor_buffers[write_index];
+    }
+    vkUpdateDescriptorSets(
+        s.device, descriptor_write_count, writes, 0U, nullptr);
 
     s.stage = "create_shader_and_pipeline";
     VkShaderModuleCreateInfo shader_info{};
@@ -1518,14 +1617,31 @@ bool execute(State& s) {
             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
             0U, 1U, &dependency, 0U, nullptr, 0U, nullptr);
     };
-    const auto record_host_visibility = [&s]() {
+    bool latest_is_output_buffer =
+        s.compiler_separate_input_output_buffers;
+    const auto record_dispatch = [&]() {
+        if (s.compiler_separate_input_output_buffers) {
+            const VkDescriptorSet active_set = latest_is_output_buffer
+                ? s.descriptor_set_reverse : s.descriptor_set;
+            vkCmdBindDescriptorSets(
+                s.command_buffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+                s.pipeline_layout, 0U, 1U, &active_set, 0U, nullptr);
+        }
+        vkCmdDispatch(s.command_buffer, s.compiler_group_count, 1U, 1U);
+        if (s.compiler_separate_input_output_buffers) {
+            latest_is_output_buffer = !latest_is_output_buffer;
+        }
+    };
+    const auto record_host_visibility = [&s, &latest_is_output_buffer]() {
         VkBufferMemoryBarrier barrier{};
         barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
         barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
         barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
         barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        barrier.buffer = s.buffer;
+        barrier.buffer = s.compiler_separate_input_output_buffers &&
+                                 latest_is_output_buffer
+            ? s.output_buffer : s.buffer;
         barrier.size = s.buffer_bytes;
         vkCmdPipelineBarrier(
             s.command_buffer,
@@ -1546,8 +1662,7 @@ bool execute(State& s) {
                     s.timestamp_query_pool, 2U * sample);
             }
             for (std::uint32_t i = 0U; i < timed_dispatches; ++i) {
-                vkCmdDispatch(
-                    s.command_buffer, s.compiler_group_count, 1U, 1U);
+                record_dispatch();
                 if (i + 1U < timed_dispatches) {
                     record_compute_dependency();
                 }
@@ -1570,10 +1685,7 @@ bool execute(State& s) {
             vkCmdBindPipeline(
                 s.command_buffer, VK_PIPELINE_BIND_POINT_COMPUTE,
                 record.pipeline);
-            vkCmdBindDescriptorSets(
-                s.command_buffer, VK_PIPELINE_BIND_POINT_COMPUTE,
-                s.pipeline_layout, 0U, 1U, &s.descriptor_set, 0U, nullptr);
-            vkCmdDispatch(s.command_buffer, s.compiler_group_count, 1U, 1U);
+            record_dispatch();
             record_compute_dependency();
 
             const std::uint32_t pair_base =
@@ -1591,8 +1703,7 @@ bool execute(State& s) {
                 }
                 for (std::uint32_t dispatch = 0U;
                      dispatch < timed_dispatches; ++dispatch) {
-                    vkCmdDispatch(
-                        s.command_buffer, s.compiler_group_count, 1U, 1U);
+                    record_dispatch();
                     if (dispatch + 1U < timed_dispatches) {
                         record_compute_dependency();
                     }
@@ -1629,6 +1740,9 @@ bool execute(State& s) {
                 s.timestamp_query_pool, 1U);
         }
     }
+    s.final_output_is_output_buffer =
+        s.compiler_separate_input_output_buffers &&
+        latest_is_output_buffer;
     s.command_end_result = vkEndCommandBuffer(s.command_buffer);
     s.command_recorded = s.command_end_result == VK_SUCCESS;
     if (!s.command_recorded) return false;
@@ -1760,42 +1874,77 @@ bool execute(State& s) {
     }
 
     s.stage = "readback";
-    if (s.mapped == nullptr) {
-        s.map_result =
-            vkMapMemory(s.device, s.memory, 0U, VK_WHOLE_SIZE, 0U, &s.mapped);
-        s.mapped_ok = s.map_result == VK_SUCCESS && s.mapped != nullptr;
-    } else {
-        s.map_result = VK_SUCCESS;
-        s.mapped_ok = true;
-    }
-    if (!s.mapped_ok) return false;
-
-    if (!s.memory_coherent) {
-        VkMappedMemoryRange range{};
-        range.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
-        range.memory = s.memory;
-        range.size = VK_WHOLE_SIZE;
-        s.invalidate_attempted = true;
-        s.invalidate_result =
-            vkInvalidateMappedMemoryRanges(s.device, 1U, &range);
-        s.host_visible = s.invalidate_result == VK_SUCCESS;
-    } else {
+    void* readback_data = nullptr;
+    if (s.compiler_separate_input_output_buffers &&
+        s.final_output_is_output_buffer) {
+        s.output_map_result = vkMapMemory(
+            s.device, s.output_memory, 0U, VK_WHOLE_SIZE, 0U,
+            &s.mapped_output);
+        s.output_mapped_ok =
+            s.output_map_result == VK_SUCCESS && s.mapped_output != nullptr;
+        if (!s.output_mapped_ok) return false;
+        if (!s.output_memory_coherent) {
+            VkMappedMemoryRange output_range{};
+            output_range.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
+            output_range.memory = s.output_memory;
+            output_range.size = VK_WHOLE_SIZE;
+            s.output_invalidate_attempted = true;
+            s.output_invalidate_result = vkInvalidateMappedMemoryRanges(
+                s.device, 1U, &output_range);
+            s.output_host_visible =
+                s.output_invalidate_result == VK_SUCCESS;
+        } else {
+            s.output_invalidate_result = VK_SUCCESS;
+            s.output_host_visible = true;
+        }
+        if (!s.output_host_visible) return false;
+        readback_data = s.mapped_output;
         s.host_visible = true;
+    } else {
+        if (s.mapped == nullptr) {
+            s.map_result =
+                vkMapMemory(s.device, s.memory, 0U, VK_WHOLE_SIZE, 0U, &s.mapped);
+            s.mapped_ok = s.map_result == VK_SUCCESS && s.mapped != nullptr;
+        } else {
+            s.map_result = VK_SUCCESS;
+            s.mapped_ok = true;
+        }
+        if (!s.mapped_ok) return false;
+        if (!s.memory_coherent) {
+            VkMappedMemoryRange range{};
+            range.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
+            range.memory = s.memory;
+            range.size = VK_WHOLE_SIZE;
+            s.invalidate_attempted = true;
+            s.invalidate_result =
+                vkInvalidateMappedMemoryRanges(s.device, 1U, &range);
+            s.host_visible = s.invalidate_result == VK_SUCCESS;
+        } else {
+            s.host_visible = true;
+        }
+        if (!s.host_visible) return false;
+        readback_data = s.mapped;
     }
-    if (!s.host_visible) return false;
 
-    std::memcpy(&s.readback, s.mapped, sizeof(s.readback));
+    if (readback_data == nullptr) return false;
+    std::memcpy(&s.readback, readback_data, sizeof(s.readback));
     if (s.compiler_parallel_invocations) {
         s.verified =
             s.compiler_expected_values.size() == s.compiler_invocation_count &&
             std::memcmp(
-                s.mapped, s.compiler_expected_values.data(),
+                readback_data, s.compiler_expected_values.data(),
                 s.compiler_expected_values.size() * sizeof(std::uint32_t)) == 0;
     } else {
         s.verified = s.readback == s.expected_value;
     }
-    vkUnmapMemory(s.device, s.memory);
-    s.mapped = nullptr;
+    if (s.mapped != nullptr) {
+        vkUnmapMemory(s.device, s.memory);
+        s.mapped = nullptr;
+    }
+    if (s.mapped_output != nullptr) {
+        vkUnmapMemory(s.device, s.output_memory);
+        s.mapped_output = nullptr;
+    }
     s.stage = s.verified ? "verified" : "readback_mismatch";
     return s.verified;
 }
@@ -1814,6 +1963,10 @@ void cleanup(State& s) noexcept {
         if (s.mapped != nullptr && s.memory != VK_NULL_HANDLE) {
             vkUnmapMemory(s.device, s.memory);
             s.mapped = nullptr;
+        }
+        if (s.mapped_output != nullptr && s.output_memory != VK_NULL_HANDLE) {
+            vkUnmapMemory(s.device, s.output_memory);
+            s.mapped_output = nullptr;
         }
         if (s.fence != VK_NULL_HANDLE)
             vkDestroyFence(s.device, s.fence, nullptr);
@@ -1837,8 +1990,12 @@ void cleanup(State& s) noexcept {
             vkDestroyDescriptorPool(s.device, s.descriptor_pool, nullptr);
         if (s.set_layout != VK_NULL_HANDLE)
             vkDestroyDescriptorSetLayout(s.device, s.set_layout, nullptr);
+        if (s.output_buffer != VK_NULL_HANDLE)
+            vkDestroyBuffer(s.device, s.output_buffer, nullptr);
         if (s.buffer != VK_NULL_HANDLE)
             vkDestroyBuffer(s.device, s.buffer, nullptr);
+        if (s.output_memory != VK_NULL_HANDLE)
+            vkFreeMemory(s.device, s.output_memory, nullptr);
         if (s.memory != VK_NULL_HANDLE)
             vkFreeMemory(s.device, s.memory, nullptr);
         vkDestroyDevice(s.device, nullptr);
@@ -1973,6 +2130,26 @@ std::string make_report(const State& s) {
       << ",\"allocation_result\":" << static_cast<int>(s.memory_result)
       << ",\"bound\":" << b(s.buffer_bound)
       << ",\"bind_result\":" << static_cast<int>(s.bind_result) << "}"
+      << ",\"separate_output_buffer\":{\"enabled\":"
+      << b(s.compiler_separate_input_output_buffers)
+      << ",\"created\":" << b(s.output_buffer_created)
+      << ",\"create_result\":" << static_cast<int>(s.output_buffer_result)
+      << ",\"memory_type_found\":" << b(s.output_memory_type_found)
+      << ",\"memory_type_index\":" << s.output_memory_type
+      << ",\"memory_flags\":" << s.output_memory_flags
+      << ",\"host_coherent\":" << b(s.output_memory_coherent)
+      << ",\"allocated\":" << b(s.output_memory_allocated)
+      << ",\"allocation_result\":" << static_cast<int>(s.output_memory_result)
+      << ",\"bound\":" << b(s.output_buffer_bound)
+      << ",\"bind_result\":" << static_cast<int>(s.output_bind_result)
+      << ",\"final_output_is_output_buffer\":"
+      << b(s.final_output_is_output_buffer)
+      << ",\"map_result\":" << static_cast<int>(s.output_map_result)
+      << ",\"invalidate_attempted\":"
+      << b(s.output_invalidate_attempted)
+      << ",\"invalidate_result\":"
+      << static_cast<int>(s.output_invalidate_result)
+      << ",\"host_visible\":" << b(s.output_host_visible) << "}"
       << ",\"pipeline\":{\"descriptor_layout_created\":"
       << b(s.set_layout_created) << ",\"descriptor_layout_result\":"
       << static_cast<int>(s.set_layout_result)
@@ -2051,7 +2228,13 @@ std::string make_report(const State& s) {
       << ",\"workgroups_x\":" << s.compiler_group_count
       << ",\"unique_storage_element_per_invocation\":"
       << b(s.compiler_parallel_invocations)
-      << ",\"total_dispatches_including_warmup\":"
+      << ",\"input_output_buffers_separate\":"
+      << b(s.compiler_separate_input_output_buffers)
+      << ",\"input_output_descriptors_separate\":"
+      << b(s.compiler_separate_input_output_buffers)
+      << ",\"final_output_is_output_buffer\":"
+      << b(s.final_output_is_output_buffer)
+      << ",\"total_dispatches_including_warmup\":
       << s.compiler_total_dispatch_count
       << ",\"source_ir_integer_operations_per_invocation\":"
       << s.compiler_operation_count
@@ -2091,7 +2274,13 @@ std::string make_report(const State& s) {
       << ",\"invalidate_attempted\":" << b(s.invalidate_attempted)
       << ",\"invalidate_result\":" << static_cast<int>(s.invalidate_result)
       << ",\"host_visible\":" << b(s.host_visible)
-      << ",\"verified_elements\":"
+      << ",\"output_mapped\":" << b(s.output_mapped_ok)
+      << ",\"output_invalidate_attempted\":"
+      << b(s.output_invalidate_attempted)
+      << ",\"output_invalidate_result\":"
+      << static_cast<int>(s.output_invalidate_result)
+      << ",\"output_host_visible\":" << b(s.output_host_visible)
+      << ",\"verified_elements\":
       << (s.verified
               ? (s.compiler_parallel_invocations
                      ? s.compiler_expected_values.size() : 1U)

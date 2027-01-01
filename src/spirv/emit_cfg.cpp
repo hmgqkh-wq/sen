@@ -969,7 +969,8 @@ CfgEmissionResult emit_cfg_compute_module(
 
 CfgEmissionResult emit_cfg_compute_array_module(
     const GraphFunction& function,
-    const std::uint32_t local_size_x) {
+    const std::uint32_t local_size_x,
+    const bool separate_input_output_bindings) {
     CfgEmissionResult result;
     if (local_size_x == 0U || local_size_x > 1024U) {
         result.diagnostics.emplace_back(
@@ -983,7 +984,10 @@ CfgEmissionResult emit_cfg_compute_array_module(
     std::uint32_t u32_type_id = 0U;
     std::uint32_t block_type_id = 0U;
     std::uint32_t buffer_variable_id = 0U;
+    std::uint32_t buffer_pointer_type_id = 0U;
     std::uint32_t member_index_id = 0U;
+    std::uint32_t separate_output_buffer_variable_id = 0U;
+    std::uint32_t separate_output_pointer_id = 0U;
     std::uint32_t output_pointer_type_id = 0U;
     std::uint32_t output_pointer_id = 0U;
     std::uint32_t entry_point_id = 0U;
@@ -991,6 +995,7 @@ CfgEmissionResult emit_cfg_compute_array_module(
     std::size_t block_type_offset = 0U;
     std::size_t first_function_offset = 0U;
     std::size_t output_access_offset = 0U;
+    std::size_t output_store_offset = 0U;
 
     for (std::size_t offset = 5U; offset < result.words.size();) {
         const std::uint32_t count = result.words[offset] >> 16U;
@@ -1023,6 +1028,7 @@ CfgEmissionResult emit_cfg_compute_array_module(
         if (opcode == SpvOpVariable && count == 4U &&
             result.words[offset + 3U] ==
                 static_cast<std::uint32_t>(SpvStorageClassStorageBuffer)) {
+            buffer_pointer_type_id = result.words[offset + 1U];
             buffer_variable_id = result.words[offset + 2U];
         }
         if (opcode == SpvOpEntryPoint && count >= 4U) {
@@ -1039,6 +1045,11 @@ CfgEmissionResult emit_cfg_compute_array_module(
             member_index_id = result.words[offset + 4U];
             output_access_offset = offset;
         }
+        if (opcode == SpvOpStore && count >= 3U &&
+            result.words[offset + 1U] == output_pointer_id &&
+            output_pointer_id != 0U) {
+            output_store_offset = offset;
+        }
         offset += static_cast<std::size_t>(count);
     }
 
@@ -1046,9 +1057,11 @@ CfgEmissionResult emit_cfg_compute_array_module(
     // in the instruction stream, so resolve the access chain in a second pass.
     if (u32_type_id == 0U || block_type_id == 0U ||
         block_type_offset == 0U || buffer_variable_id == 0U ||
-        entry_point_id == 0U || first_type_offset == 0U ||
-        first_function_offset == 0U || output_access_offset == 0U ||
-        output_pointer_type_id == 0U || output_pointer_id == 0U) {
+        buffer_pointer_type_id == 0U || entry_point_id == 0U ||
+        first_type_offset == 0U || first_function_offset == 0U ||
+        output_access_offset == 0U || output_pointer_type_id == 0U ||
+        output_pointer_id == 0U ||
+        (separate_input_output_bindings && output_store_offset == 0U)) {
         result.diagnostics.emplace_back(
             "could not locate scalar storage wrapper declarations");
         result.words.clear();
@@ -1078,7 +1091,10 @@ CfgEmissionResult emit_cfg_compute_array_module(
         !allocate(input_u32_pointer_type_id) ||
         !allocate(global_id_variable_id) ||
         !allocate(global_x_pointer_id) ||
-        !allocate(global_x_value_id)) {
+        !allocate(global_x_value_id) ||
+        (separate_input_output_bindings &&
+         (!allocate(separate_output_buffer_variable_id) ||
+          !allocate(separate_output_pointer_id)))) {
         result.diagnostics.emplace_back(
             "SPIR-V ID space exhausted while building invocation-indexed wrapper");
         result.words.clear();
@@ -1124,6 +1140,29 @@ CfgEmissionResult emit_cfg_compute_array_module(
         result.success = false;
         return result;
     }
+    if (separate_input_output_bindings &&
+        (!append_annotation(
+             SpvOpDecorate,
+             {buffer_variable_id,
+              static_cast<std::uint32_t>(SpvDecorationNonWritable)}) ||
+         !append_annotation(
+             SpvOpDecorate,
+             {separate_output_buffer_variable_id,
+              static_cast<std::uint32_t>(SpvDecorationDescriptorSet), 0U}) ||
+         !append_annotation(
+             SpvOpDecorate,
+             {separate_output_buffer_variable_id,
+              static_cast<std::uint32_t>(SpvDecorationBinding), 1U}) ||
+         !append_annotation(
+             SpvOpDecorate,
+             {separate_output_buffer_variable_id,
+              static_cast<std::uint32_t>(SpvDecorationNonReadable)}))) {
+        result.diagnostics.emplace_back(
+            "failed to encode separate input/output storage decorations");
+        result.words.clear();
+        result.success = false;
+        return result;
+    }
 
     std::vector<std::uint32_t> types;
     const auto append_type = [&](
@@ -1163,8 +1202,24 @@ CfgEmissionResult emit_cfg_compute_array_module(
     const auto global_x_load = make_instruction(
         SpvOpLoad,
         {u32_type_id, global_x_value_id, global_x_pointer_id});
+    const auto separate_output_buffer_variable = separate_input_output_bindings
+        ? make_instruction(
+              SpvOpVariable,
+              {buffer_pointer_type_id, separate_output_buffer_variable_id,
+               static_cast<std::uint32_t>(SpvStorageClassStorageBuffer)})
+        : std::vector<std::uint32_t>{};
+    const auto separate_output_access = separate_input_output_bindings
+        ? make_instruction(
+              SpvOpAccessChain,
+              {output_pointer_type_id, separate_output_pointer_id,
+               separate_output_buffer_variable_id, member_index_id,
+               global_x_value_id})
+        : std::vector<std::uint32_t>{};
     if (global_id_variable.empty() || global_x_access.empty() ||
-        global_x_load.empty()) {
+        global_x_load.empty() ||
+        (separate_input_output_bindings &&
+         (separate_output_buffer_variable.empty() ||
+          separate_output_access.empty()))) {
         result.diagnostics.emplace_back(
             "failed to encode GlobalInvocationId access");
         result.words.clear();
@@ -1175,7 +1230,9 @@ CfgEmissionResult emit_cfg_compute_array_module(
     std::vector<std::uint32_t> rebuilt;
     rebuilt.reserve(result.words.size() + annotations.size() + types.size() +
                     global_id_variable.size() + global_x_access.size() +
-                    global_x_load.size() + 8U);
+                    global_x_load.size() +
+                    separate_output_buffer_variable.size() +
+                    separate_output_access.size() + 12U);
     rebuilt.insert(rebuilt.end(), result.words.begin(),
                    result.words.begin() + 5);
 
@@ -1184,6 +1241,7 @@ CfgEmissionResult emit_cfg_compute_array_module(
     bool input_variable_added = false;
     bool entry_point_extended = false;
     bool input_index_added = false;
+    bool output_store_rewritten = false;
     for (std::size_t offset = 5U; offset < result.words.size();) {
         const std::uint32_t count = result.words[offset] >> 16U;
         const auto opcode =
@@ -1258,6 +1316,11 @@ CfgEmissionResult emit_cfg_compute_array_module(
         if (opcode == SpvOpFunction && !input_variable_added) {
             rebuilt.insert(
                 rebuilt.end(), global_id_variable.begin(), global_id_variable.end());
+            if (separate_input_output_bindings) {
+                rebuilt.insert(
+                    rebuilt.end(), separate_output_buffer_variable.begin(),
+                    separate_output_buffer_variable.end());
+            }
             input_variable_added = true;
         }
         if (opcode == SpvOpAccessChain &&
@@ -1278,6 +1341,23 @@ CfgEmissionResult emit_cfg_compute_array_module(
             offset += word_count;
             continue;
         }
+        if (separate_input_output_bindings &&
+            opcode == SpvOpStore && offset == output_store_offset &&
+            !output_store_rewritten) {
+            rebuilt.insert(
+                rebuilt.end(), separate_output_access.begin(),
+                separate_output_access.end());
+            const std::size_t store_begin = rebuilt.size();
+            rebuilt.insert(
+                rebuilt.end(),
+                result.words.begin() + static_cast<std::ptrdiff_t>(offset),
+                result.words.begin() +
+                    static_cast<std::ptrdiff_t>(offset + word_count));
+            rebuilt[store_begin + 1U] = separate_output_pointer_id;
+            output_store_rewritten = true;
+            offset += word_count;
+            continue;
+        }
 
         rebuilt.insert(
             rebuilt.end(),
@@ -1288,7 +1368,8 @@ CfgEmissionResult emit_cfg_compute_array_module(
     }
 
     if (!annotations_added || !types_added || !input_variable_added ||
-        !entry_point_extended || !input_index_added) {
+        !entry_point_extended || !input_index_added ||
+        (separate_input_output_bindings && !output_store_rewritten)) {
         result.diagnostics.emplace_back(
             "could not finish invocation-indexed compute wrapper");
         result.words.clear();
