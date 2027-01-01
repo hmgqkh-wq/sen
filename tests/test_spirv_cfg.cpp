@@ -345,7 +345,6 @@ OpDecorate %runtime_u32 ArrayStride 4
 %void_fn = OpTypeFunction %void
 %load_fn = OpTypeFunction %u32
 %load_param_fn = OpTypeFunction %u32 %u32
-%modify_fn = OpTypeFunction %u32 %u32
 %store_diamond_fn = OpTypeFunction %void %bool %u32
 %zero = OpConstant %u32 0
 %buffer = OpVariable %ptr_storage_block StorageBuffer
@@ -386,7 +385,7 @@ OpReturnValue %unknown_element
 OpFunctionEnd
 
 ; A write and a later read must be connected by one effect-token chain.
-%modify_element = OpFunction %u32 None %modify_fn
+%modify_element = OpFunction %u32 None %load_param_fn
 %payload = OpFunctionParameter %u32
 %modify_entry = OpLabel
 %modify_index_ptr = OpAccessChain %ptr_input_u32 %workgroup_id %zero
