@@ -147,9 +147,11 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
     }
 
     const bool command_stream_validated = mem_write_packet_built &&
-        rift::platform::validate_adreno_type7_stream(
+        rift::platform::validate_adreno_type7_cp_nop_mem_write_smoke_stream(
             std::span<const std::uint32_t>{
-                command_stream.data(), command_stream_dwords});
+                command_stream.data(), command_stream_dwords},
+            runtime_output_buffer.gpu_address(),
+            runtime_output_buffer.size());
 
     rift::platform::KgslBuffer runtime_command_buffer;
     rift::platform::KgslMemoryResult runtime_command_alloc{};
@@ -226,7 +228,7 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
     char report[6144]{};
     const int written = std::snprintf(
         report, sizeof(report),
-        "{\"schema\":\"rift-kgsl-feasibility-v9\","
+        "{\"schema\":\"rift-kgsl-feasibility-v10\","
         "\"device_hint\":\"Adreno 840 / OnePlus 15\","
         "\"kgsl\":{"
             "\"node\":\"/dev/kgsl-3d0\","
@@ -458,7 +460,7 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
 
     if (written < 0 || static_cast<std::size_t>(written) >= sizeof(report)) {
         return env->NewStringUTF(
-            "{\"schema\":\"rift-kgsl-feasibility-v9\","
+            "{\"schema\":\"rift-kgsl-feasibility-v10\","
             "\"error\":\"report_format_failed\"}");
     }
     return env->NewStringUTF(report);

@@ -1,6 +1,7 @@
 #include "rift/platform/adreno_pm4.hpp"
 
 #include <bit>
+#include <limits>
 
 namespace rift::platform {
 namespace {
@@ -81,6 +82,52 @@ bool validate_adreno_type7_stream(
     }
 
     return cursor == stream.size();
+}
+
+bool validate_adreno_type7_cp_nop_mem_write_smoke_stream(
+    const std::span<const std::uint32_t> stream,
+    const std::uint64_t output_gpu_address,
+    const std::size_t output_size_bytes) noexcept {
+    if (stream.size() != 6U || output_gpu_address == 0U ||
+        (output_gpu_address & 0x3U) != 0U ||
+        output_size_bytes < sizeof(std::uint32_t) ||
+        !validate_adreno_type7_stream(stream)) {
+        return false;
+    }
+
+    const std::uint64_t output_size =
+        static_cast<std::uint64_t>(output_size_bytes);
+    if (output_size - 1U >
+        std::numeric_limits<std::uint64_t>::max() - output_gpu_address) {
+        return false;
+    }
+
+    const std::uint32_t nop_header = stream[0U];
+    const std::uint32_t write_header = stream[2U];
+    const std::uint32_t nop_opcode =
+        (nop_header >> kOpcodeShift) & kOpcodeMask;
+    const std::uint32_t nop_payload =
+        nop_header & kPayloadCountMask;
+    const std::uint32_t write_opcode =
+        (write_header >> kOpcodeShift) & kOpcodeMask;
+    const std::uint32_t write_payload =
+        write_header & kPayloadCountMask;
+
+    if (nop_opcode != kAdrenoCpNopOpcode || nop_payload != 1U ||
+        write_opcode != kAdrenoCpMemWriteOpcode || write_payload != 3U) {
+        return false;
+    }
+
+    const std::uint64_t write_address =
+        static_cast<std::uint64_t>(stream[3U]) |
+        (static_cast<std::uint64_t>(stream[4U]) << 32U);
+    if (write_address < output_gpu_address ||
+        (write_address & 0x3U) != 0U) {
+        return false;
+    }
+
+    const std::uint64_t offset = write_address - output_gpu_address;
+    return offset <= output_size - sizeof(std::uint32_t);
 }
 
 bool emit_adreno_type7_cp_nop(

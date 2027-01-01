@@ -128,3 +128,53 @@ RIFT_TEST(test_adreno_type7_cp_mem_write_packet) {
         packet, written, address + 1U, value));
     RIFT_CHECK(written == 0U);
 }
+
+
+RIFT_TEST(test_adreno_type7_cp_nop_mem_write_smoke_stream) {
+    using namespace rift::platform;
+
+    constexpr std::uint64_t output_base = 0x0000001212345600ULL;
+    constexpr std::uint64_t write_address = output_base + 0x100U;
+    constexpr std::size_t output_size = 0x200U;
+    std::array<std::uint32_t, 6U> stream{};
+    std::size_t nop_dwords = 0U;
+    std::size_t write_dwords = 0U;
+
+    RIFT_CHECK(emit_adreno_type7_cp_nop(
+        std::span<std::uint32_t>{stream.data(), 2U}, nop_dwords));
+    RIFT_CHECK(emit_adreno_type7_cp_mem_write(
+        std::span<std::uint32_t>{stream.data() + 2U, 4U},
+        write_dwords, write_address, 0xA840C0DEU));
+    RIFT_CHECK(nop_dwords == 2U);
+    RIFT_CHECK(write_dwords == 4U);
+    RIFT_CHECK(validate_adreno_type7_cp_nop_mem_write_smoke_stream(
+        stream, output_base, output_size));
+
+    // The target must fit all four bytes within the owned allocation.
+    RIFT_CHECK(!validate_adreno_type7_cp_nop_mem_write_smoke_stream(
+        stream, output_base, 0x100U));
+
+    auto outside = stream;
+    const std::uint64_t outside_address = output_base + output_size;
+    outside[3U] = static_cast<std::uint32_t>(outside_address);
+    outside[4U] = static_cast<std::uint32_t>(outside_address >> 32U);
+    RIFT_CHECK(validate_adreno_type7_stream(outside));
+    RIFT_CHECK(!validate_adreno_type7_cp_nop_mem_write_smoke_stream(
+        outside, output_base, output_size));
+
+    auto misaligned = stream;
+    misaligned[3U] += 1U;
+    RIFT_CHECK(!validate_adreno_type7_cp_nop_mem_write_smoke_stream(
+        misaligned, output_base, output_size));
+
+    auto unsupported_opcode = stream;
+    std::uint32_t other_header = 0U;
+    RIFT_CHECK(make_adreno_type7_header(0x26U, 3U, other_header));
+    unsupported_opcode[2U] = other_header;
+    RIFT_CHECK(validate_adreno_type7_stream(unsupported_opcode));
+    RIFT_CHECK(!validate_adreno_type7_cp_nop_mem_write_smoke_stream(
+        unsupported_opcode, output_base, output_size));
+
+    RIFT_CHECK(!validate_adreno_type7_cp_nop_mem_write_smoke_stream(
+        stream, std::numeric_limits<std::uint64_t>::max() - 3U, 16U));
+}

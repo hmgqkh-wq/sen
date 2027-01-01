@@ -21,6 +21,14 @@ namespace rift::platform {
 [[nodiscard]] bool validate_adreno_type7_stream(
     std::span<const std::uint32_t> stream) noexcept;
 
+// Strict validator for the one safe bring-up stream supported by the probe:
+// exactly CP_NOP + CP_MEM_WRITE, with the write target contained in the
+// caller-provided KGSL allocation.
+[[nodiscard]] bool validate_adreno_type7_cp_nop_mem_write_smoke_stream(
+    std::span<const std::uint32_t> stream,
+    std::uint64_t output_gpu_address,
+    std::size_t output_size_bytes) noexcept;
+
 // Emits CP_NOP with one ignored payload dword. The destination must contain
 // two dwords. No registers, memory locations, render state, or shader state are
 // modified by this packet.
