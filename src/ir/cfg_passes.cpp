@@ -95,6 +95,19 @@ bool fold_instruction(
             !get(instruction.src1, ValueType::u32, rhs)) return false;
         result = {ValueType::u32, lhs | rhs};
         break;
+    case Opcode::dot_u8x4_unsigned: {
+        if (!get(instruction.src0, ValueType::u32, lhs) ||
+            !get(instruction.src1, ValueType::u32, rhs)) return false;
+        const std::uint32_t lane0 = (lhs & 0xffU) * (rhs & 0xffU);
+        const std::uint32_t lane1 = ((lhs >> 8U) & 0xffU) *
+                                    ((rhs >> 8U) & 0xffU);
+        const std::uint32_t lane2 = ((lhs >> 16U) & 0xffU) *
+                                    ((rhs >> 16U) & 0xffU);
+        const std::uint32_t lane3 = ((lhs >> 24U) & 0xffU) *
+                                    ((rhs >> 24U) & 0xffU);
+        result = {ValueType::u32, lane0 + lane1 + lane2 + lane3};
+        break;
+    }
     case Opcode::equal_u32:
         if (!get(instruction.src0, ValueType::u32, lhs) ||
             !get(instruction.src1, ValueType::u32, rhs)) return false;
@@ -238,6 +251,8 @@ bool simplify_algebraic_identity(
         if (instruction.src0 == instruction.src1) return alias(instruction.src0);
         if (lhs_u32 && lhs == 0U) return alias(instruction.src1);
         if (rhs_u32 && rhs == 0U) return alias(instruction.src0);
+        break;
+    case Opcode::dot_u8x4_unsigned:
         break;
     case Opcode::equal_u32:
         if (instruction.src0 == instruction.src1) {
@@ -409,6 +424,7 @@ bool eliminate_dead_values(
         case Opcode::xor_u32:
         case Opcode::and_u32:
         case Opcode::or_u32:
+        case Opcode::dot_u8x4_unsigned:
         case Opcode::equal_u32:
         case Opcode::unsigned_less_than_u32:
         case Opcode::logical_and:
@@ -532,6 +548,7 @@ bool optimize_cfg(
                 case Opcode::xor_u32:
                 case Opcode::and_u32:
                 case Opcode::or_u32:
+                case Opcode::dot_u8x4_unsigned:
                 case Opcode::equal_u32:
                 case Opcode::unsigned_less_than_u32:
                 case Opcode::logical_and:

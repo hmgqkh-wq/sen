@@ -111,6 +111,30 @@ RIFT_TEST(test_cfg_rejects_missing_branch_target) {
     RIFT_CHECK(!rift::ir::verify_cfg(function).empty());
 }
 
+RIFT_TEST(test_cfg_optimizer_folds_unsigned_packed_u8x4_dot_product) {
+    BasicBlock entry{
+        1U, {},
+        {{1U, Opcode::constant_u32, kInvalidValue, kInvalidValue, 0x04030201U},
+         {2U, Opcode::constant_u32, kInvalidValue, kInvalidValue, 0x08070605U},
+         {3U, Opcode::dot_u8x4_unsigned, 1U, 2U, 0U}},
+        {TerminatorKind::return_value, kInvalidBlock, kInvalidBlock,
+         kInvalidValue, kInvalidValue, 3U},
+        kInvalidBlock, kInvalidBlock};
+    GraphFunction function{
+        "packed_u8x4_dot_fold", {}, false, ValueType::u32,
+        {std::move(entry)}};
+    RIFT_CHECK(rift::ir::verify_cfg(function).empty());
+
+    rift::ir::CfgOptimizationStats stats;
+    std::vector<rift::ir::CfgDiagnostic> diagnostics;
+    RIFT_CHECK(rift::ir::optimize_cfg(function, stats, diagnostics));
+    RIFT_CHECK(diagnostics.empty());
+    RIFT_CHECK(function.blocks[0].instructions.size() == 1U);
+    RIFT_CHECK(function.blocks[0].instructions[0].opcode == Opcode::constant_u32);
+    RIFT_CHECK(function.blocks[0].instructions[0].immediate == 70U);
+    RIFT_CHECK(rift::ir::verify_cfg(function).empty());
+}
+
 RIFT_TEST(test_cfg_accepts_f32_scalar_instructions) {
     BasicBlock entry{
         1U, {},

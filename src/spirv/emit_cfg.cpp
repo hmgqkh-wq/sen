@@ -109,6 +109,15 @@ bool result_type(const Opcode opcode, ValueType& type) noexcept {
     return false;
 }
 
+bool uses_packed_unsigned_dot_product(const GraphFunction& function) {
+    for (const rift::ir::BasicBlock& block : function.blocks) {
+        for (const Instruction& instruction : block.instructions) {
+            if (instruction.opcode == Opcode::dot_u8x4_unsigned) return true;
+        }
+    }
+    return false;
+}
+
 struct TypeIds final {
     std::uint32_t void_type{0U};
     std::uint32_t u32_type{0U};
@@ -250,8 +259,24 @@ CfgEmissionResult emit_cfg_module(const GraphFunction& function) {
 
     result.words = {0x07230203U, kSpirvVersion16, 0U, 0U, 0U};
     if (!emit(SpvOpCapability,
-              {static_cast<std::uint32_t>(SpvCapabilityShader)}) ||
-        !emit(SpvOpMemoryModel,
+              {static_cast<std::uint32_t>(SpvCapabilityShader)})) {
+        result.words.clear();
+        return result;
+    }
+    if (uses_packed_unsigned_dot_product(function)) {
+        const std::vector<std::uint32_t> extension_name =
+            pack_string("SPV_KHR_integer_dot_product");
+        if (!emit(SpvOpCapability,
+                  {static_cast<std::uint32_t>(SpvCapabilityDotProductKHR)}) ||
+            !emit(SpvOpCapability,
+                  {static_cast<std::uint32_t>(
+                      SpvCapabilityDotProductInput4x8BitPackedKHR)}) ||
+            !emit(SpvOpExtension, extension_name)) {
+            result.words.clear();
+            return result;
+        }
+    }
+    if (!emit(SpvOpMemoryModel,
               {static_cast<std::uint32_t>(SpvAddressingModelLogical),
                static_cast<std::uint32_t>(SpvMemoryModelGLSL450)})) {
         result.words.clear();
@@ -437,6 +462,13 @@ CfgEmissionResult emit_cfg_module(const GraphFunction& function) {
             if (!operand_id(instruction.src0, src0) ||
                 !operand_id(instruction.src1, src1)) return false;
             return emit(SpvOpBitwiseOr, {output_type_id, output_id, src0, src1});
+        case Opcode::dot_u8x4_unsigned:
+            if (!operand_id(instruction.src0, src0) ||
+                !operand_id(instruction.src1, src1)) return false;
+            return emit(SpvOpUDotKHR,
+                        {output_type_id, output_id, src0, src1,
+                         static_cast<std::uint32_t>(
+                             SpvPackedVectorFormatPackedVectorFormat4x8BitKHR)});
         case Opcode::equal_u32:
             if (!operand_id(instruction.src0, src0) ||
                 !operand_id(instruction.src1, src1)) return false;

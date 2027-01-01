@@ -12,6 +12,7 @@ const char* opcode_name(Opcode op) noexcept {
  case Opcode::xor_u32:return "xor_u32";
  case Opcode::and_u32:return "and_u32";
  case Opcode::or_u32:return "or_u32";
+ case Opcode::dot_u8x4_unsigned:return "dot_u8x4_unsigned";
  case Opcode::equal_u32:return "equal_u32";
  case Opcode::unsigned_less_than_u32:return "unsigned_less_than_u32";
  case Opcode::logical_not:return "logical_not";

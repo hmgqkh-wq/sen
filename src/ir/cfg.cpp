@@ -38,6 +38,7 @@ bool instruction_type(const Opcode opcode, ValueType& type) noexcept {
     case Opcode::xor_u32:
     case Opcode::and_u32:
     case Opcode::or_u32:
+    case Opcode::dot_u8x4_unsigned:
     case Opcode::select_u32:
         type = ValueType::u32;
         return true;
@@ -576,6 +577,7 @@ std::vector<CfgDiagnostic> verify_cfg(const GraphFunction& function) {
             case Opcode::xor_u32:
             case Opcode::and_u32:
             case Opcode::or_u32:
+            case Opcode::dot_u8x4_unsigned:
                 use(instruction.src0, ValueType::u32, "src0");
                 use(instruction.src1, ValueType::u32, "src1");
                 unused(instruction.src2, "src2");

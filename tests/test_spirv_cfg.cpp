@@ -15,7 +15,7 @@
 #include <utility>
 #include <vector>
 
-#include <spirv-tools/libspirv.hpp>
+#include <spirv-tools/libspirv.hpp>\n#include <spirv/unified1/spirv.h>
 
 namespace {
 
@@ -930,6 +930,80 @@ RIFT_TEST(test_emit_cfg_compute_array_module_supports_global_invocation_id) {
     RIFT_CHECK(!invalid_size.diagnostics.empty());
 }
 
+
+RIFT_TEST(test_emit_cfg_compute_array_module_emits_packed_u8x4_dot_product) {
+    using rift::ir::BasicBlock;
+    using rift::ir::GraphFunction;
+    using rift::ir::Opcode;
+    using rift::ir::Terminator;
+    using rift::ir::TerminatorKind;
+    using rift::ir::ValueType;
+    using rift::ir::kInvalidBlock;
+    using rift::ir::kInvalidValue;
+
+    BasicBlock entry{
+        1U, {},
+        {{1U, Opcode::parameter_u32, kInvalidValue, kInvalidValue, 0U},
+         {2U, Opcode::constant_u32, kInvalidValue, kInvalidValue, 0x04030201U},
+         {3U, Opcode::dot_u8x4_unsigned, 1U, 2U, 0U}},
+        Terminator{TerminatorKind::return_value, kInvalidBlock,
+                   kInvalidBlock, kInvalidBlock, kInvalidValue, 3U},
+        kInvalidBlock, kInvalidBlock};
+    GraphFunction function{
+        "packed_u8x4_dot_compute", {ValueType::u32}, false,
+        ValueType::u32, {std::move(entry)}};
+
+    const auto emitted =
+        rift::spirv::emit_cfg_compute_array_module(function, 64U, true);
+    if (!emitted.success) {
+        for (const std::string& diagnostic : emitted.diagnostics) {
+            std::cerr << "packed dot SPIR-V emission diagnostic: "
+                      << diagnostic << '\n';
+        }
+    }
+    RIFT_CHECK(emitted.success);
+    RIFT_CHECK(emitted.diagnostics.empty());
+
+    spvtools::SpirvTools vulkan11(SPV_ENV_VULKAN_1_1);
+    RIFT_CHECK(vulkan11.Validate(
+        emitted.words.data(), emitted.words.size()));
+
+    bool has_integer_dot_extension = false;
+    bool has_dot_product_capability = false;
+    bool has_packed_input_capability = false;
+    bool has_unsigned_dot_instruction = false;
+    for (std::size_t offset = 5U; offset < emitted.words.size();) {
+        const std::uint32_t header = emitted.words[offset];
+        const std::size_t word_count =
+            static_cast<std::size_t>(header >> 16U);
+        const std::uint32_t opcode = header & 0xffffU;
+        RIFT_CHECK(word_count > 0U);
+        RIFT_CHECK(word_count <= emitted.words.size() - offset);
+        if (opcode == static_cast<std::uint32_t>(SpvOpExtension) &&
+            word_count >= 2U) {
+            has_integer_dot_extension = true;
+        }
+        if (opcode == static_cast<std::uint32_t>(SpvOpCapability) &&
+            word_count == 2U) {
+            const std::uint32_t capability = emitted.words[offset + 1U];
+            has_dot_product_capability =
+                has_dot_product_capability ||
+                capability == static_cast<std::uint32_t>(SpvCapabilityDotProductKHR);
+            has_packed_input_capability =
+                has_packed_input_capability ||
+                capability == static_cast<std::uint32_t>(
+                    SpvCapabilityDotProductInput4x8BitPackedKHR);
+        }
+        if (opcode == static_cast<std::uint32_t>(SpvOpUDotKHR)) {
+            has_unsigned_dot_instruction = true;
+        }
+        offset += word_count;
+    }
+    RIFT_CHECK(has_integer_dot_extension);
+    RIFT_CHECK(has_dot_product_capability);
+    RIFT_CHECK(has_packed_input_capability);
+    RIFT_CHECK(has_unsigned_dot_instruction);
+}
 
 RIFT_TEST(test_emit_cfg_compute_array_module_separates_storage_read_and_write) {
     using rift::ir::BasicBlock;
