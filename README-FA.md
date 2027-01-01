@@ -27,6 +27,7 @@ RIFT با هدف ساخت یک پیاده‌سازی مستقل Vulkan برای 
 - [x] effect token chain و memory-phi در CFG، به‌همراه verifier؛ access qualifierهای NonReadable/NonWritable و scope/mask مربوط به OpMemoryBarrier و OpControlBarrier حفظ می‌شوند.
 - [ ] اجرای واقعی memory operationها و barrierها، atomics، alias analysis، robustness و backend مستقل A840 هنوز پیاده‌سازی نشده است.
 - [x] پروفایل هدف مستقل Adreno 840 با قیود Compute/Graphics؛ GMEM فقط از KGSL runtime خوانده می‌شود و ثابت hardcode نشده است.
+- [x] اولین backend کاندید Cat2 برای ALU اسکالر u32/f32 با linear-scan GPR allocation؛ فقط آفلاین، با bit-packing round-trip داخلی و بدون اجرای KGSL.
 - [ ] استفاده از پروفایل در cost model، register-pressure/occupancy و launch scheduling؛ هنوز نیازمند مدل‌سازی و اعتبارسنجی workload است.
 - [ ] Vulkan Frontend/ICD، runtime و backend تولید کد اختصاصی A840؛ هنوز پیاده‌سازی نشده‌اند.
 

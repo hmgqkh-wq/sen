@@ -1,0 +1,144 @@
+#include "test_support.hpp"
+
+#include "rift/backend/a840_scalar_backend.hpp"
+
+#include <cstdint>
+#include <limits>
+#include <vector>
+
+namespace {
+
+rift::ir::Function make_add_xor_function() {
+    using namespace rift::ir;
+    return Function{
+        "add_then_xor",
+        {
+            {1U, Opcode::parameter_u32, kInvalidValue, kInvalidValue, 0U},
+            {2U, Opcode::parameter_u32, kInvalidValue, kInvalidValue, 1U},
+            {3U, Opcode::add_u32, 1U, 2U, 0U},
+            {4U, Opcode::xor_u32, 3U, 2U, 0U}
+        },
+        {4U},
+        {ValueType::u32, ValueType::u32}
+    };
+}
+
+} // namespace
+
+RIFT_TEST(test_a840_cat2_encoder_and_decoder_round_trip_strict_gpr_fields) {
+    using namespace rift::backend;
+    const A840Cat2Instruction instruction{
+        A840Cat2Opcode::add_u, 3U, 1U, 2U};
+    const auto encoded = encode_a840_cat2(instruction);
+    RIFT_CHECK(encoded.has_value());
+
+    const std::uint64_t expected =
+        (std::uint64_t{0b010U} << 61U) |
+        (std::uint64_t{1U} << 52U) |
+        (std::uint64_t{0x10U} << 53U) |
+        (std::uint64_t{3U} << 32U) |
+        (std::uint64_t{2U} << 16U) |
+        std::uint64_t{1U};
+    RIFT_CHECK(*encoded == expected);
+
+    const auto decoded = decode_a840_cat2(*encoded);
+    RIFT_CHECK(decoded.has_value());
+    RIFT_CHECK(decoded->opcode == A840Cat2Opcode::add_u);
+    RIFT_CHECK(decoded->destination == 3U);
+    RIFT_CHECK(decoded->source0 == 1U);
+    RIFT_CHECK(decoded->source1 == 2U);
+
+    RIFT_CHECK(!decode_a840_cat2(0U).has_value());
+    RIFT_CHECK(!decode_a840_cat2(*encoded | (std::uint64_t{1U} << 42U)).has_value());
+    RIFT_CHECK(!decode_a840_cat2(*encoded & ~(std::uint64_t{1U} << 52U)).has_value());
+}
+
+RIFT_TEST(test_a840_machine_lowering_maps_supported_scalar_ir_only) {
+    const auto lowered =
+        rift::backend::lower_a840_machine_ir(make_add_xor_function());
+    RIFT_CHECK(lowered.success);
+    RIFT_CHECK(lowered.program.name == "add_then_xor");
+    RIFT_CHECK(lowered.program.parameter_values.size() == 2U);
+    RIFT_CHECK(lowered.program.parameter_values[0U] == 1U);
+    RIFT_CHECK(lowered.program.parameter_values[1U] == 2U);
+    RIFT_CHECK(lowered.program.instructions.size() == 2U);
+    RIFT_CHECK(lowered.program.instructions[0U].opcode ==
+               rift::backend::A840Cat2Opcode::add_u);
+    RIFT_CHECK(lowered.program.instructions[1U].opcode ==
+               rift::backend::A840Cat2Opcode::xor_b);
+}
+
+RIFT_TEST(test_a840_scalar_candidate_compiler_allocates_gprs_and_emits_cat2_words) {
+    using namespace rift::backend;
+    const A840ScalarCompileResult result =
+        compile_a840_scalar_alu_candidate(
+            make_add_xor_function(),
+            {kAdreno840ChipId, 3U});
+    RIFT_CHECK(result.success);
+    RIFT_CHECK(result.candidate_only);
+    RIFT_CHECK(!result.complete_shader);
+    RIFT_CHECK(!result.device_executable);
+    RIFT_CHECK(result.instruction_words.size() == 2U);
+    RIFT_CHECK(result.peak_live_gprs == 3U);
+    RIFT_CHECK(result.return_register < 3U);
+
+    const auto first = decode_a840_cat2(result.instruction_words[0U]);
+    const auto second = decode_a840_cat2(result.instruction_words[1U]);
+    RIFT_CHECK(first.has_value());
+    RIFT_CHECK(second.has_value());
+    RIFT_CHECK(first->opcode == A840Cat2Opcode::add_u);
+    RIFT_CHECK(second->opcode == A840Cat2Opcode::xor_b);
+
+    const auto register_of = [&result](const ir::ValueId value) {
+        for (const auto& item : result.assignments)
+            if (item.value == value) return item.physical_register;
+        return std::uint8_t{0xffU};
+    };
+    RIFT_CHECK(first->destination == register_of(3U));
+    RIFT_CHECK(first->source0 == register_of(1U));
+    RIFT_CHECK(first->source1 == register_of(2U));
+    RIFT_CHECK(second->destination == register_of(4U));
+    RIFT_CHECK(second->source0 == register_of(3U));
+    RIFT_CHECK(second->source1 == register_of(2U));
+    RIFT_CHECK(result.return_register == register_of(4U));
+}
+
+RIFT_TEST(test_a840_scalar_candidate_rejects_unknown_architecture_and_spilling) {
+    using namespace rift::backend;
+    const auto function = make_add_xor_function();
+    const auto wrong_chip = compile_a840_scalar_alu_candidate(
+        function, {0x43050A31U, 8U});
+    RIFT_CHECK(!wrong_chip.success);
+    RIFT_CHECK(wrong_chip.instruction_words.empty());
+
+    const auto no_registers = compile_a840_scalar_alu_candidate(
+        function, {kAdreno840ChipId, 0U});
+    RIFT_CHECK(!no_registers.success);
+
+    const auto too_few_registers = compile_a840_scalar_alu_candidate(
+        function, {kAdreno840ChipId, 2U});
+    RIFT_CHECK(!too_few_registers.success);
+    RIFT_CHECK(too_few_registers.instruction_words.empty());
+    RIFT_CHECK(too_few_registers.assignments.empty());
+}
+
+RIFT_TEST(test_a840_scalar_candidate_fails_closed_for_unsupported_ops) {
+    using namespace rift::ir;
+    Function function{
+        "unsupported_mul_u32",
+        {
+            {1U, Opcode::parameter_u32, kInvalidValue, kInvalidValue, 0U},
+            {2U, Opcode::parameter_u32, kInvalidValue, kInvalidValue, 1U},
+            {3U, Opcode::multiply_u32, 1U, 2U, 0U}
+        },
+        {3U},
+        {ValueType::u32, ValueType::u32}
+    };
+    const auto result =
+        rift::backend::compile_a840_scalar_alu_candidate(
+            function,
+            {rift::platform::kAdreno840ChipId, 8U});
+    RIFT_CHECK(!result.success);
+    RIFT_CHECK(result.instruction_words.empty());
+}
+
