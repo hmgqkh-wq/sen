@@ -361,6 +361,7 @@ struct State final {
     bool executable_properties_available{false};
     bool pipeline_binary_extension_supported{false};
     bool maintenance5_extension_supported{false};
+    bool maintenance5_feature_supported{false};
     bool pipeline_binary_feature_supported{false};
     bool pipeline_binary_extension_enabled{false};
     bool pipeline_binary_functions_loaded{false};
@@ -951,8 +952,17 @@ void discover_pipeline_executable_support(State& s) {
         pipeline_binary_feature.sType =
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_BINARY_FEATURES_KHR;
     }
+    VkPhysicalDeviceMaintenance5Features maintenance5_feature{};
+    if (s.maintenance5_extension_supported) {
+        maintenance5_feature.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES;
+    }
 
     void* feature_chain = nullptr;
+    if (s.maintenance5_extension_supported) {
+        maintenance5_feature.pNext = feature_chain;
+        feature_chain = &maintenance5_feature;
+    }
     if (s.pipeline_binary_extension_supported) {
         pipeline_binary_feature.pNext = feature_chain;
         feature_chain = &pipeline_binary_feature;
@@ -988,6 +998,9 @@ void discover_pipeline_executable_support(State& s) {
     s.executable_feature_supported =
         s.executable_extension_supported &&
         executable_feature.pipelineExecutableInfo == VK_TRUE;
+    s.maintenance5_feature_supported =
+        s.maintenance5_extension_supported &&
+        maintenance5_feature.maintenance5 == VK_TRUE;
     s.pipeline_binary_feature_supported =
         s.pipeline_binary_extension_supported &&
         pipeline_binary_feature.pipelineBinaries == VK_TRUE;
@@ -1597,6 +1610,7 @@ bool execute(State& s) {
     VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR
         enabled_executable_feature{};
     VkPhysicalDevicePipelineBinaryFeaturesKHR enabled_pipeline_binary_feature{};
+    VkPhysicalDeviceMaintenance5Features enabled_maintenance5_feature{};
     VkPhysicalDeviceSubgroupSizeControlFeatures enabled_subgroup_size_feature{};
     VkPhysicalDeviceShaderIntegerDotProductFeatures enabled_dot_product_feature{};
     void* enabled_feature_chain = nullptr;
@@ -1623,15 +1637,22 @@ bool execute(State& s) {
     if (s.compiler_requested &&
         s.pipeline_binary_extension_supported &&
         s.pipeline_binary_feature_supported &&
-        (instance_core_14 || s.maintenance5_extension_supported)) {
+        s.maintenance5_extension_supported &&
+        s.maintenance5_feature_supported) {
+        enabled_maintenance5_feature.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES;
+        enabled_maintenance5_feature.maintenance5 = VK_TRUE;
+        enabled_maintenance5_feature.pNext = enabled_feature_chain;
+        enabled_feature_chain = &enabled_maintenance5_feature;
         enabled_pipeline_binary_feature.sType =
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_BINARY_FEATURES_KHR;
         enabled_pipeline_binary_feature.pipelineBinaries = VK_TRUE;
         enabled_pipeline_binary_feature.pNext = enabled_feature_chain;
         enabled_feature_chain = &enabled_pipeline_binary_feature;
         enabled_extensions.push_back(VK_KHR_PIPELINE_BINARY_EXTENSION_NAME);
-        if (!instance_core_14 && s.maintenance5_extension_supported)
+        if (!instance_core_14) {
             enabled_extensions.push_back("VK_KHR_maintenance5");
+        }
         s.pipeline_binary_extension_enabled = true;
     }
     if (s.compiler_parallel_invocations &&
@@ -2950,6 +2971,7 @@ std::string make_report(const State& s) {
       << ",\"extension_supported\":" << b(s.pipeline_binary_extension_supported)
       << ",\"feature_supported\":" << b(s.pipeline_binary_feature_supported)
       << ",\"maintenance5_supported\":" << b(s.maintenance5_extension_supported)
+      << ",\"maintenance5_feature_supported\":" << b(s.maintenance5_feature_supported)
       << ",\"extension_enabled\":" << b(s.pipeline_binary_extension_enabled)
       << ",\"functions_loaded\":" << b(s.pipeline_binary_functions_loaded)
       << ",\"capture_attempted\":" << b(s.pipeline_binary_capture_attempted)
