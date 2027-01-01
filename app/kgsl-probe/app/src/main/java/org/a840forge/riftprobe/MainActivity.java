@@ -50,9 +50,8 @@ public final class MainActivity extends Activity {
         TextView explanation = new TextView(this);
         explanation.setText(
                 "سه آزمون مستقل: چرخهٔ منابع KGSL؛ اجرای Compute و زمان‌سنجی GPU در Vulkan؛ "
-                + "و اجرای Shader تولیدشده توسط کامپایلر RIFT (ورودی ۱۷، خروجی مورد انتظار ۵۶).\n"
-                + "این آزمون‌ها از بافرهای متعلق به برنامه استفاده می‌کنند و به‌تنهایی معیار FPS بازی نیستند. "
-                + "در صورت cleanup_deferred=true برنامه را ببند و دوباره باز کن.");
+                + "و ریزبنچمارک Shader تولیدشده توسط کامپایلر RIFT. آزمون سوم زنجیرهٔ وابستهٔ ۱۹۲ عملیات صحیح را از IR به SPIR-V تبدیل می‌کند؛ ورودی ۱۷ از Storage Buffer خوانده می‌شود و یک warm-up به‌علاوهٔ ۶۴ dispatch زمان‌گیری‌شده اجرا می‌شوند. خروجی با محاسبهٔ مرجع CPU تطبیق داده می‌شود.\n"
+                + "این بنچمارک تأخیر زنجیرهٔ محاسباتی یک invocation را همراه بارگذاری/ذخیره و barrierها می‌سنجد؛ معیار توان ALU موازی، پهنای باند حافظه یا FPS بازی نیست. فقط از بافرهای متعلق به برنامه استفاده می‌شود. در صورت cleanup_deferred=true برنامه را ببند و دوباره باز کن.");
         explanation.setTextSize(13.0f);
         explanation.setPadding(0, pad / 3, 0, pad / 2);
         content.addView(explanation);
