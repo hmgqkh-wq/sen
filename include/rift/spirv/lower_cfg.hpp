@@ -16,6 +16,27 @@ enum class BufferResourceClass : std::uint8_t {
     storage_buffer
 };
 
+using MemoryEffectTokenId = std::uint32_t;
+inline constexpr MemoryEffectTokenId kInitialMemoryEffectToken = 0U;
+inline constexpr MemoryEffectTokenId kInvalidMemoryEffectToken = UINT32_MAX;
+
+struct MemoryEffectIncoming final {
+    ir::BlockId predecessor{ir::kInvalidBlock};
+    MemoryEffectTokenId token{kInvalidMemoryEffectToken};
+};
+
+struct MemoryEffectPhi final {
+    ir::BlockId block{ir::kInvalidBlock};
+    MemoryEffectTokenId result{kInvalidMemoryEffectToken};
+    std::vector<MemoryEffectIncoming> incoming;
+};
+
+struct BlockMemoryEffect final {
+    ir::BlockId block{ir::kInvalidBlock};
+    MemoryEffectTokenId entry{kInvalidMemoryEffectToken};
+    MemoryEffectTokenId exit{kInvalidMemoryEffectToken};
+};
+
 struct BufferLoadInfo final {
     // The SPIR-V result ID is represented as an opaque scalar SSA parameter
     // until RIFT has an executable descriptor-backed memory instruction.
@@ -37,6 +58,28 @@ struct BufferLoadInfo final {
     // Address uniformity is independent of loaded-value uniformity.
     ir::Uniformity address_uniformity{ir::Uniformity::unknown};
     bool descriptor_non_writable{false};
+    ir::BlockId source_block{ir::kInvalidBlock};
+    std::size_t source_instruction_index{0U};
+    MemoryEffectTokenId effect_in{kInvalidMemoryEffectToken};
+    MemoryEffectTokenId effect_out{kInvalidMemoryEffectToken};
+};
+
+struct BufferStoreInfo final {
+    ir::ValueId stored_value{ir::kInvalidValue};
+    std::uint32_t descriptor_set{0U};
+    std::uint32_t binding{0U};
+    BufferResourceClass resource_class{BufferResourceClass::storage_buffer};
+    std::uint64_t base_offset_bytes{0U};
+    ir::ValueId dynamic_index{ir::kInvalidValue};
+    std::uint32_t array_stride_bytes{0U};
+    std::uint32_t array_length{0U};
+    std::uint32_t access_size_bytes{4U};
+    std::uint32_t alignment_bytes{0U};
+    ir::Uniformity address_uniformity{ir::Uniformity::unknown};
+    ir::BlockId source_block{ir::kInvalidBlock};
+    std::size_t source_instruction_index{0U};
+    MemoryEffectTokenId effect_in{kInvalidMemoryEffectToken};
+    MemoryEffectTokenId effect_out{kInvalidMemoryEffectToken};
 };
 
 struct CfgLoweringResult final {
@@ -46,6 +89,9 @@ struct CfgLoweringResult final {
     std::vector<ir::Uniformity> parameter_uniformity;
     // Memory provenance is explicit; loads are not misrepresented as pure ops.
     std::vector<BufferLoadInfo> buffer_loads;
+    std::vector<BufferStoreInfo> buffer_stores;
+    std::vector<MemoryEffectPhi> memory_effect_phis;
+    std::vector<BlockMemoryEffect> block_memory_effects;
     std::vector<LoweringDiagnostic> diagnostics;
 };
 
