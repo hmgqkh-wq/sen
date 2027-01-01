@@ -34,6 +34,16 @@ struct KgslGpuMemFreeId final {
     std::uint32_t reserved;
 };
 
+struct KgslGpuMemGetInfo final {
+    unsigned long gpuaddr;
+    std::uint32_t id;
+    std::uint32_t flags;
+    std::size_t size;
+    std::size_t mmapsize;
+    unsigned long useraddr;
+    unsigned long reserved[4];
+};
+
 struct KgslGpuMemSyncCache final {
     unsigned long gpuaddr;
     std::uint32_t id;
@@ -49,6 +59,10 @@ static_assert(sizeof(KgslGpuMemAllocId) == 48U);
 static_assert(offsetof(KgslGpuMemAllocId, size) == 8U);
 static_assert(offsetof(KgslGpuMemAllocId, gpuaddr) == 24U);
 static_assert(sizeof(KgslGpuMemFreeId) == 8U);
+static_assert(sizeof(KgslGpuMemGetInfo) == 72U);
+static_assert(offsetof(KgslGpuMemGetInfo, size) == 16U);
+static_assert(offsetof(KgslGpuMemGetInfo, useraddr) == 32U);
+static_assert(offsetof(KgslGpuMemGetInfo, reserved) == 40U);
 static_assert(sizeof(KgslGpuMemSyncCache) == 32U);
 static_assert(offsetof(KgslGpuMemSyncCache, offset) == 16U);
 
@@ -61,6 +75,8 @@ constexpr unsigned long kIoctlGpuMemAllocId =
     static_cast<unsigned long>(_IOWR(0x09, 0x34, KgslGpuMemAllocId));
 constexpr unsigned long kIoctlGpuMemFreeId =
     static_cast<unsigned long>(_IOWR(0x09, 0x35, KgslGpuMemFreeId));
+constexpr unsigned long kIoctlGpuMemGetInfo =
+    static_cast<unsigned long>(_IOWR(0x09, 0x36, KgslGpuMemGetInfo));
 constexpr unsigned long kIoctlGpuMemSyncCache =
     static_cast<unsigned long>(_IOW(0x09, 0x37, KgslGpuMemSyncCache));
 
@@ -123,8 +139,8 @@ KgslBuffer& KgslBuffer::operator=(KgslBuffer&& other) noexcept {
 }
 
 bool KgslBuffer::valid() const noexcept {
-    return descriptor_ >= 0 && id_ != 0U && gpu_address_ != 0U &&
-           size_ != 0U;
+    return descriptor_ >= 0 && owner_token_ != 0U && id_ != 0U &&
+           gpu_address_ != 0U && size_ != 0U;
 }
 
 std::uint32_t KgslBuffer::id() const noexcept {
@@ -272,7 +288,7 @@ KgslMemoryResult KgslDevice::open(const std::string_view path) {
 }
 
 bool KgslDevice::is_open() const noexcept {
-    return descriptor_ >= 0;
+    return descriptor_ >= 0 && owner_token_ != 0U;
 }
 
 KgslMemoryResult KgslDevice::allocate_buffer(
@@ -320,7 +336,9 @@ KgslMemoryResult KgslDevice::allocate_buffer(
     candidate.mapping_size_ = allocation.mmapsize;
     candidate.gpu_address_ = static_cast<std::uint64_t>(allocation.gpuaddr);
 
-    if (cpu_map) {
+    const bool kernel_granted_cpu_map =
+        cpu_map && (allocation.flags & kKgslMemoryUseCpuMap) != 0U;
+    if (kernel_granted_cpu_map) {
         const long raw_page_size = ::sysconf(_SC_PAGESIZE);
         if (raw_page_size <= 0L) {
             const int error = errno == 0 ? EINVAL : errno;
@@ -328,7 +346,8 @@ KgslMemoryResult KgslDevice::allocate_buffer(
             return {KgslMemoryStatus::mapping_error, error};
         }
         const auto page_size = static_cast<std::uint64_t>(raw_page_size);
-        if (allocation.id >
+        if (page_size == 0U ||
+            allocation.id >
                 static_cast<std::uint64_t>(
                     std::numeric_limits<off_t>::max()) / page_size ||
             allocation.mmapsize % static_cast<std::size_t>(page_size) != 0U) {
@@ -352,11 +371,39 @@ KgslMemoryResult KgslDevice::allocate_buffer(
             return {KgslMemoryStatus::mapping_error, error};
         }
         candidate.mapping_ = mapped;
+    }
 
-        if (candidate.gpu_address_ == 0U &&
-            (allocation.flags & kKgslMemoryUseCpuMap) != 0U) {
+    // GPUMEM_GET_INFO is authoritative for the post-mmap GPU address and the
+    // userspace mapping. Some older kernels do not expose this query, so only
+    // unsupported-ioctl errors use the documented same-VA mapping fallback.
+    KgslGpuMemGetInfo info{};
+    info.id = allocation.id;
+    if (::ioctl(candidate.descriptor_, kIoctlGpuMemGetInfo, &info) == 0) {
+        if (info.id != allocation.id || info.gpuaddr == 0UL ||
+            info.size < requested_size || info.mmapsize < info.size) {
+            candidate.reset();
+            return {KgslMemoryStatus::system_error, EPROTO};
+        }
+
+        if (candidate.mapping_ != nullptr && info.useraddr != 0UL &&
+            info.useraddr != reinterpret_cast<unsigned long>(candidate.mapping_)) {
+            candidate.reset();
+            return {KgslMemoryStatus::mapping_error, EPROTO};
+        }
+
+        candidate.gpu_address_ = static_cast<std::uint64_t>(info.gpuaddr);
+        candidate.size_ = info.size;
+        candidate.mapping_size_ = info.mmapsize;
+    } else {
+        const int error = errno;
+        if (error != ENOTTY && error != ENOSYS && error != EOPNOTSUPP) {
+            candidate.reset();
+            return {KgslMemoryStatus::system_error, error};
+        }
+
+        if (candidate.gpu_address_ == 0U && candidate.mapping_ != nullptr) {
             candidate.gpu_address_ = static_cast<std::uint64_t>(
-                reinterpret_cast<std::uintptr_t>(mapped));
+                reinterpret_cast<std::uintptr_t>(candidate.mapping_));
         }
     }
 
