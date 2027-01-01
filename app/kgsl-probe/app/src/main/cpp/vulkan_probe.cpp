@@ -129,6 +129,8 @@ struct State final {
     VkQueryPool timestamp_query_pool{VK_NULL_HANDLE};
     VkPhysicalDeviceProperties properties{};
     VkPhysicalDeviceSubgroupProperties subgroup_properties{};
+    VkPhysicalDeviceSubgroupSizeControlProperties subgroup_size_control_properties{};
+    VkPhysicalDeviceShaderIntegerDotProductProperties integer_dot_product_properties{};
     std::vector<std::uint32_t> shader_words{};
     std::string entry_point_name{"main"};
     std::uint32_t expected_value{rift::platform::kVulkanProbeExpectedValue};
@@ -237,6 +239,11 @@ struct State final {
     bool timestamps_supported{false};
     bool timestamp_query_pool_created{false};
     bool timestamp_result_available{false};
+    bool subgroup_size_control_query_available{false};
+    bool subgroup_size_control_supported{false};
+    bool compute_full_subgroups_supported{false};
+    bool integer_dot_product_query_available{false};
+    bool integer_dot_product_supported{false};
     bool executable_extension_supported{false};
     bool executable_feature_supported{false};
     bool executable_extension_enabled{false};
@@ -617,6 +624,8 @@ void discover_pipeline_executable_support(State& s) {
         if (s.executable_extension_enumeration_result != VK_SUCCESS) return;
     }
 
+    bool has_subgroup_size_control_extension = false;
+    bool has_integer_dot_product_extension = false;
     s.device_extensions.clear();
     s.device_extensions.reserve(extensions.size());
     for (const VkExtensionProperties& extension : extensions) {
@@ -629,6 +638,14 @@ void discover_pipeline_executable_support(State& s) {
                 VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME) == 0) {
             s.executable_extension_supported = true;
         }
+        if (std::strcmp(extension.extensionName,
+                VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME) == 0) {
+            has_subgroup_size_control_extension = true;
+        }
+        if (std::strcmp(extension.extensionName,
+                VK_KHR_SHADER_INTEGER_DOT_PRODUCT_EXTENSION_NAME) == 0) {
+            has_integer_dot_product_extension = true;
+        }
 #if defined(VK_AMD_shader_info)
         if (std::strcmp(extension.extensionName,
                 VK_AMD_SHADER_INFO_EXTENSION_NAME) == 0) {
@@ -637,17 +654,83 @@ void discover_pipeline_executable_support(State& s) {
 #endif
     }
 
+    const std::uint32_t api_version = s.properties.apiVersion;
+    const bool core_13_or_newer =
+        VK_VERSION_MAJOR(api_version) > 1U ||
+        (VK_VERSION_MAJOR(api_version) == 1U &&
+         VK_VERSION_MINOR(api_version) >= 3U);
+    s.subgroup_size_control_query_available =
+        core_13_or_newer || has_subgroup_size_control_extension;
+    s.integer_dot_product_query_available =
+        core_13_or_newer || has_integer_dot_product_extension;
+
+    // Query core/extension properties only when the structure is valid for
+    // this physical device. The original subgroup properties are always core.
+    s.subgroup_properties.sType =
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
+    void* property_chain = &s.subgroup_properties;
+    if (s.integer_dot_product_query_available) {
+        s.integer_dot_product_properties = {};
+        s.integer_dot_product_properties.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_INTEGER_DOT_PRODUCT_PROPERTIES;
+        s.integer_dot_product_properties.pNext = property_chain;
+        property_chain = &s.integer_dot_product_properties;
+    }
+    if (s.subgroup_size_control_query_available) {
+        s.subgroup_size_control_properties = {};
+        s.subgroup_size_control_properties.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES;
+        s.subgroup_size_control_properties.pNext = property_chain;
+        property_chain = &s.subgroup_size_control_properties;
+    }
+    VkPhysicalDeviceProperties2 properties{};
+    properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    properties.pNext = property_chain;
+    vkGetPhysicalDeviceProperties2(s.physical, &properties);
+    s.properties = properties.properties;
+
+    VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR executable_feature{};
+    executable_feature.sType =
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR;
+    VkPhysicalDeviceSubgroupSizeControlFeatures subgroup_size_feature{};
+    subgroup_size_feature.sType =
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES;
+    VkPhysicalDeviceShaderIntegerDotProductFeatures dot_product_feature{};
+    dot_product_feature.sType =
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_INTEGER_DOT_PRODUCT_FEATURES;
+
+    void* feature_chain = nullptr;
     if (s.executable_extension_supported) {
-        VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR executable_feature{};
-        executable_feature.sType =
-            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR;
+        executable_feature.pNext = feature_chain;
+        feature_chain = &executable_feature;
+    }
+    if (s.integer_dot_product_query_available) {
+        dot_product_feature.pNext = feature_chain;
+        feature_chain = &dot_product_feature;
+    }
+    if (s.subgroup_size_control_query_available) {
+        subgroup_size_feature.pNext = feature_chain;
+        feature_chain = &subgroup_size_feature;
+    }
+    if (feature_chain != nullptr) {
         VkPhysicalDeviceFeatures2 features{};
         features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-        features.pNext = &executable_feature;
+        features.pNext = feature_chain;
         vkGetPhysicalDeviceFeatures2(s.physical, &features);
-        s.executable_feature_supported =
-            executable_feature.pipelineExecutableInfo == VK_TRUE;
     }
+
+    s.subgroup_size_control_supported =
+        s.subgroup_size_control_query_available &&
+        subgroup_size_feature.subgroupSizeControl == VK_TRUE;
+    s.compute_full_subgroups_supported =
+        s.subgroup_size_control_query_available &&
+        subgroup_size_feature.computeFullSubgroups == VK_TRUE;
+    s.integer_dot_product_supported =
+        s.integer_dot_product_query_available &&
+        dot_product_feature.shaderIntegerDotProduct == VK_TRUE;
+    s.executable_feature_supported =
+        s.executable_extension_supported &&
+        executable_feature.pipelineExecutableInfo == VK_TRUE;
 }
 
 void load_pipeline_executable_functions(State& s) {
@@ -861,7 +944,7 @@ void collect_amd_shader_info(State& s) {
         s.amd_lds_usage_size_bytes =
             statistics.resourceUsage.ldsUsageSizeInBytes;
         s.amd_scratch_memory_usage_size_bytes =
-            statistics.resourceUsage.scratchMemUsageSizeInBytes;
+            statistics.resourceUsage.scratchMemUsageInBytes;
         s.amd_physical_vgprs = statistics.numPhysicalVgprs;
         s.amd_physical_sgprs = statistics.numPhysicalSgprs;
         s.amd_available_vgprs = statistics.numAvailableVgprs;
@@ -1601,7 +1684,38 @@ std::string make_report(const State& s) {
       << ",\"max_shared_memory_bytes\":"
       << s.properties.limits.maxComputeSharedMemorySize
       << ",\"max_storage_buffer_range\":"
-      << s.properties.limits.maxStorageBufferRange << "}}"
+      << s.properties.limits.maxStorageBufferRange << "},\"subgroup_size_control\":{"
+      << "\"query_available\":" << b(s.subgroup_size_control_query_available)
+      << ",\"feature_supported\":" << b(s.subgroup_size_control_supported)
+      << ",\"compute_full_subgroups\":" << b(s.compute_full_subgroups_supported)
+      << ",\"min_size\":" << s.subgroup_size_control_properties.minSubgroupSize
+      << ",\"max_size\":" << s.subgroup_size_control_properties.maxSubgroupSize
+      << ",\"max_compute_workgroup_subgroups\":"
+      << s.subgroup_size_control_properties.maxComputeWorkgroupSubgroups
+      << ",\"required_size_stages\":"
+      << s.subgroup_size_control_properties.requiredSubgroupSizeStages
+      << "},\"integer_dot_product\":{"
+      << "\"query_available\":" << b(s.integer_dot_product_query_available)
+      << ",\"feature_supported\":" << b(s.integer_dot_product_supported)
+      << ",\"8bit_unsigned_accelerated\":"
+      << b(s.integer_dot_product_properties.integerDotProduct8BitUnsignedAccelerated == VK_TRUE)
+      << ",\"8bit_signed_accelerated\":"
+      << b(s.integer_dot_product_properties.integerDotProduct8BitSignedAccelerated == VK_TRUE)
+      << ",\"8bit_mixed_accelerated\":"
+      << b(s.integer_dot_product_properties.integerDotProduct8BitMixedSignednessAccelerated == VK_TRUE)
+      << ",\"4x8_packed_unsigned_accelerated\":"
+      << b(s.integer_dot_product_properties.integerDotProduct4x8BitPackedUnsignedAccelerated == VK_TRUE)
+      << ",\"4x8_packed_signed_accelerated\":"
+      << b(s.integer_dot_product_properties.integerDotProduct4x8BitPackedSignedAccelerated == VK_TRUE)
+      << ",\"4x8_packed_mixed_accelerated\":"
+      << b(s.integer_dot_product_properties.integerDotProduct4x8BitPackedMixedSignednessAccelerated == VK_TRUE)
+      << ",\"16bit_unsigned_accelerated\":"
+      << b(s.integer_dot_product_properties.integerDotProduct16BitUnsignedAccelerated == VK_TRUE)
+      << ",\"16bit_signed_accelerated\":"
+      << b(s.integer_dot_product_properties.integerDotProduct16BitSignedAccelerated == VK_TRUE)
+      << ",\"16bit_mixed_accelerated\":"
+      << b(s.integer_dot_product_properties.integerDotProduct16BitMixedSignednessAccelerated == VK_TRUE)
+      << "}}"
       << ",\"device\":{\"created\":" << b(s.device_created)
       << ",\"result\":" << static_cast<int>(s.device_result)
       << ",\"queue_retrieved\":" << b(s.queue_retrieved) << "}"

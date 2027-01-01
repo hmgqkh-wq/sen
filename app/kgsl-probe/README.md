@@ -169,3 +169,25 @@ A reported zero in a driver-specific instruction statistic is not interpreted
 as proof that a corresponding SPIR-V memory operation disappeared. Compare
 driver statistics with the emitted SPIR-V and independently validated
 readback; investigate inconsistencies with purpose-built control shaders.
+
+
+## RIFT v0.13.0 — subgroup-size and integer dot-product capability discovery
+
+The runtime capability report now includes Vulkan 1.3 subgroup-size-control
+properties and feature flags when available through core Vulkan 1.3 or
+`VK_EXT_subgroup_size_control`: minimum and maximum subgroup size,
+maximum compute workgroup subgroups, required-size shader stages,
+`subgroupSizeControl`, and `computeFullSubgroups`.
+
+It also queries shader integer dot-product support when available through
+core Vulkan 1.3 or `VK_KHR_shader_integer_dot_product`. The report distinguishes
+the general `shaderIntegerDotProduct` feature from per-format accelerated
+capabilities, including signed, unsigned and mixed 8-bit, packed 4x8-bit and
+16-bit operations. Discovery does not enable these features or modify the
+benchmark shader. Enabling a discovered feature for an actual shader pipeline
+will be a separate opt-in experiment with correctness validation.
+
+The AMD shader-info compile-time member name was aligned with the Vulkan NDK
+header: `scratchMemUsageInBytes`. AMD binary, disassembly and statistics query
+types remain optional and driver-defined; lack of support does not invalidate
+the existing compute correctness benchmark.
