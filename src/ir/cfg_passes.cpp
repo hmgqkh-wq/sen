@@ -46,6 +46,77 @@ struct InstructionRef final {
     std::size_t instruction_index{0U};
 };
 
+std::size_t fold_constant_phi_nodes(GraphFunction& function) {
+    std::size_t folded_total = 0U;
+    bool made_progress = true;
+    while (made_progress) {
+        made_progress = false;
+        std::unordered_map<ValueId, ConstantValue> constants;
+        for (const BasicBlock& block : function.blocks) {
+            for (const Instruction& instruction : block.instructions) {
+                if (instruction.opcode == Opcode::constant_u32) {
+                    constants.insert_or_assign(
+                        instruction.result,
+                        ConstantValue{ValueType::u32, instruction.immediate});
+                } else if (instruction.opcode == Opcode::constant_bool) {
+                    constants.insert_or_assign(
+                        instruction.result,
+                        ConstantValue{ValueType::boolean, instruction.immediate});
+                }
+            }
+        }
+
+        for (BasicBlock& block : function.blocks) {
+            std::vector<PhiNode> remaining_phis;
+            std::vector<Instruction> folded_constants;
+            remaining_phis.reserve(block.phis.size());
+            folded_constants.reserve(block.phis.size());
+
+            for (const PhiNode& phi : block.phis) {
+                bool have_common_value = false;
+                ConstantValue common{};
+                bool all_inputs_match = !phi.incoming.empty();
+                for (const PhiIncoming& incoming : phi.incoming) {
+                    const auto found = constants.find(incoming.value);
+                    if (found == constants.end() || found->second.type != phi.type) {
+                        all_inputs_match = false;
+                        break;
+                    }
+                    if (!have_common_value) {
+                        common = found->second;
+                        have_common_value = true;
+                    } else if (common.bits != found->second.bits) {
+                        all_inputs_match = false;
+                        break;
+                    }
+                }
+
+                if (!all_inputs_match || !have_common_value) {
+                    remaining_phis.push_back(phi);
+                    continue;
+                }
+
+                const Opcode constant_opcode = common.type == ValueType::u32
+                    ? Opcode::constant_u32 : Opcode::constant_bool;
+                folded_constants.emplace_back(
+                    phi.result, constant_opcode, kInvalidValue, kInvalidValue,
+                    common.bits);
+                ++folded_total;
+                made_progress = true;
+            }
+
+            if (!folded_constants.empty()) {
+                block.phis = std::move(remaining_phis);
+                block.instructions.insert(
+                    block.instructions.begin(),
+                    folded_constants.begin(), folded_constants.end());
+            }
+        }
+    }
+    return folded_total;
+}
+
+
 bool fold_instruction(
     Instruction& instruction,
     const std::unordered_map<ValueId, ConstantValue>& constants,
@@ -885,6 +956,7 @@ bool optimize_cfg(
     }
 
     GraphFunction candidate = function;
+    const std::size_t folded_phi_count = fold_constant_phi_nodes(candidate);
     std::unordered_map<ValueId, ConstantValue> constants;
     std::unordered_map<ValueId, std::vector<InstructionRef>> users;
     std::vector<ValueId> worklist;
@@ -1075,6 +1147,7 @@ bool optimize_cfg(
     function = std::move(candidate);
     stats.instructions_folded = folded_count;
     stats.common_subexpressions_removed = common_subexpressions_removed;
+    stats.phis_folded = folded_phi_count;
     // Count both direct CSE deletions and the later dead-value cleanup.
     // common_subexpressions_removed remains a subset for pass-level telemetry.
     stats.instructions_removed =
