@@ -2234,7 +2234,7 @@ std::string make_report(const State& s) {
       << b(s.compiler_separate_input_output_buffers)
       << ",\"final_output_is_output_buffer\":"
       << b(s.final_output_is_output_buffer)
-      << ",\"total_dispatches_including_warmup\":
+      << ",\"total_dispatches_including_warmup\":"
       << s.compiler_total_dispatch_count
       << ",\"source_ir_integer_operations_per_invocation\":"
       << s.compiler_operation_count
@@ -2280,7 +2280,7 @@ std::string make_report(const State& s) {
       << ",\"output_invalidate_result\":"
       << static_cast<int>(s.output_invalidate_result)
       << ",\"output_host_visible\":" << b(s.output_host_visible)
-      << ",\"verified_elements\":
+      << ",\"verified_elements\":"
       << (s.verified
               ? (s.compiler_parallel_invocations
                      ? s.compiler_expected_values.size() : 1U)
