@@ -4,6 +4,8 @@
 #include <cerrno>
 #include <cstdint>
 #include <limits>
+#include <memory>
+#include <new>
 #include <string>
 #include <utility>
 
@@ -107,6 +109,27 @@ KgslMemoryResult make_system_error(
 
 } // namespace
 
+struct KgslBufferLifetime final {
+    int descriptor{-1};
+    std::uint32_t id{0U};
+    void* mapping{nullptr};
+    std::size_t mapping_size{0U};
+
+    ~KgslBufferLifetime() noexcept {
+#if defined(__ANDROID__)
+        if (mapping != nullptr && mapping_size != 0U) {
+            (void)::munmap(mapping, mapping_size);
+        }
+        if (descriptor >= 0 && id != 0U) {
+            free_allocation(descriptor, id);
+        }
+        if (descriptor >= 0) {
+            (void)::close(descriptor);
+        }
+#endif
+    }
+};
+
 bool valid_kgsl_memory_range(
     const std::size_t allocation_size,
     const std::size_t offset,
@@ -128,6 +151,7 @@ KgslBuffer& KgslBuffer::operator=(KgslBuffer&& other) noexcept {
         return *this;
     }
     reset();
+    lifetime_ = std::move(other.lifetime_);
     descriptor_ = std::exchange(other.descriptor_, -1);
     owner_token_ = std::exchange(other.owner_token_, 0U);
     id_ = std::exchange(other.id_, 0U);
@@ -139,7 +163,8 @@ KgslBuffer& KgslBuffer::operator=(KgslBuffer&& other) noexcept {
 }
 
 bool KgslBuffer::valid() const noexcept {
-    return descriptor_ >= 0 && owner_token_ != 0U && id_ != 0U &&
+    return lifetime_ != nullptr && descriptor_ >= 0 &&
+           owner_token_ != 0U && id_ != 0U &&
            gpu_address_ != 0U && size_ != 0U;
 }
 
@@ -227,17 +252,22 @@ KgslMemoryResult KgslBuffer::sync_from_gpu(
 }
 
 void KgslBuffer::reset() noexcept {
+    if (lifetime_ != nullptr) {
+        lifetime_.reset();
+    } else {
 #if defined(__ANDROID__)
-    if (mapping_ != nullptr && mapping_size_ != 0U) {
-        (void)::munmap(mapping_, mapping_size_);
-    }
-    if (descriptor_ >= 0 && id_ != 0U) {
-        free_allocation(descriptor_, id_);
-    }
-    if (descriptor_ >= 0) {
-        (void)::close(descriptor_);
-    }
+        // Failure-path cleanup before a shared lifetime lease is installed.
+        if (mapping_ != nullptr && mapping_size_ != 0U) {
+            (void)::munmap(mapping_, mapping_size_);
+        }
+        if (descriptor_ >= 0 && id_ != 0U) {
+            free_allocation(descriptor_, id_);
+        }
+        if (descriptor_ >= 0) {
+            (void)::close(descriptor_);
+        }
 #endif
+    }
     descriptor_ = -1;
     owner_token_ = 0U;
     id_ = 0U;
@@ -418,6 +448,18 @@ KgslMemoryResult KgslDevice::allocate_buffer(
     if (candidate.gpu_address_ == 0U) {
         candidate.reset();
         return {KgslMemoryStatus::system_error, EPROTO};
+    }
+
+    try {
+        auto lifetime = std::make_shared<KgslBufferLifetime>();
+        lifetime->descriptor = candidate.descriptor_;
+        lifetime->id = candidate.id_;
+        lifetime->mapping = candidate.mapping_;
+        lifetime->mapping_size = candidate.mapping_size_;
+        candidate.lifetime_ = std::move(lifetime);
+    } catch (const std::bad_alloc&) {
+        candidate.reset();
+        return {KgslMemoryStatus::system_error, ENOMEM};
     }
 
     output = std::move(candidate);
