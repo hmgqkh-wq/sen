@@ -85,6 +85,13 @@ struct KgslSubmitCommands final {
     std::uint32_t reserved[4];
 };
 
+struct KgslGpuMemSyncCacheBulk final {
+    std::uint64_t id_list;
+    std::uint32_t count;
+    std::uint32_t op;
+    std::uint32_t reserved[2];
+};
+
 static_assert(sizeof(KgslDrawContextCreate) == 8U);
 static_assert(sizeof(KgslDrawContextDestroy) == 4U);
 static_assert(sizeof(KgslDeviceWaitTimestampContext) == 12U);
@@ -99,6 +106,9 @@ static_assert(sizeof(KgslSubmitCommands) == 56U);
 static_assert(offsetof(KgslSubmitCommands, cmdlist) == 8U);
 static_assert(offsetof(KgslSubmitCommands, synclist) == 24U);
 static_assert(offsetof(KgslSubmitCommands, timestamp) == 36U);
+static_assert(sizeof(KgslGpuMemSyncCacheBulk) == 24U);
+static_assert(offsetof(KgslGpuMemSyncCacheBulk, count) == 8U);
+static_assert(offsetof(KgslGpuMemSyncCacheBulk, reserved) == 16U);
 static_assert(sizeof(void*) == 8U);
 
 constexpr std::uint32_t kKgslMaximumWaitMs = 120000U;
@@ -115,6 +125,8 @@ constexpr unsigned long kIoctlWaitTimestampContext =
         _IOW(0x09, 0x07, KgslDeviceWaitTimestampContext));
 constexpr unsigned long kIoctlSubmitCommands =
     static_cast<unsigned long>(_IOWR(0x09, 0x3D, KgslSubmitCommands));
+constexpr unsigned long kIoctlGpuMemSyncCacheBulk =
+    static_cast<unsigned long>(_IOWR(0x09, 0x3C, KgslGpuMemSyncCacheBulk));
 constexpr unsigned long kIoctlGpuCommand =
     static_cast<unsigned long>(_IOWR(0x09, 0x4A, KgslGpuCommand));
 
@@ -288,17 +300,24 @@ KgslSubmissionResult KgslContext::submit(
     ib_list.reserve(command_buffers.size() + memory_objects.size());
 
     std::vector<std::shared_ptr<void>> retained_resources;
+    std::vector<const KgslBuffer*> retained_buffers;
+    std::vector<std::uint32_t> cache_sync_ids;
     retained_resources.reserve(command_buffers.size() + memory_objects.size());
+    retained_buffers.reserve(command_buffers.size() + memory_objects.size());
+    cache_sync_ids.reserve(command_buffers.size() + memory_objects.size());
     std::unordered_set<std::uint32_t> retained_ids;
     retained_ids.reserve(command_buffers.size() + memory_objects.size());
 
-    const auto retain_buffer = [&retained_resources, &retained_ids](
+    const auto retain_buffer = [&retained_resources, &retained_buffers,
+                                &cache_sync_ids, &retained_ids](
         const KgslBuffer& buffer) {
         if (buffer.lifetime_ == nullptr) {
             return false;
         }
         if (retained_ids.insert(buffer.id()).second) {
             retained_resources.push_back(buffer.lifetime_);
+            retained_buffers.push_back(&buffer);
+            cache_sync_ids.push_back(buffer.id());
         }
         return true;
     };
@@ -342,6 +361,7 @@ KgslSubmissionResult KgslContext::submit(
             return {KgslSubmissionStatus::wrong_device, 0, 0U};
         }
         if (!valid_kgsl_memory_range(buffer->size(), 0U, buffer->size()) ||
+            (buffer->size() & 3U) != 0U ||
             !object_ids.insert(buffer->id()).second ||
             !retain_buffer(*buffer)) {
             return {KgslSubmissionStatus::invalid_argument, 0, 0U};
@@ -357,6 +377,37 @@ KgslSubmissionResult KgslContext::submit(
     // Preferred modern interface. KGSL_CMDBATCH_MEMLIST tells the kernel
     // that ibdesc entries carrying KGSL_IBDESC_MEMLIST are resource objects,
     // not executable indirect buffers.
+    // Publish all CPU-written command/resource buffers before submitting
+    // the batch. Prefer the kernel's bulk cache sync; older kernels fall back
+    // to one range sync per unique allocation ID.
+    if (!cache_sync_ids.empty()) {
+        const auto user_pointer = [](const void* pointer) noexcept {
+            return static_cast<std::uint64_t>(
+                reinterpret_cast<std::uintptr_t>(pointer));
+        };
+        KgslGpuMemSyncCacheBulk bulk_sync{};
+        bulk_sync.id_list = user_pointer(cache_sync_ids.data());
+        bulk_sync.count = static_cast<std::uint32_t>(cache_sync_ids.size());
+        bulk_sync.op = 1U; // KGSL_GPUMEM_CACHE_CLEAN
+        if (::ioctl(descriptor_, kIoctlGpuMemSyncCacheBulk, &bulk_sync) < 0) {
+            const int bulk_error = errno;
+            if (bulk_error != ENOTTY && bulk_error != ENOSYS &&
+                bulk_error != EOPNOTSUPP) {
+                return {KgslSubmissionStatus::system_error, bulk_error, 0U};
+            }
+            for (const KgslBuffer* const buffer : retained_buffers) {
+                const KgslMemoryResult synced =
+                    buffer->sync_to_gpu(0U, buffer->size());
+                if (!synced) {
+                    return {
+                        KgslSubmissionStatus::system_error,
+                        synced.system_error == 0 ? EIO : synced.system_error,
+                        0U};
+                }
+            }
+        }
+    }
+
     KgslSubmitCommands modern{};
     modern.context_id = id_;
     modern.flags = memory_objects.empty() ? 0U : kKgslCmdbatchMemlist;
