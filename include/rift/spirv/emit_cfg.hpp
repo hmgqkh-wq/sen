@@ -14,12 +14,17 @@ struct CfgEmissionResult final {
     std::vector<std::string> diagnostics;
 };
 
-// Emits a Vulkan 1.4-valid SPIR-V module containing a small compute entry
-// point and the supplied GraphFunction as a scalar helper function. The
-// GraphFunction is verified before emission; generated SPIR-V is validated
-// again before success is reported. This is an IR-to-SPIR-V writer, not an
-// A840 machine-code backend.
+// Emits a Vulkan 1.4-valid SPIR-V module with a no-op compute entry and the
+// supplied GraphFunction as a scalar helper. The entry does not invoke it.
 [[nodiscard]] CfgEmissionResult emit_cfg_module(
     const ir::GraphFunction& function);
+
+// Emits a Vulkan 1.1 / SPIR-V 1.3 compute module that invokes a one-parameter
+// u32 GraphFunction with input_value and stores its u32 result in descriptor
+// set 0, binding 0 (a one-element storage buffer). Validation is all-or-nothing.
+// This is an SPIR-V backend, not an A840 machine-code backend.
+[[nodiscard]] CfgEmissionResult emit_cfg_compute_module(
+    const ir::GraphFunction& function,
+    std::uint32_t input_value);
 
 } // namespace rift::spirv
