@@ -53,7 +53,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
   -Wshadow -Wconversion -Wsign-conversion)
 endif()
 
-add_library(rift_spirv STATIC src/spirv/module.cpp src/spirv/lower.cpp src/spirv/lower_cfg.cpp src/spirv/emit_cfg.cpp src/spirv/compile_cfg.cpp)
+add_library(rift_spirv STATIC src/spirv/module.cpp src/spirv/optimizer.cpp src/spirv/lower.cpp src/spirv/lower_cfg.cpp src/spirv/emit_cfg.cpp src/spirv/compile_cfg.cpp)
 add_library(RIFT::Spirv ALIAS rift_spirv)
 target_include_directories(rift_spirv PUBLIC
  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
@@ -88,6 +88,7 @@ if(RIFT_BUILD_TESTS AND NOT ANDROID)
   tests/test_ring_buffer.cpp
   tests/test_kgsl_probe.cpp
   tests/test_spirv.cpp
+  tests/test_spirv_optimizer.cpp
   tests/test_vulkan_probe_shader.cpp
   tests/test_spirv_lower.cpp
   tests/test_spirv_cfg.cpp
@@ -131,6 +132,7 @@ if(RIFT_BUILD_FUZZERS AND NOT ANDROID)
  # production build; only the dedicated fuzz binary links these instrumented copies.
  add_library(rift_spirv_fuzz STATIC
   src/spirv/module.cpp
+  src/spirv/optimizer.cpp
   src/spirv/lower.cpp
   src/spirv/lower_cfg.cpp
   src/spirv/emit_cfg.cpp

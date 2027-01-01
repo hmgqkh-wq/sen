@@ -3,6 +3,7 @@
 #include "rift/spirv/lower_cfg.hpp"
 #include "rift/spirv/emit_cfg.hpp"
 #include "rift/spirv/compile_cfg.hpp"
+#include "rift/spirv/optimizer.hpp"
 #include "rift/ir/cfg_passes.hpp"
 
 #include <cstddef>
@@ -35,6 +36,14 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
     const rift::spirv::ModuleReport report =
         rift::spirv::validate_module(words);
     if (report.valid) {
+        const auto optimized = rift::spirv::fold_integer_constants(words);
+        if (words[0U] == 0x07230203U && !optimized.success) {
+            std::fprintf(stderr, "RIFT SPIR-V optimizer rejected a valid native-endian module\n");
+            for (const std::string& diagnostic : optimized.diagnostics) {
+                std::fprintf(stderr, "  %s\n", diagnostic.c_str());
+            }
+            std::abort();
+        }
         static_cast<void>(rift::spirv::lower_scalar_function(words, "main"));
         static_cast<void>(rift::spirv::lower_scalar_function(words, "calc"));
         static_cast<void>(rift::spirv::lower_scalar_function(words, "float_calc"));
