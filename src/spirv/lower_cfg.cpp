@@ -986,8 +986,6 @@ CfgLoweringResult lower_scalar_cfg_function(
                         fail("buffer OpLoad currently supports scalar u32 elements only");
                         return SPV_ERROR_INVALID_DATA;
                     }
-                    const auto decorations =
-                        id_decorations.find(pointer);
                     if (buffer_origin->second.descriptor_non_readable) {
                         fail("cannot lower an OpLoad from a NonReadable buffer descriptor");
                         return SPV_ERROR_INVALID_DATA;
