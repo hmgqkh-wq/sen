@@ -77,6 +77,15 @@ struct ExecutableRecord final {
     std::vector<ExecutableRepresentationRecord> representations{};
 };
 
+struct PipelineBinaryRecord final {
+    std::string key_hex{};
+    std::size_t reported_size{0U};
+    VkResult size_result{VK_NOT_READY};
+    VkResult data_result{VK_NOT_READY};
+    bool truncated{false};
+    std::vector<std::uint8_t> data{};
+};
+
 struct SubgroupSweepRecord final {
     std::uint32_t required_size{0U};
     VkResult pipeline_result{VK_NOT_READY};
@@ -189,8 +198,8 @@ struct State final {
     VkPhysicalDeviceSubgroupProperties subgroup_properties{};
     VkPhysicalDeviceSubgroupSizeControlProperties subgroup_size_control_properties{};
     VkPhysicalDeviceShaderIntegerDotProductProperties integer_dot_product_properties{};
-    VkPipelineBinaryKHR pipeline_binary{VK_NULL_HANDLE};
-    std::vector<std::uint8_t> pipeline_binary_data{};
+    std::vector<VkPipelineBinaryKHR> pipeline_binaries{};
+    std::vector<PipelineBinaryRecord> pipeline_binary_records{};
     std::vector<std::uint32_t> shader_words{};
     std::string entry_point_name{"main"};
     std::uint32_t expected_value{rift::platform::kVulkanProbeExpectedValue};
@@ -241,6 +250,7 @@ struct State final {
     VkResult executable_statistics_result{VK_NOT_READY};
     VkResult executable_representations_result{VK_NOT_READY};
     VkResult pipeline_binary_key_result{VK_NOT_READY};
+    VkResult pipeline_binary_count_result{VK_NOT_READY};
     VkResult pipeline_binary_create_result{VK_NOT_READY};
     VkResult pipeline_binary_size_result{VK_NOT_READY};
     VkResult pipeline_binary_data_result{VK_NOT_READY};
@@ -311,6 +321,8 @@ struct State final {
     std::string pipeline_binary_key_hex{};
     std::string pipeline_binary_data_key_hex{};
     std::size_t pipeline_binary_reported_size{0U};
+    std::size_t pipeline_binary_exported_bytes{0U};
+    std::uint32_t pipeline_binary_reported_count{0U};
 
     bool compiler_requested{false};
     bool compiler_input_from_buffer{false};
@@ -1073,6 +1085,7 @@ void collect_pipeline_executable_diagnostics(
     if (!s.executable_functions_loaded || s.device == VK_NULL_HANDLE) return;
 
     VkComputePipelineCreateInfo capture_info = base_pipeline_info;
+    capture_info.pNext = nullptr;
     capture_info.flags |=
         VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR |
         VK_PIPELINE_CREATE_CAPTURE_INTERNAL_REPRESENTATIONS_BIT_KHR;
@@ -1265,7 +1278,8 @@ void collect_pipeline_binary_diagnostics(
     State& s, const VkComputePipelineCreateInfo& base_pipeline_info) {
     if (!s.pipeline_binary_extension_enabled ||
         !s.pipeline_binary_functions_loaded ||
-        s.device == VK_NULL_HANDLE) return;
+        s.device == VK_NULL_HANDLE ||
+        s.pipeline == VK_NULL_HANDLE) return;
 
     s.pipeline_binary_capture_attempted = true;
     VkComputePipelineCreateInfo compute_info = base_pipeline_info;
@@ -1283,63 +1297,128 @@ void collect_pipeline_binary_diagnostics(
         return hex.str();
     };
 
-    VkPipelineBinaryKeyKHR key{};
-    key.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_KEY_KHR;
+    VkPipelineBinaryKeyKHR pipeline_key{};
+    pipeline_key.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_KEY_KHR;
     s.pipeline_binary_key_result =
-        s.get_pipeline_key(s.device, &generic_info, &key);
+        s.get_pipeline_key(s.device, &generic_info, &pipeline_key);
     if (s.pipeline_binary_key_result != VK_SUCCESS ||
-        key.keySize == 0U ||
-        key.keySize > VK_MAX_PIPELINE_BINARY_KEY_SIZE_KHR) return;
-    s.pipeline_binary_key_hex = key_to_hex(key);
+        pipeline_key.keySize == 0U ||
+        pipeline_key.keySize > VK_MAX_PIPELINE_BINARY_KEY_SIZE_KHR) return;
+    s.pipeline_binary_key_hex = key_to_hex(pipeline_key);
+
+    // Query the number first: a single pipeline may produce several binary
+    // objects, so assuming one handle would silently discard valid payloads.
+    VkPipelineBinaryCreateInfoKHR create_info{};
+    create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_CREATE_INFO_KHR;
+    create_info.pipeline = s.pipeline;
+    create_info.pPipelineCreateInfo = nullptr;
+
+    VkPipelineBinaryHandlesInfoKHR count_info{};
+    count_info.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_HANDLES_INFO_KHR;
+    count_info.pipelineBinaryCount = 0U;
+    count_info.pPipelineBinaries = nullptr;
+    s.pipeline_binary_count_result = s.create_pipeline_binaries(
+        s.device, &create_info, nullptr, &count_info);
+    s.pipeline_binary_reported_count = count_info.pipelineBinaryCount;
+    if (s.pipeline_binary_count_result != VK_SUCCESS ||
+        count_info.pipelineBinaryCount == 0U) return;
+
+    constexpr std::uint32_t kMaxPipelineBinaryHandles = 16U;
+    const std::uint32_t requested_handles =
+        std::min(count_info.pipelineBinaryCount, kMaxPipelineBinaryHandles);
+    if (requested_handles < count_info.pipelineBinaryCount) {
+        s.pipeline_binary_payload_truncated = true;
+    }
+    s.pipeline_binaries.resize(requested_handles, VK_NULL_HANDLE);
 
     VkPipelineBinaryHandlesInfoKHR handles{};
     handles.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_HANDLES_INFO_KHR;
-    handles.pipelineBinaryCount = 1U;
-    handles.pPipelineBinaries = &s.pipeline_binary;
-
-    VkPipelineBinaryCreateInfoKHR create_info{};
-    create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_CREATE_INFO_KHR;
-    create_info.pipeline = VK_NULL_HANDLE;
-    create_info.pPipelineCreateInfo = &generic_info;
+    handles.pipelineBinaryCount = requested_handles;
+    handles.pPipelineBinaries = s.pipeline_binaries.data();
     s.pipeline_binary_create_result = s.create_pipeline_binaries(
         s.device, &create_info, nullptr, &handles);
-    s.pipeline_binary_created =
-        s.pipeline_binary_create_result == VK_SUCCESS &&
-        s.pipeline_binary != VK_NULL_HANDLE;
+    if (s.pipeline_binary_create_result != VK_SUCCESS &&
+        s.pipeline_binary_create_result != VK_INCOMPLETE) {
+        s.pipeline_binaries.clear();
+        return;
+    }
+    if (handles.pipelineBinaryCount > s.pipeline_binaries.size()) {
+        handles.pipelineBinaryCount =
+            static_cast<std::uint32_t>(s.pipeline_binaries.size());
+        s.pipeline_binary_payload_truncated = true;
+    }
+    s.pipeline_binaries.resize(handles.pipelineBinaryCount);
+    s.pipeline_binaries.erase(
+        std::remove(
+            s.pipeline_binaries.begin(), s.pipeline_binaries.end(),
+            VK_NULL_HANDLE),
+        s.pipeline_binaries.end());
+    s.pipeline_binary_created = !s.pipeline_binaries.empty();
+    if (s.pipeline_binary_create_result == VK_INCOMPLETE) {
+        s.pipeline_binary_payload_truncated = true;
+    }
     if (!s.pipeline_binary_created) return;
 
-    VkPipelineBinaryDataInfoKHR data_info{};
-    data_info.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_DATA_INFO_KHR;
-    data_info.pipelineBinary = s.pipeline_binary;
-    VkPipelineBinaryKeyKHR data_key{};
-    data_key.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_KEY_KHR;
-    std::size_t required_size = 0U;
-    s.pipeline_binary_size_result = s.get_pipeline_binary_data(
-        s.device, &data_info, &data_key, &required_size, nullptr);
-    s.pipeline_binary_reported_size = required_size;
-    if (s.pipeline_binary_size_result != VK_SUCCESS || required_size == 0U)
-        return;
-    if (required_size > kMaxPipelineBinaryCaptureBytes) {
-        s.pipeline_binary_payload_truncated = true;
-        return;
-    }
+    std::size_t exported_total = 0U;
+    s.pipeline_binary_records.clear();
+    s.pipeline_binary_records.reserve(s.pipeline_binaries.size());
+    for (const VkPipelineBinaryKHR binary : s.pipeline_binaries) {
+        PipelineBinaryRecord record{};
+        VkPipelineBinaryDataInfoKHR data_info{};
+        data_info.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_DATA_INFO_KHR;
+        data_info.pipelineBinary = binary;
 
-    std::vector<std::uint8_t> payload(required_size);
-    std::size_t actual_size = payload.size();
-    s.pipeline_binary_data_result = s.get_pipeline_binary_data(
-        s.device, &data_info, &data_key, &actual_size, payload.data());
-    if (s.pipeline_binary_data_result != VK_SUCCESS &&
-        s.pipeline_binary_data_result != VK_INCOMPLETE) return;
-    if (actual_size > payload.size()) {
-        actual_size = payload.size();
-        s.pipeline_binary_payload_truncated = true;
+        VkPipelineBinaryKeyKHR binary_key{};
+        binary_key.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_KEY_KHR;
+        std::size_t required_size = 0U;
+        record.size_result = s.get_pipeline_binary_data(
+            s.device, &data_info, &binary_key, &required_size, nullptr);
+        record.reported_size = required_size;
+        if (required_size <=
+            std::numeric_limits<std::size_t>::max() - s.pipeline_binary_reported_size) {
+            s.pipeline_binary_reported_size += required_size;
+        } else {
+            record.truncated = true;
+            s.pipeline_binary_payload_truncated = true;
+        }
+
+        if (record.size_result == VK_SUCCESS && required_size > 0U) {
+            const std::size_t remaining =
+                kMaxPipelineBinaryCaptureBytes - exported_total;
+            if (required_size > remaining) {
+                record.truncated = true;
+                s.pipeline_binary_payload_truncated = true;
+            } else {
+                record.data.resize(required_size);
+                std::size_t actual_size = record.data.size();
+                record.data_result = s.get_pipeline_binary_data(
+                    s.device, &data_info, &binary_key,
+                    &actual_size, record.data.data());
+                if (record.data_result == VK_SUCCESS ||
+                    record.data_result == VK_INCOMPLETE) {
+                    if (actual_size > record.data.size()) {
+                        actual_size = record.data.size();
+                        record.truncated = true;
+                    }
+                    if (record.data_result == VK_INCOMPLETE) {
+                        record.truncated = true;
+                    }
+                    record.data.resize(actual_size);
+                    exported_total += actual_size;
+                    s.pipeline_binary_exported_bytes += actual_size;
+                    s.pipeline_binary_data_captured =
+                        s.pipeline_binary_data_captured || !record.data.empty();
+                    s.pipeline_binary_data_key_hex = key_to_hex(binary_key);
+                } else {
+                    record.data.clear();
+                }
+            }
+        }
+        if (record.truncated) {
+            s.pipeline_binary_payload_truncated = true;
+        }
+        s.pipeline_binary_records.push_back(std::move(record));
     }
-    if (s.pipeline_binary_data_result == VK_INCOMPLETE)
-        s.pipeline_binary_payload_truncated = true;
-    payload.resize(actual_size);
-    s.pipeline_binary_data = std::move(payload);
-    s.pipeline_binary_data_captured = !s.pipeline_binary_data.empty();
-    s.pipeline_binary_data_key_hex = key_to_hex(data_key);
 }
 
 void collect_amd_shader_info(State& s) {
@@ -1832,10 +1911,17 @@ bool execute(State& s) {
     stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
     stage.module = s.shader;
     stage.pName = s.entry_point_name.c_str();
+    VkPipelineCreateFlags2CreateInfo capture_data_flags{};
     VkComputePipelineCreateInfo pipeline_info{};
     pipeline_info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
     pipeline_info.stage = stage;
     pipeline_info.layout = s.pipeline_layout;
+    if (s.pipeline_binary_extension_enabled) {
+        capture_data_flags.sType =
+            VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO;
+        capture_data_flags.flags = VK_PIPELINE_CREATE_2_CAPTURE_DATA_BIT_KHR;
+        pipeline_info.pNext = &capture_data_flags;
+    }
     s.pipeline_result = vkCreateComputePipelines(
         s.device, VK_NULL_HANDLE, 1U, &pipeline_info, nullptr, &s.pipeline);
     s.pipeline_created =
@@ -2347,10 +2433,13 @@ void cleanup(State& s) noexcept {
             vkDestroyFence(s.device, s.fence, nullptr);
         if (s.timestamp_query_pool != VK_NULL_HANDLE)
             vkDestroyQueryPool(s.device, s.timestamp_query_pool, nullptr);
-        if (s.pipeline_binary != VK_NULL_HANDLE &&
-            s.destroy_pipeline_binary != nullptr) {
-            s.destroy_pipeline_binary(s.device, s.pipeline_binary, nullptr);
-            s.pipeline_binary = VK_NULL_HANDLE;
+        if (s.destroy_pipeline_binary != nullptr) {
+            for (const VkPipelineBinaryKHR binary : s.pipeline_binaries) {
+                if (binary != VK_NULL_HANDLE) {
+                    s.destroy_pipeline_binary(s.device, binary, nullptr);
+                }
+            }
+            s.pipeline_binaries.clear();
         }
         if (s.executable_capture_pipeline != VK_NULL_HANDLE)
             vkDestroyPipeline(s.device, s.executable_capture_pipeline, nullptr);
@@ -2852,25 +2941,36 @@ std::string make_report(const State& s) {
       << ",\"functions_loaded\":" << b(s.pipeline_binary_functions_loaded)
       << ",\"capture_attempted\":" << b(s.pipeline_binary_capture_attempted)
       << ",\"key_result\":" << static_cast<int>(s.pipeline_binary_key_result)
-      << ",\"key_size_bytes\":" << (s.pipeline_binary_key_hex.size() / 2U)
-      << ",\"key_hex\":\"" << s.pipeline_binary_key_hex << "\""
+      << ",\"pipeline_key_hex\":\"" << s.pipeline_binary_key_hex << "\""
+      << ",\"count_query_result\":"
+      << static_cast<int>(s.pipeline_binary_count_result)
+      << ",\"reported_binary_count\":" << s.pipeline_binary_reported_count
       << ",\"create_result\":" << static_cast<int>(s.pipeline_binary_create_result)
+      << ",\"created_binary_count\":" << s.pipeline_binaries.size()
       << ",\"binary_created\":" << b(s.pipeline_binary_created)
-      << ",\"size_query_result\":" << static_cast<int>(s.pipeline_binary_size_result)
-      << ",\"reported_size_bytes\":" << s.pipeline_binary_reported_size
-      << ",\"data_result\":" << static_cast<int>(s.pipeline_binary_data_result)
-      << ",\"data_captured\":" << b(s.pipeline_binary_data_captured)
-      << ",\"data_key_hex\":\"" << s.pipeline_binary_data_key_hex << "\""
       << ",\"payload_capture_limit_bytes\":" << kMaxPipelineBinaryCaptureBytes
-      << ",\"payload_bytes\":" << s.pipeline_binary_data.size()
+      << ",\"reported_payload_bytes\":" << s.pipeline_binary_reported_size
+      << ",\"exported_payload_bytes\":" << s.pipeline_binary_exported_bytes
+      << ",\"data_captured\":" << b(s.pipeline_binary_data_captured)
       << ",\"payload_truncated\":" << b(s.pipeline_binary_payload_truncated)
       << ",\"payload_encoding\":\"base64\""
-      << ",\"payload_base64\":\""
-      << (s.pipeline_binary_data.empty()
-              ? std::string{}
-              : base64_encode(s.pipeline_binary_data.data(),
-                              s.pipeline_binary_data.size()))
-      << "\""
+      << ",\"binaries\":[";
+    for (std::size_t i = 0U; i < s.pipeline_binary_records.size(); ++i) {
+        if (i != 0U) o << ",";
+        const PipelineBinaryRecord& record = s.pipeline_binary_records[i];
+        o << "{\"key_hex\":\"" << record.key_hex
+          << "\",\"size_result\":" << static_cast<int>(record.size_result)
+          << ",\"reported_size_bytes\":" << record.reported_size
+          << ",\"data_result\":" << static_cast<int>(record.data_result)
+          << ",\"payload_bytes\":" << record.data.size()
+          << ",\"payload_truncated\":" << b(record.truncated)
+          << ",\"payload_base64\":\""
+          << (record.data.empty()
+                  ? std::string{}
+                  : base64_encode(record.data.data(), record.data.size()))
+          << "\"}";
+    }
+    o << "]"
       << ",\"properties\":{\"internal_cache\":"
       << b(s.pipeline_binary_properties_internal_cache)
       << ",\"internal_cache_control\":"
@@ -2881,7 +2981,8 @@ std::string make_report(const State& s) {
       << b(s.pipeline_binary_properties_precompiled_internal_cache)
       << ",\"compressed_data\":"
       << b(s.pipeline_binary_properties_compressed_data) << "}"
-      << ",\"semantics\":\"opaque_driver_specific_pipeline_cache_data_not_assumed_native_isa\""
+      << ",\"semantics\":\"opaque_driver_specific_pipeline_binary_not_assumed_native_isa\""
+      << ",\"capture_source\":\"existing_pipeline_created_with_capture_data_flag\""
       << ",\"runtime_dependency\":false"
       << ",\"capture_pipeline_submitted\":false"
       << ",\"capture_pipeline_used_for_timing\":false}"

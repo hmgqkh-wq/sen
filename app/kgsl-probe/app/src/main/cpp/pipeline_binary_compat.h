@@ -82,3 +82,20 @@ typedef VkResult (VKAPI_PTR *PFN_vkGetPipelineBinaryDataKHR)(
     VkDevice, const VkPipelineBinaryDataInfoKHR*, VkPipelineBinaryKeyKHR*,
     size_t*, void*);
 #endif
+
+
+#if !defined(VK_KHR_maintenance5) && !defined(VK_VERSION_1_4)
+typedef VkFlags64 VkPipelineCreateFlags2;
+typedef struct VkPipelineCreateFlags2CreateInfo {
+    VkStructureType sType;
+    const void* pNext;
+    VkPipelineCreateFlags2 flags;
+} VkPipelineCreateFlags2CreateInfo;
+#define VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO \
+    static_cast<VkStructureType>(1000470005)
+#endif
+
+#ifndef VK_PIPELINE_CREATE_2_CAPTURE_DATA_BIT_KHR
+#define VK_PIPELINE_CREATE_2_CAPTURE_DATA_BIT_KHR \
+    (static_cast<VkPipelineCreateFlags2>(0x80000000ULL))
+#endif

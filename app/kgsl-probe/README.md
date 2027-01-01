@@ -462,3 +462,25 @@ shader ISA or disassembly. The probe therefore labels the payload as opaque,
 does not feed it into the KGSL runtime, and does not infer that it contains
 native Adreno instructions. Unsupported or incomplete capture is non-fatal
 to the existing correctness and timing probes.
+
+
+## RIFT v0.21.8 — capture binaries from the executed pipeline
+
+The pipeline-binary path now follows the Vulkan capture-data contract instead
+of probing the driver's optional internal cache. When supported, the actual
+benchmark compute pipeline is created with
+`VK_PIPELINE_CREATE_2_CAPTURE_DATA_BIT_KHR`. After creation,
+`vkCreatePipelineBinariesKHR` receives that pipeline handle, and the probe
+enumerates all returned binary handles before querying each binary's key and
+data. It no longer treats a cache miss as a failure to capture the compiled
+pipeline.
+
+The capture is bounded to 16 handles and 256 KiB of exported data in total.
+Each binary has independent size/data result codes and truncation metadata.
+Captured handles are destroyed before the parent pipeline. The binary-capture
+pipeline is still the exact pipeline used by the benchmark; extraction is
+post-creation and no capture pipeline is submitted or timed.
+
+This provides a reliable driver-export path for further investigation, but
+the returned binary bytes remain implementation-specific. They are not assumed
+to be disassembled native Adreno ISA and are not passed to KGSL.
