@@ -15,6 +15,12 @@ struct KgslIndirectBuffer final {
     std::size_t size_bytes{0U};
 };
 
+enum class KgslSubmissionMechanism : std::uint8_t {
+    none,
+    submit_commands,
+    gpu_command_legacy
+};
+
 enum class KgslSubmissionStatus : std::uint8_t {
     success,
     unsupported_platform,
@@ -29,6 +35,7 @@ struct KgslSubmissionResult final {
     KgslSubmissionStatus status{KgslSubmissionStatus::unsupported_platform};
     int system_error{0};
     std::uint32_t timestamp{0U};
+    KgslSubmissionMechanism mechanism{KgslSubmissionMechanism::none};
 
     [[nodiscard]] explicit operator bool() const noexcept {
         return status == KgslSubmissionStatus::success;
@@ -94,10 +101,11 @@ public:
         std::uint32_t timestamp,
         std::uint32_t timeout_ms) noexcept;
 
-    // Submit already-built indirect command buffers through KGSL_GPU_COMMAND.
-    // Every allocation referenced by the command stream must be supplied in
-    // memory_objects. Call sync_to_gpu for CPU-written data before submission,
-    // and retain every buffer until the returned timestamp has retired.
+    // Submit already-built indirect command buffers. The implementation uses
+    // KGSL_SUBMIT_COMMANDS first and falls back to KGSL_GPU_COMMAND only when
+    // the preferred ioctl is absent. Every referenced allocation must be listed
+    // in memory_objects. Sync CPU writes before submission and retain buffers
+    // until the returned timestamp has retired.
     [[nodiscard]] KgslSubmissionResult submit(
         std::span<const KgslIndirectBuffer> command_buffers,
         std::span<const KgslBuffer* const> memory_objects);
