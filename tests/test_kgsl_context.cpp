@@ -3,6 +3,8 @@
 #include "rift/platform/kgsl_context.hpp"
 #include "rift/platform/kgsl_memory.hpp"
 
+#include <limits>
+
 RIFT_TEST(test_kgsl_context_flag_composition) {
     using namespace rift::platform;
 
@@ -32,5 +34,30 @@ RIFT_TEST(test_host_kgsl_context_is_platform_gated) {
                KgslContextStatus::not_created);
     RIFT_CHECK(context.destroy().status ==
                KgslContextStatus::not_created);
+#endif
+}
+
+
+RIFT_TEST(test_kgsl_command_range_validation) {
+    using rift::platform::valid_kgsl_command_range;
+
+    RIFT_CHECK(valid_kgsl_command_range(64U, 0U, 4U));
+    RIFT_CHECK(valid_kgsl_command_range(64U, 4U, 60U));
+    RIFT_CHECK(!valid_kgsl_command_range(64U, 0U, 0U));
+    RIFT_CHECK(!valid_kgsl_command_range(64U, 2U, 4U));
+    RIFT_CHECK(!valid_kgsl_command_range(64U, 0U, 6U));
+    RIFT_CHECK(!valid_kgsl_command_range(64U, 60U, 8U));
+    RIFT_CHECK(!valid_kgsl_command_range(
+        64U, std::numeric_limits<std::size_t>::max(), 4U));
+}
+
+RIFT_TEST(test_host_kgsl_submit_requires_a_live_context) {
+#if !defined(__ANDROID__)
+    using namespace rift::platform;
+
+    KgslContext context;
+    const KgslSubmissionResult result = context.submit({}, {});
+    RIFT_CHECK(result.status == KgslSubmissionStatus::context_not_created);
+    RIFT_CHECK(result.timestamp == 0U);
 #endif
 }
