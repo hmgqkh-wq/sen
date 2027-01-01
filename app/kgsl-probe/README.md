@@ -409,3 +409,33 @@ draw object to the driver's software dispatch/retirement path. A context-faulted
 the workload. `kgsl_timestamp_wait_succeeded` records only that the KGSL
 timestamp wait completed. The sentinel readback match is the evidence that the
 CP memory-write packet actually executed.
+
+
+## RIFT v0.21.6 — one-shot device characterization
+
+The probe UI is consolidated into one action and one combined JSON report.
+It gathers, in a fixed sequence:
+
+1. Direct KGSL device/kernel identity, firmware and memory/context/submission
+   information, including the bounded command-processor readback smoke test.
+2. A baseline Vulkan compute execution and its timestamp/readback results.
+3. A RIFT-generated serial shader run with SPIR-V, device capabilities,
+   pipeline statistics and any implementation-exposed internal representations.
+4. A RIFT-generated parallel ALU/StorageBuffer run with full output verification,
+   subgroup information and the same compiler-introspection path.
+
+The report also records Android build/ABI identity, processor count, available
+thermal status and battery temperature, plus best-effort reads of known KGSL
+sysfs clock nodes. Permission-denied or missing sysfs values are explicitly
+reported as unavailable; the app does not request root or special permissions.
+
+Run the single characterization button once, then use **Copy full report**.
+The UDOT paired-comparison action is intentionally not repeated in this
+characterization because previous verified paired reports already establish
+that microbenchmark path. This consolidated report is intended to provide the
+device/kernel/runtime/compiler evidence needed for the next implementation
+stage without asking the user to run individual probe buttons again.
+
+The report is not a claim that RIFT already has a standalone native Adreno
+shader backend. New backend code still needs one targeted device execution
+check when that feature is first delivered.
