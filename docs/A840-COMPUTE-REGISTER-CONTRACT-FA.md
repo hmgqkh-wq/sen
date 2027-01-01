@@ -1,0 +1,55 @@
+# قرارداد اولیهٔ رجیسترهای Compute برای Adreno 840
+
+**وضعیت:** نقشهٔ رجیستر مرجع و packet framing در کد RIFT ثبت شده؛ dispatch و معنای همهٔ stateها هنوز روی Adreno 840 اعتبارسنجی نشده‌اند.
+
+## منبع نقشه
+
+offsetهای allow-list این مرحله از metadata خانوادهٔ A8XX در فایل عمومی
+`AdrenoA8xxRegs.h` پروژهٔ Snapintosh استخراج و به‌صورت مستقل در RIFT بازنویسی شده‌اند:
+
+- فایل مرجع: https://github.com/Snapintosh/Snapintosh/blob/main/gpu/adreno-kext/include/AdrenoA8xxRegs.h
+- blob شناسه: `dcda22c3d165eacacb04c86224ea829e5adb0ca1`
+- این header داده‌های رجیستر/packet را از metadata خانوادهٔ A8XX تولید می‌کند. این منبع سند رسمی Qualcomm نیست و به‌تنهایی ثابت نمی‌کند که تمام stateها روی مدل Adreno 840 کار می‌کنند.
+
+RIFT هیچ سورس Mesa/Turnip یا کد Snapintosh را به runtime اضافه نمی‌کند. تنها offsetها و ساختارهای عددی موردنیاز، با پیاده‌سازی مستقل ثبت شده‌اند.
+
+## رجیسترهای context مجاز در این مرحله
+
+offsetها بر حسب واحد dword هستند.
+
+| رجیستر | offset | پهنا |
+|---|---:|---:|
+| SP_CS_CNTL_0 | 0x0A9B0 | 32 |
+| SP_CS_CNTL_1 | 0x0A9B1 | 32 |
+| SP_CS_PROGRAM_COUNTER_OFFSET | 0x0A9B3 | 32 |
+| SP_CS_BASE | 0x0A9B4 | 64 |
+| SP_CS_PVT_MEM_PARAM | 0x0A9B6 | 32 |
+| SP_CS_PVT_MEM_BASE | 0x0A9B7 | 64 |
+| SP_CS_PVT_MEM_SIZE | 0x0A9B9 | 32 |
+| SP_CS_CONFIG | 0x0A9BB | 32 |
+| SP_CS_INSTR_SIZE | 0x0A9BC | 32 |
+| SP_CS_PVT_MEM_STACK_OFFSET | 0x0A9BD | 32 |
+| SP_CS_CONST_CONFIG | 0x0A9CD | 32 |
+| SP_CS_NDRANGE_0..7 | 0x0A9D4..0x0A9DF | 32 each |
+| SP_CS_UAV_BASE | 0x0A9F8 | 64 |
+| SP_CS_USIZE | 0x0AA00 | 32 |
+| SP_MODE_CNTL | 0x0AB00 | 32 |
+| SP_UPDATE_CNTL | 0x0AB1F | 32 |
+
+همچنین metadata این منبع، `SP_CS_WGE_CNTL` را در 0x0A9DB و
+`SP_CS_KERNEL_GROUP_X/Y/Z` را در 0x0A9DC..0x0A9DE قرار می‌دهد؛ این offsetها
+در بازهٔ NDRange بالا هستند و در allow-list به‌صورت context compute حفظ شده‌اند.
+
+## Type-4 packet support
+
+RIFT اکنون:
+- Type-4 header را با count parity و register-offset parity می‌سازد و اعتبارسنجی می‌کند.
+- فقط context registerهای allow-list بالا را برای chip ID دقیق `0x44050A31` می‌پذیرد.
+- برای رجیسترهای آدرس ۶۴ بیتی فقط نوشتن جفت دو dword متوالی را مجاز می‌کند.
+- هر register ناشناخته، global register، chip ID دیگر، packet ناقص یا مقدار count نامعتبر را رد می‌کند.
+
+این writer فقط **packet framing** و allow-list رجیستر را اثبات می‌کند. مقدار صحیح هر رجیستر، ترتیب لازم برای state setup، PM4 packetهای بارگذاری shader، descriptor/UAV ABI، scoreboard/hazard، و ترتیب dispatch هنوز باید جداگانه اعتبارسنجی شوند. این stream در نسخهٔ فعلی به KGSL ارسال نمی‌شود.
+
+## گام لازم برای اولین compute
+
+پیش از ساخت stream قابل‌اجرا باید native shader binary با encoding و ABI تأییدشده داشته باشیم؛ سپس باید مجموعهٔ دقیق state registerها، بارگذاری shader از مسیر `CP_LOAD_STATE6`، setup حافظهٔ خروجی و descriptorها، NDRange و `CP_EXEC_CS` را با یک kernel sentinel کوچک روی همین دستگاه ثابت کنیم. فقط پذیرش ioctl یا کامل‌شدن timestamp کافی نیست؛ خروجی GPU باید با CPU oracle برابر باشد.

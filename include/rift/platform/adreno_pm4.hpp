@@ -50,6 +50,40 @@ namespace rift::platform {
     std::span<std::uint32_t> destination,
     std::size_t& written_dwords) noexcept;
 
+
+inline constexpr std::uint32_t kAdreno840ChipId = 0x44050A31U;
+
+// A8XX Type-4 headers carry a context-register offset and a contiguous dword
+// payload. The writer below is deliberately restricted to the known SP_CS
+// context-register window; it is not a general register-write facility.
+[[nodiscard]] bool make_adreno_type4_header(
+    std::uint32_t register_offset,
+    std::uint32_t payload_dwords,
+    std::uint32_t& output) noexcept;
+
+[[nodiscard]] bool validate_adreno_type4_header(
+    std::uint32_t header) noexcept;
+
+// True only for the allow-listed A8XX compute context registers. The three
+// 64-bit base registers must be written as a complete adjacent dword pair.
+[[nodiscard]] bool is_adreno840_compute_context_register_write(
+    std::uint32_t chip_id,
+    std::uint32_t register_offset,
+    std::size_t payload_dwords) noexcept;
+
+[[nodiscard]] bool emit_adreno840_type4_compute_context_register_write(
+    std::span<std::uint32_t> destination,
+    std::size_t& written_dwords,
+    std::uint32_t chip_id,
+    std::uint32_t register_offset,
+    std::span<const std::uint32_t> values) noexcept;
+
+// Strict offline validator for Type-4 compute-context register writes only.
+// This does not certify register values, shader ABI, or a runnable dispatch.
+[[nodiscard]] bool validate_adreno840_type4_compute_register_stream(
+    std::span<const std::uint32_t> stream,
+    std::uint32_t chip_id) noexcept;
+
 inline constexpr std::uint32_t kAdrenoCpNopOpcode = 0x10U;
 inline constexpr std::uint32_t kAdrenoCpMemWriteOpcode = 0x3DU;
 inline constexpr std::uint32_t kAdrenoCpWaitMemWritesOpcode = 0x12U;

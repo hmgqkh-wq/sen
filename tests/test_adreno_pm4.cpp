@@ -213,3 +213,107 @@ RIFT_TEST(test_adreno_type7_cp_nop_mem_write_smoke_stream) {
     RIFT_CHECK(!validate_adreno_type7_cp_nop_mem_write_smoke_stream(
         stream, std::numeric_limits<std::uint64_t>::max() - 3U, 16U));
 }
+
+
+RIFT_TEST(test_adreno_type4_header_encoding_and_parity) {
+    using namespace rift::platform;
+
+    std::uint32_t header = 0U;
+    RIFT_CHECK(make_adreno_type4_header(0x0A9B0U, 1U, header));
+    RIFT_CHECK(header == 0x40A9B001U);
+    RIFT_CHECK(validate_adreno_type4_header(header));
+
+    RIFT_CHECK(make_adreno_type4_header(0x0A9B4U, 2U, header));
+    RIFT_CHECK(header == 0x40A9B402U);
+    RIFT_CHECK(validate_adreno_type4_header(header));
+
+    RIFT_CHECK(!make_adreno_type4_header(0x40000U, 1U, header));
+    RIFT_CHECK(header == 0U);
+    RIFT_CHECK(!make_adreno_type4_header(0x0A9B0U, 0U, header));
+    RIFT_CHECK(header == 0U);
+    RIFT_CHECK(!make_adreno_type4_header(0x0A9B0U, 128U, header));
+    RIFT_CHECK(header == 0U);
+}
+
+RIFT_TEST(test_adreno_type4_header_validator_rejects_bad_fields) {
+    using rift::platform::validate_adreno_type4_header;
+
+    RIFT_CHECK(!validate_adreno_type4_header(0U));
+    RIFT_CHECK(!validate_adreno_type4_header(0x40A9B081U)); // bad count parity
+    RIFT_CHECK(!validate_adreno_type4_header(0x48A9B001U)); // bad register parity
+    RIFT_CHECK(!validate_adreno_type4_header(0x44A9B001U)); // reserved bit
+    RIFT_CHECK(!validate_adreno_type4_header(0x70A9B001U)); // Type-7 tag
+}
+
+RIFT_TEST(test_adreno840_type4_compute_register_allow_list) {
+    using namespace rift::platform;
+
+    RIFT_CHECK(is_adreno840_compute_context_register_write(
+        kAdreno840ChipId, 0x0A9B0U, 1U));
+    RIFT_CHECK(is_adreno840_compute_context_register_write(
+        kAdreno840ChipId, 0x0A9B4U, 2U));
+    RIFT_CHECK(is_adreno840_compute_context_register_write(
+        kAdreno840ChipId, 0x0A9F8U, 2U));
+    RIFT_CHECK(!is_adreno840_compute_context_register_write(
+        kAdreno840ChipId, 0x0A9B4U, 1U));
+    RIFT_CHECK(!is_adreno840_compute_context_register_write(
+        kAdreno840ChipId, 0x0A9B5U, 1U));
+    RIFT_CHECK(!is_adreno840_compute_context_register_write(
+        kAdreno840ChipId, 0x0A900U, 1U));
+    RIFT_CHECK(!is_adreno840_compute_context_register_write(
+        0x44050A30U, 0x0A9B0U, 1U));
+}
+
+RIFT_TEST(test_adreno840_type4_compute_register_write_emission) {
+    using namespace rift::platform;
+
+    const std::array<std::uint32_t, 1U> value{0x12345678U};
+    std::array<std::uint32_t, 2U> packet{};
+    std::size_t written = 0U;
+    RIFT_CHECK(emit_adreno840_type4_compute_context_register_write(
+        packet, written, kAdreno840ChipId, 0x0A9B0U, value));
+    RIFT_CHECK(written == 2U);
+    RIFT_CHECK(packet[0U] == 0x40A9B001U);
+    RIFT_CHECK(packet[1U] == 0x12345678U);
+    RIFT_CHECK(validate_adreno840_type4_compute_register_stream(
+        packet, kAdreno840ChipId));
+
+    const std::array<std::uint32_t, 2U> address{
+        0x89ABCDEFU, 0x00000012U};
+    std::array<std::uint32_t, 3U> wide_packet{};
+    RIFT_CHECK(emit_adreno840_type4_compute_context_register_write(
+        wide_packet, written, kAdreno840ChipId, 0x0A9B4U, address));
+    RIFT_CHECK(written == 3U);
+    RIFT_CHECK(wide_packet[0U] == 0x40A9B402U);
+    RIFT_CHECK(wide_packet[1U] == address[0U]);
+    RIFT_CHECK(wide_packet[2U] == address[1U]);
+
+    std::array<std::uint32_t, 1U> too_small{};
+    written = 77U;
+    RIFT_CHECK(!emit_adreno840_type4_compute_context_register_write(
+        too_small, written, kAdreno840ChipId, 0x0A9B0U, value));
+    RIFT_CHECK(written == 0U);
+}
+
+RIFT_TEST(test_adreno840_type4_compute_register_stream_fail_closed) {
+    using namespace rift::platform;
+
+    const std::array<std::uint32_t, 4U> stream{
+        0x40A9B001U, 0x11111111U,
+        0x40A9B402U, 0x22222222U};
+    // The second packet is truncated (two payload dwords are required).
+    RIFT_CHECK(!validate_adreno840_type4_compute_register_stream(
+        stream, kAdreno840ChipId));
+
+    const std::array<std::uint32_t, 3U> good{
+        0x40A9B402U, 0x22222222U, 0x33333333U};
+    RIFT_CHECK(validate_adreno840_type4_compute_register_stream(
+        good, kAdreno840ChipId));
+    RIFT_CHECK(!validate_adreno840_type4_compute_register_stream(
+        good, 0x44050A30U));
+
+    const std::array<std::uint32_t, 2U> global_register{
+        0x40AB0001U, 0x00000001U};
+    RIFT_CHECK(!validate_adreno840_type4_compute_register_stream(
+        global_register, kAdreno840ChipId));
+}

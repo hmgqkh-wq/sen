@@ -21,6 +21,165 @@ constexpr std::uint32_t odd_parity_bit(const std::uint32_t value) noexcept {
 
 } // namespace
 
+
+namespace {
+
+constexpr std::uint32_t kType4Tag = 0x40000000U;
+constexpr std::uint32_t kType4TagMask = 0xF0000000U;
+constexpr std::uint32_t kType4ReservedMask = 0x04000000U;
+constexpr std::uint32_t kType4RegisterMask = 0x0003FFFFU;
+constexpr std::uint32_t kType4CountMask = 0x0000007FU;
+constexpr std::uint32_t kType4RegisterParityShift = 27U;
+constexpr std::uint32_t kType4CountParityShift = 7U;
+
+constexpr bool is_a840_compute_single_register(
+    const std::uint32_t reg) noexcept {
+    switch (reg) {
+        case 0x0A9B0U: // SP_CS_CNTL_0
+        case 0x0A9B1U: // SP_CS_CNTL_1
+        case 0x0A9B3U: // SP_CS_PROGRAM_COUNTER_OFFSET
+        case 0x0A9B6U: // SP_CS_PVT_MEM_PARAM
+        case 0x0A9B9U: // SP_CS_PVT_MEM_SIZE
+        case 0x0A9BBU: // SP_CS_CONFIG
+        case 0x0A9BCU: // SP_CS_INSTR_SIZE
+        case 0x0A9BDU: // SP_CS_PVT_MEM_STACK_OFFSET
+        case 0x0A9CDU: // SP_CS_CONST_CONFIG
+        case 0x0A9D4U: // SP_CS_NDRANGE_0
+        case 0x0A9D5U: // SP_CS_NDRANGE_1
+        case 0x0A9D6U: // SP_CS_NDRANGE_2
+        case 0x0A9D7U: // SP_CS_NDRANGE_3
+        case 0x0A9D8U: // SP_CS_NDRANGE_4
+        case 0x0A9D9U: // SP_CS_NDRANGE_5
+        case 0x0A9DAU: // SP_CS_NDRANGE_6
+        case 0x0A9DBU: // SP_CS_WGE_CNTL
+        case 0x0A9DCU: // SP_CS_KERNEL_GROUP_X
+        case 0x0A9DDU: // SP_CS_KERNEL_GROUP_Y
+        case 0x0A9DEU: // SP_CS_KERNEL_GROUP_Z
+        case 0x0A9DFU: // SP_CS_NDRANGE_7
+        case 0x0AA00U: // SP_CS_USIZE
+        case 0x0AB00U: // SP_MODE_CNTL
+        case 0x0AB1FU: // SP_UPDATE_CNTL
+            return true;
+        default:
+            return false;
+    }
+}
+
+constexpr bool is_a840_compute_wide_register(
+    const std::uint32_t reg) noexcept {
+    return reg == 0x0A9B4U || // SP_CS_BASE
+        reg == 0x0A9B7U ||    // SP_CS_PVT_MEM_BASE
+        reg == 0x0A9F8U;      // SP_CS_UAV_BASE
+}
+
+} // namespace
+
+bool make_adreno_type4_header(
+    const std::uint32_t register_offset,
+    const std::uint32_t payload_dwords,
+    std::uint32_t& output) noexcept {
+    if (register_offset > kType4RegisterMask ||
+        payload_dwords == 0U ||
+        payload_dwords > kType4CountMask) {
+        output = 0U;
+        return false;
+    }
+
+    output = kType4Tag |
+        payload_dwords |
+        (odd_parity_bit(payload_dwords) << kType4CountParityShift) |
+        (register_offset << 8U) |
+        (odd_parity_bit(register_offset) << kType4RegisterParityShift);
+    return true;
+}
+
+bool validate_adreno_type4_header(
+    const std::uint32_t header) noexcept {
+    if ((header & kType4TagMask) != kType4Tag ||
+        (header & kType4ReservedMask) != 0U) {
+        return false;
+    }
+
+    const std::uint32_t register_offset =
+        (header >> 8U) & kType4RegisterMask;
+    const std::uint32_t payload_dwords =
+        header & kType4CountMask;
+    const std::uint32_t count_parity =
+        (header >> kType4CountParityShift) & 1U;
+    const std::uint32_t register_parity =
+        (header >> kType4RegisterParityShift) & 1U;
+
+    return payload_dwords > 0U &&
+        count_parity == odd_parity_bit(payload_dwords) &&
+        register_parity == odd_parity_bit(register_offset);
+}
+
+bool is_adreno840_compute_context_register_write(
+    const std::uint32_t chip_id,
+    const std::uint32_t register_offset,
+    const std::size_t payload_dwords) noexcept {
+    if (chip_id != kAdreno840ChipId) return false;
+    if (is_a840_compute_wide_register(register_offset)) {
+        return payload_dwords == 2U;
+    }
+    return payload_dwords == 1U &&
+        is_a840_compute_single_register(register_offset);
+}
+
+bool emit_adreno840_type4_compute_context_register_write(
+    const std::span<std::uint32_t> destination,
+    std::size_t& written_dwords,
+    const std::uint32_t chip_id,
+    const std::uint32_t register_offset,
+    const std::span<const std::uint32_t> values) noexcept {
+    written_dwords = 0U;
+    if (!is_adreno840_compute_context_register_write(
+            chip_id, register_offset, values.size()) ||
+        destination.size() < values.size() + 1U) {
+        return false;
+    }
+
+    std::uint32_t header = 0U;
+    if (!make_adreno_type4_header(
+            register_offset, static_cast<std::uint32_t>(values.size()),
+            header)) {
+        return false;
+    }
+    if (!validate_adreno_type4_header(header)) return false;
+
+    destination[0U] = header;
+    for (std::size_t i = 0U; i < values.size(); ++i) {
+        destination[i + 1U] = values[i];
+    }
+    written_dwords = values.size() + 1U;
+    return true;
+}
+
+bool validate_adreno840_type4_compute_register_stream(
+    const std::span<const std::uint32_t> stream,
+    const std::uint32_t chip_id) noexcept {
+    if (chip_id != kAdreno840ChipId || stream.empty()) return false;
+
+    std::size_t cursor = 0U;
+    while (cursor < stream.size()) {
+        const std::uint32_t header = stream[cursor];
+        if (!validate_adreno_type4_header(header)) return false;
+
+        const std::uint32_t reg =
+            (header >> 8U) & kType4RegisterMask;
+        const std::size_t count =
+            static_cast<std::size_t>(header & kType4CountMask);
+        if (!is_adreno840_compute_context_register_write(
+                chip_id, reg, count)) {
+            return false;
+        }
+        if (count > stream.size() - cursor - 1U) return false;
+        cursor += count + 1U;
+    }
+    return cursor == stream.size();
+}
+
+
 bool make_adreno_type7_header(
     const std::uint32_t opcode,
     const std::uint32_t payload_dwords,
