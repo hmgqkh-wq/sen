@@ -364,3 +364,12 @@ This is only a command-processor and GPU-memory write/readback smoke test. It
 does not compile or execute a shader, create a Vulkan device, issue a draw or
 dispatch, or measure game performance. CI success proves compilation and
 host-side checks, not hardware execution on the phone.
+
+
+### Explicit CPU/GPU cache ownership in v0.21.1
+
+`KgslContext::submit` does not implicitly clean every allocation in its
+memory list. Callers must invoke `sync_to_gpu` for the CPU-written ranges of
+command and resource buffers before submission. After the completion timestamp
+retires, callers must invoke `sync_from_gpu` on GPU-written ranges before
+CPU readback. This avoids cleaning stale CPU cache lines over newer GPU output.
