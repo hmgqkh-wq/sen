@@ -110,4 +110,4 @@ RIFT مترجم CPU بازی نیست و قرار نیست جایگزین FEX، 
  
 ## اولین درایور قابل‌بارگذاری Android
 
-مسیر اولیهٔ محصول یک ICD واسط Vulkan برای Android ARM64 است: کتابخانهٔ `libvulkan_rift.so` در ZIP استاندارد AdrenoTools به‌همراه `meta.json`. این ICD عملیات Vulkan را به درایور Qualcomm موجود واگذار می‌کند و در اولین بهینه‌سازی فقط Bind متوالی و کاملاً تکراری همان Pipeline را در همان Command Buffer حذف می‌کند. این خروجی درایور native مستقلِ تولیدکنندهٔ کد ماشین Adreno نیست؛ مسیر بارگذاری و اجرای آن باید روی OnePlus 15 و با Readiness/Graphics self-test در Peanuts Native اثبات شود.
+مسیر اولیهٔ محصول یک ICD واسط Vulkan برای Android ARM64 است: کتابخانهٔ `libvulkan_rift.so`، وابستگی دقیق `libc++_shared.so` و `meta.json` در ZIP استاندارد AdrenoTools. این ICD عملیات Vulkan را به درایور Qualcomm موجود واگذار می‌کند و در اولین بهینه‌سازی فقط Bind متوالی و کاملاً تکراری همان Pipeline را در همان Command Buffer حذف می‌کند. این خروجی درایور native مستقلِ تولیدکنندهٔ کد ماشین Adreno نیست؛ مسیر بارگذاری و اجرای آن باید روی OnePlus 15 و با Readiness/Graphics self-test در Peanuts Native اثبات شود.
