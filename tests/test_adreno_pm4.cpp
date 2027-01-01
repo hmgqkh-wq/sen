@@ -224,7 +224,7 @@ RIFT_TEST(test_adreno_type4_header_encoding_and_parity) {
     RIFT_CHECK(validate_adreno_type4_header(header));
 
     RIFT_CHECK(make_adreno_type4_header(0x0A9B4U, 2U, header));
-    RIFT_CHECK(header == 0x40A9B402U);
+    RIFT_CHECK(header == 0x48A9B402U);
     RIFT_CHECK(validate_adreno_type4_header(header));
 
     RIFT_CHECK(!make_adreno_type4_header(0x40000U, 1U, header));
@@ -284,7 +284,7 @@ RIFT_TEST(test_adreno840_type4_compute_register_write_emission) {
     RIFT_CHECK(emit_adreno840_type4_compute_context_register_write(
         wide_packet, written, kAdreno840ChipId, 0x0A9B4U, address));
     RIFT_CHECK(written == 3U);
-    RIFT_CHECK(wide_packet[0U] == 0x40A9B402U);
+    RIFT_CHECK(wide_packet[0U] == 0x48A9B402U);
     RIFT_CHECK(wide_packet[1U] == address[0U]);
     RIFT_CHECK(wide_packet[2U] == address[1U]);
 
@@ -300,13 +300,13 @@ RIFT_TEST(test_adreno840_type4_compute_register_stream_fail_closed) {
 
     const std::array<std::uint32_t, 4U> stream{
         0x40A9B001U, 0x11111111U,
-        0x40A9B402U, 0x22222222U};
+        0x48A9B402U, 0x22222222U};
     // The second packet is truncated (two payload dwords are required).
     RIFT_CHECK(!validate_adreno840_type4_compute_register_stream(
         stream, kAdreno840ChipId));
 
     const std::array<std::uint32_t, 3U> good{
-        0x40A9B402U, 0x22222222U, 0x33333333U};
+        0x48A9B402U, 0x22222222U, 0x33333333U};
     RIFT_CHECK(validate_adreno840_type4_compute_register_stream(
         good, kAdreno840ChipId));
     RIFT_CHECK(!validate_adreno840_type4_compute_register_stream(
@@ -493,7 +493,7 @@ RIFT_TEST(test_adreno840_compute_program_image_plan_binds_all_code_sizes) {
     RIFT_CHECK(plan.packet_stream.size() == 11U);
     RIFT_CHECK(plan.packet_stream[0U] == 0x40A9B301U);
     RIFT_CHECK(plan.packet_stream[1U] == 0U);
-    RIFT_CHECK(plan.packet_stream[2U] == 0x40A9B402U);
+    RIFT_CHECK(plan.packet_stream[2U] == 0x48A9B402U);
     RIFT_CHECK(plan.packet_stream[3U] == 0x12345600U);
     RIFT_CHECK(plan.packet_stream[4U] == 0x00000012U);
     RIFT_CHECK(plan.packet_stream[5U] == 0x40A9BC01U);
