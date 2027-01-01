@@ -101,7 +101,7 @@ if(RIFT_BUILD_TESTS AND NOT ANDROID)
   tests/test_spirv_cfg.cpp
  )
  target_link_libraries(rift-tests PRIVATE RIFT::Core RIFT::Spirv Threads::Threads)
- target_include_directories(rift-tests PRIVATE tests)
+ target_include_directories(rift-tests PRIVATE tests "${spirv_headers_SOURCE_DIR}/include")
  target_compile_features(rift-tests PRIVATE cxx_std_20)
  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
   target_compile_options(rift-tests PRIVATE -Wall -Wextra -Wpedantic -Werror
