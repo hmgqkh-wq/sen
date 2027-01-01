@@ -25,8 +25,8 @@ struct AccessRef final {
         case ExecutionNodeKind::draw:
         case ExecutionNodeKind::dispatch:
         case ExecutionNodeKind::transfer:
-        case ExecutionNodeKind::transfer:
         case ExecutionNodeKind::barrier:
+        case ExecutionNodeKind::present:
             return true;
     }
     return false;
