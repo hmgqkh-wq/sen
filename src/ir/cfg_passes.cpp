@@ -520,6 +520,10 @@ struct CfgExpressionKeyHash final {
 
 bool is_cse_candidate(const Opcode opcode) noexcept {
     switch (opcode) {
+    // Literal values are pure SSA expressions too. Including the type in the
+    // opcode and the payload in immediate keeps unlike constants distinct.
+    case Opcode::constant_u32:
+    case Opcode::constant_bool:
     case Opcode::add_u32:
     case Opcode::subtract_u32:
     case Opcode::multiply_u32:
@@ -537,8 +541,6 @@ bool is_cse_candidate(const Opcode opcode) noexcept {
         return true;
     case Opcode::parameter_u32:
     case Opcode::parameter_bool:
-    case Opcode::constant_u32:
-    case Opcode::constant_bool:
     case Opcode::parameter_f32:
     case Opcode::constant_f32:
     case Opcode::add_f32:
@@ -1073,7 +1075,10 @@ bool optimize_cfg(
     function = std::move(candidate);
     stats.instructions_folded = folded_count;
     stats.common_subexpressions_removed = common_subexpressions_removed;
-    stats.instructions_removed = dce_stats.instructions_removed;
+    // Count both direct CSE deletions and the later dead-value cleanup.
+    // common_subexpressions_removed remains a subset for pass-level telemetry.
+    stats.instructions_removed =
+        dce_stats.instructions_removed + common_subexpressions_removed;
     stats.phis_removed = dce_stats.phis_removed;
     return true;
 }
