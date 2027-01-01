@@ -21,6 +21,7 @@ The direct KGSL runtime now provides:
 - a move-only Vulkan-typed context lifecycle using DRAWCTXT_CREATE/DESTROY;
 - bounded context/timestamp waits using DEVICE_WAITTIMESTAMP_CTXTID;
 - a typed KGSL_SUBMIT_COMMANDS adapter (preferred) with a KGSL_GPU_COMMAND legacy fallback; both validate context/buffer ownership and indirect-buffer ranges and return the submitted timestamp;
+- read-only KGSL properties for PFP/PM4 firmware revisions, optional GPMU revision/features, UCHE GMEM virtual address, highest bank bit and GPU address bitness;
 - optional GPUMEM_GET_INFO verification after CPU mapping, with a compatibility fallback for kernels that lack that query.
 
 The submission adapter forwards RIFT-owned command buffers to the KGSL kernel; it does not generate or validate Adreno PM4/ISA command words. No on-device submission or shader execution is considered verified until a known-safe RIFT-generated command stream is submitted and its timestamp/readback are checked. Buffers and contexts must remain alive until all GPU work referencing them has retired; the scheduler must retain those references until timestamp completion. Vulkan probes must use buffers and shaders owned by the RIFT app, not game-owned data.
