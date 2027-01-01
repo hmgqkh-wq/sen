@@ -77,8 +77,8 @@ struct BufferPointerOrigin final {
     ValueId dynamic_index{kInvalidValue};
     std::uint32_t array_stride_bytes{0U};
     std::uint32_t array_length{0U};
-    bool descriptor_non_writable{false};
-    bool descriptor_non_readable{false};
+    bool access_non_writable{false};
+    bool access_non_readable{false};
 };
 
 std::uint64_t member_offset_key(
@@ -403,6 +403,8 @@ CfgLoweringResult lower_scalar_cfg_function(
     std::unordered_map<ValueId, DescriptorDecorations> id_decorations;
     std::unordered_map<ValueId, std::uint32_t> builtin_decorations;
     std::unordered_map<std::uint64_t, std::uint32_t> member_offsets;
+    std::unordered_set<std::uint64_t> member_non_writable;
+    std::unordered_set<std::uint64_t> member_non_readable;
     std::unordered_map<ValueId, BuiltinPointerOrigin> builtin_pointer_origins;
     std::unordered_map<ValueId, BufferPointerOrigin> buffer_pointer_origins;
     std::unordered_map<ValueId, ConstantValue> constants;
@@ -618,14 +620,19 @@ CfgLoweringResult lower_scalar_cfg_function(
                     fail("malformed OpMemberDecorate");
                     return SPV_ERROR_INVALID_DATA;
                 }
+                const std::uint64_t key =
+                    member_offset_key(structure_type, member_index);
                 if (decoration == SpvDecorationOffset) {
                     std::uint32_t offset = 0U;
                     if (!read_operand_word(instruction, 3U, offset)) {
                         fail("Offset member decoration is missing its value");
                         return SPV_ERROR_INVALID_DATA;
                     }
-                    member_offsets.insert_or_assign(
-                        member_offset_key(structure_type, member_index), offset);
+                    member_offsets.insert_or_assign(key, offset);
+                } else if (decoration == SpvDecorationNonWritable) {
+                    member_non_writable.insert(key);
+                } else if (decoration == SpvDecorationNonReadable) {
+                    member_non_readable.insert(key);
                 }
                 return SPV_SUCCESS;
             }
@@ -793,8 +800,17 @@ CfgLoweringResult lower_scalar_cfg_function(
                         origin.binding = decorations->second.binding;
                         origin.storage_class = storage_class;
                         origin.current_type = pointee_type;
-                        origin.descriptor_non_writable = decorations->second.non_writable;
-                        origin.descriptor_non_readable = decorations->second.non_readable;
+                        origin.access_non_writable = decorations->second.non_writable;
+                        origin.access_non_readable = decorations->second.non_readable;
+                        const auto block_decorations = id_decorations.find(pointee_type);
+                        if (block_decorations != id_decorations.end()) {
+                            origin.access_non_writable =
+                                origin.access_non_writable ||
+                                block_decorations->second.non_writable;
+                            origin.access_non_readable =
+                                origin.access_non_readable ||
+                                block_decorations->second.non_readable;
+                        }
                         buffer_pointer_origins.insert_or_assign(
                             instruction.result_id, origin);
                     }
@@ -1041,8 +1057,9 @@ CfgLoweringResult lower_scalar_cfg_function(
                         }
                         const auto member_index =
                             static_cast<std::uint32_t>(constant->second.bits);
-                        const auto offset = member_offsets.find(
-                            member_offset_key(origin.current_type, member_index));
+                        const std::uint64_t member_key =
+                            member_offset_key(origin.current_type, member_index);
+                        const auto offset = member_offsets.find(member_key);
                         if (offset == member_offsets.end()) {
                             fail("buffer structure member is missing an explicit Offset decoration");
                             return SPV_ERROR_INVALID_DATA;
@@ -1054,6 +1071,12 @@ CfgLoweringResult lower_scalar_cfg_function(
                         }
                         origin.base_offset_bytes +=
                             static_cast<std::uint64_t>(offset->second);
+                        origin.access_non_writable =
+                            origin.access_non_writable ||
+                            member_non_writable.contains(member_key);
+                        origin.access_non_readable =
+                            origin.access_non_readable ||
+                            member_non_readable.contains(member_key);
                         origin.current_type = structure->second[member_index];
                         continue;
                     }
@@ -1157,8 +1180,10 @@ CfgLoweringResult lower_scalar_cfg_function(
                     fail("buffer OpStore currently supports scalar u32 elements only");
                     return SPV_ERROR_INVALID_DATA;
                 }
-                if (origin->second.descriptor_non_writable) {
-                    fail("cannot lower an OpStore to a NonWritable buffer descriptor");
+                if (origin->second.storage_class !=
+                        SpvStorageClassStorageBuffer ||
+                    origin->second.access_non_writable) {
+                    fail("OpStore requires a writable StorageBuffer location");
                     return SPV_ERROR_INVALID_DATA;
                 }
 
@@ -1225,7 +1250,7 @@ CfgLoweringResult lower_scalar_cfg_function(
                         fail("buffer OpLoad currently supports scalar u32 elements only");
                         return SPV_ERROR_INVALID_DATA;
                     }
-                    if (buffer_origin->second.descriptor_non_readable) {
+                    if (buffer_origin->second.access_non_readable) {
                         fail("cannot lower an OpLoad from a NonReadable buffer descriptor");
                         return SPV_ERROR_INVALID_DATA;
                     }
@@ -1260,7 +1285,7 @@ CfgLoweringResult lower_scalar_cfg_function(
                     load.array_stride_bytes = buffer_origin->second.array_stride_bytes;
                     load.array_length = buffer_origin->second.array_length;
                     load.descriptor_non_writable =
-                        buffer_origin->second.descriptor_non_writable;
+                        buffer_origin->second.access_non_writable;
                     load.source_block = current_block().id;
                     load.source_instruction_index = instruction_index;
                     result.buffer_loads.push_back(load);
@@ -1564,7 +1589,7 @@ CfgLoweringResult lower_scalar_cfg_function(
             add_diagnostic(result, instruction_index,
                            "SPIR-V CFG lowering failed");
         }
-        result.function = GraphFunction{};
+        clear_partial_result(result);
         result.parameter_uniformity.clear();
         result.buffer_loads.clear();
         return result;
@@ -1573,7 +1598,7 @@ CfgLoweringResult lower_scalar_cfg_function(
     if (!target_started || !target_completed || result.function.blocks.empty()) {
         add_diagnostic(result, instruction_index,
                        "named CFG function was not found or was not completely lowered");
-        result.function = GraphFunction{};
+        clear_partial_result(result);
 
         result.parameter_uniformity.clear();
         return result;
@@ -1596,7 +1621,7 @@ CfgLoweringResult lower_scalar_cfg_function(
         }
     }
     if (target_failed) {
-        result.function = GraphFunction{};
+        clear_partial_result(result);
 
         result.parameter_uniformity.clear();
         return result;
@@ -1606,7 +1631,7 @@ CfgLoweringResult lower_scalar_cfg_function(
     if (entry_parameter_count > entry.instructions.size()) {
         add_diagnostic(result, instruction_index,
                        "entry parameter placement is inconsistent");
-        result.function = GraphFunction{};
+        clear_partial_result(result);
 
         result.parameter_uniformity.clear();
         return result;
@@ -1643,7 +1668,7 @@ CfgLoweringResult lower_scalar_cfg_function(
             load.access_size_bytes != 4U || invalid_dynamic) {
             add_diagnostic(result, instruction_index,
                            "buffer-load provenance is inconsistent with lowered SSA parameters or address values");
-            result.function = GraphFunction{};
+            clear_partial_result(result);
             result.parameter_uniformity.clear();
             result.buffer_loads.clear();
             return result;
@@ -1653,7 +1678,7 @@ CfgLoweringResult lower_scalar_cfg_function(
     if (result.parameter_uniformity.size() != result.function.parameters.size()) {
         add_diagnostic(result, instruction_index,
                        "parameter uniformity seed count does not match lowered function signature");
-        result.function = GraphFunction{};
+        clear_partial_result(result);
         result.parameter_uniformity.clear();
         return result;
     }
@@ -1668,7 +1693,7 @@ CfgLoweringResult lower_scalar_cfg_function(
                     std::to_string(diagnostic.block_id) + ": " +
                     diagnostic.message);
         }
-        result.function = GraphFunction{};
+        clear_partial_result(result);
 
         result.parameter_uniformity.clear();
         return result;

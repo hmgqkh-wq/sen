@@ -425,9 +425,9 @@ OpName %main "main"
 OpName %read_ubo "read_ubo"
 OpDecorate %ubo DescriptorSet 3
 OpDecorate %ubo Binding 9
-OpDecorate %ubo NonWritable
 OpDecorate %ubo_block Block
 OpMemberDecorate %ubo_block 0 Offset 32
+OpMemberDecorate %ubo_block 0 NonWritable
 %void = OpTypeVoid
 %u32 = OpTypeInt 32 0
 %ubo_block = OpTypeStruct %u32
@@ -1547,4 +1547,5 @@ RIFT_TEST(test_spirv_cfg_extracts_uniform_buffer_load_provenance) {
         lowered.function, lowered.parameter_uniformity);
     RIFT_CHECK(analysis.valid);
     RIFT_CHECK(analysis.value_of(load.result) == rift::ir::Uniformity::unknown);
+    RIFT_CHECK(rift::spirv::verify_memory_effect_ssa(lowered).empty());
 }

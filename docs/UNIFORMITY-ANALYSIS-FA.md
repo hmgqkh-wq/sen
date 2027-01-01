@@ -106,3 +106,29 @@ there is one dynamic array index, the CFG uniformity pass classifies that index
 and records the result as `address_uniformity`. This fact does not upgrade the
 loaded value: the value remains unknown until aliasing, write effects, and
 Vulkan synchronization semantics are modeled and proven.
+
+## Explicit buffer memory-effect SSA
+
+A restricted descriptor-backed subset imports plain scalar-u32 `OpLoad` and
+`OpStore` operations from one Uniform/StorageBuffer block. Reads remain opaque
+SSA input parameters; stores remain sidecar effects and are never inserted into
+the pure scalar instruction list. Each access records its descriptor, static
+byte offset, optional dynamic array index/stride, source block and source
+instruction order.
+
+A token chain orders every load/store within a block. Non-entry CFG blocks
+receive effect phis whose incoming tokens are the exit tokens of their actual
+predecessors. This includes loop back-edges and multi-predecessor joins.
+`verify_memory_effect_ssa` reconstructs this graph from source ordering and
+CFG edges; it checks block entry/exit tokens, effect chains and phi inputs and
+rejects deliberate token corruption. Member-level and descriptor-level
+NonReadable/NonWritable access qualifiers are preserved. Stores are accepted
+only for writable StorageBuffer locations.
+
+The accepted memory instructions must have no extra SPIR-V memory operands.
+Volatile, aligned, non-temporal, availability/visibility, atomics, memory and
+execution barriers, alias sets, descriptor-array indexing, robust-buffer
+semantics and inter-dispatch synchronization are not implemented. The sidecar
+is not yet consumed by the executable wrapper, Vulkan runtime or native A840
+backend. Therefore this is a validated frontend/effect model, not GPU memory
+code generation.
