@@ -1731,4 +1731,123 @@ CfgLoweringResult lower_scalar_cfg_function(
     return result;
 }
 
+std::vector<MemoryEffectDiagnostic> verify_memory_effect_ssa(
+    const CfgLoweringResult& result) {
+    std::vector<MemoryEffectDiagnostic> diagnostics;
+    const auto report = [&diagnostics](const ir::BlockId block,
+                                       std::string message) {
+        diagnostics.push_back({block, std::move(message)});
+    };
+
+    if (!result.success) {
+        report(ir::kInvalidBlock,
+               "cannot verify memory effects on an unsuccessful CFG lowering result");
+        return diagnostics;
+    }
+    const auto cfg_diagnostics = ir::verify_cfg(result.function);
+    if (!cfg_diagnostics.empty()) {
+        report(cfg_diagnostics.front().block_id,
+               "memory-effect verification requires a valid scalar CFG");
+        return diagnostics;
+    }
+
+    if (result.buffer_loads.empty() && result.buffer_stores.empty()) {
+        if (!result.memory_effect_phis.empty() ||
+            !result.block_memory_effects.empty()) {
+            report(ir::kInvalidBlock,
+                   "memory-effect graph exists without any memory operations");
+        }
+        return diagnostics;
+    }
+
+    CfgLoweringResult expected = result;
+    expected.memory_effect_phis.clear();
+    expected.block_memory_effects.clear();
+    for (BufferLoadInfo& load : expected.buffer_loads) {
+        load.effect_in = kInvalidMemoryEffectToken;
+        load.effect_out = kInvalidMemoryEffectToken;
+    }
+    for (BufferStoreInfo& store : expected.buffer_stores) {
+        store.effect_in = kInvalidMemoryEffectToken;
+        store.effect_out = kInvalidMemoryEffectToken;
+    }
+
+    std::string construction_error;
+    if (!build_memory_effect_ssa(expected, construction_error)) {
+        report(ir::kInvalidBlock,
+               "could not reconstruct expected memory-effect SSA: " +
+                   construction_error);
+        return diagnostics;
+    }
+
+    if (result.block_memory_effects.size() != expected.block_memory_effects.size()) {
+        report(ir::kInvalidBlock,
+               "memory-effect block summary count does not match CFG block count");
+        return diagnostics;
+    }
+    for (std::size_t index = 0U;
+         index < expected.block_memory_effects.size(); ++index) {
+        const BlockMemoryEffect& actual = result.block_memory_effects[index];
+        const BlockMemoryEffect& canonical = expected.block_memory_effects[index];
+        if (actual.block != canonical.block ||
+            actual.entry != canonical.entry ||
+            actual.exit != canonical.exit) {
+            report(canonical.block,
+                   "memory-effect block entry/exit token chain is inconsistent");
+            return diagnostics;
+        }
+    }
+
+    if (result.memory_effect_phis.size() != expected.memory_effect_phis.size()) {
+        report(ir::kInvalidBlock,
+               "memory-effect phi count does not match CFG predecessor structure");
+        return diagnostics;
+    }
+    for (std::size_t index = 0U;
+         index < expected.memory_effect_phis.size(); ++index) {
+        const MemoryEffectPhi& actual = result.memory_effect_phis[index];
+        const MemoryEffectPhi& canonical = expected.memory_effect_phis[index];
+        if (actual.block != canonical.block ||
+            actual.result != canonical.result ||
+            actual.incoming.size() != canonical.incoming.size()) {
+            report(canonical.block,
+                   "memory-effect phi header or predecessor count is inconsistent");
+            return diagnostics;
+        }
+        for (std::size_t incoming = 0U;
+             incoming < canonical.incoming.size(); ++incoming) {
+            if (actual.incoming[incoming].predecessor !=
+                    canonical.incoming[incoming].predecessor ||
+                actual.incoming[incoming].token !=
+                    canonical.incoming[incoming].token) {
+                report(canonical.block,
+                       "memory-effect phi incoming token does not match its predecessor exit");
+                return diagnostics;
+            }
+        }
+    }
+
+    for (std::size_t index = 0U; index < result.buffer_loads.size(); ++index) {
+        const BufferLoadInfo& actual = result.buffer_loads[index];
+        const BufferLoadInfo& canonical = expected.buffer_loads[index];
+        if (actual.effect_in != canonical.effect_in ||
+            actual.effect_out != canonical.effect_out) {
+            report(actual.source_block,
+                   "buffer load effect tokens do not preserve source order");
+            return diagnostics;
+        }
+    }
+    for (std::size_t index = 0U; index < result.buffer_stores.size(); ++index) {
+        const BufferStoreInfo& actual = result.buffer_stores[index];
+        const BufferStoreInfo& canonical = expected.buffer_stores[index];
+        if (actual.effect_in != canonical.effect_in ||
+            actual.effect_out != canonical.effect_out) {
+            report(actual.source_block,
+                   "buffer store effect tokens do not preserve source order");
+            return diagnostics;
+        }
+    }
+    return diagnostics;
+}
+
 } // namespace rift::spirv

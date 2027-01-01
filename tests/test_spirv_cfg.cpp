@@ -1464,6 +1464,12 @@ RIFT_TEST(test_spirv_cfg_builds_ordered_memory_effect_chain) {
     RIFT_CHECK(lowered.block_memory_effects[0U].exit == load.effect_out);
     RIFT_CHECK(store.source_instruction_index < load.source_instruction_index);
     RIFT_CHECK(load.result != store.stored_value);
+    RIFT_CHECK(rift::spirv::verify_memory_effect_ssa(lowered).empty());
+
+    auto corrupted = lowered;
+    corrupted.buffer_loads[0U].effect_in =
+        rift::spirv::kInvalidMemoryEffectToken;
+    RIFT_CHECK(!rift::spirv::verify_memory_effect_ssa(corrupted).empty());
 }
 
 RIFT_TEST(test_spirv_cfg_merges_memory_effects_at_control_flow_join) {
@@ -1503,6 +1509,7 @@ RIFT_TEST(test_spirv_cfg_merges_memory_effects_at_control_flow_join) {
     }
     RIFT_CHECK(saw_left);
     RIFT_CHECK(saw_right);
+    RIFT_CHECK(rift::spirv::verify_memory_effect_ssa(lowered).empty());
 }
 
 RIFT_TEST(test_spirv_cfg_extracts_uniform_buffer_load_provenance) {

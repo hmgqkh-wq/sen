@@ -4,7 +4,9 @@
 #include "rift/ir/uniformity.hpp"
 #include "rift/spirv/lower.hpp"
 
+#include <cstddef>
 #include <cstdint>
+#include <string>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -82,6 +84,11 @@ struct BufferStoreInfo final {
     MemoryEffectTokenId effect_out{kInvalidMemoryEffectToken};
 };
 
+struct MemoryEffectDiagnostic final {
+    ir::BlockId block{ir::kInvalidBlock};
+    std::string message;
+};
+
 struct CfgLoweringResult final {
     bool success{false};
     ir::GraphFunction function;
@@ -99,5 +106,10 @@ struct CfgLoweringResult final {
 // and terminators. Unsupported control flow or instructions fail closed.
 [[nodiscard]] CfgLoweringResult lower_scalar_cfg_function(
     std::span<const std::uint32_t> words, std::string_view function_name);
+
+// Reconstructs and checks the effect-token SSA from source instruction order
+// and CFG edges. A successful result has no malformed token chains or phis.
+[[nodiscard]] std::vector<MemoryEffectDiagnostic> verify_memory_effect_ssa(
+    const CfgLoweringResult& result);
 
 } // namespace rift::spirv
