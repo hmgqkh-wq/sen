@@ -101,6 +101,19 @@ class ExtractPipelineRepresentationsTests(unittest.TestCase):
                 loaded["source_spirv_modules"][0]["classification"],
                 "exact_rift_emitted_source_module",
             )
+            self.assertEqual(loaded["paired_representation_count"], 2)
+            for record in loaded["records"]:
+                self.assertEqual(
+                    record["source_spirv_module"]["index"], 0
+                )
+                self.assertEqual(
+                    record["source_spirv_module"]["json_pointer"],
+                    loaded["source_spirv_modules"][0]["json_pointer"],
+                )
+                self.assertEqual(
+                    record["source_spirv_module"]["sha256"],
+                    loaded["source_spirv_modules"][0]["sha256"],
+                )
 
     def test_skips_unexported_and_empty_payloads(self) -> None:
         report = {
