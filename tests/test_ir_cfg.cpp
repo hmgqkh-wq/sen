@@ -4,6 +4,7 @@
 #include "rift/ir/cfg_passes.hpp"
 
 #include <utility>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -573,4 +574,84 @@ RIFT_TEST(test_cfg_optimizer_folds_every_supported_integer_and_boolean_opcode) {
     RIFT_CHECK(function.blocks[0].instructions[0].opcode == Opcode::constant_u32);
     RIFT_CHECK(function.blocks[0].instructions[0].immediate == 30U);
     RIFT_CHECK(rift::ir::verify_cfg(function).empty());
+}
+
+
+
+RIFT_TEST(test_cfg_optimizer_preserves_u32_semantics_across_boundary_inputs) {
+    const auto make_function = [] {
+        BasicBlock entry{
+            1U, {},
+            {{1U, Opcode::parameter_u32, kInvalidValue, kInvalidValue, 0U},
+             {2U, Opcode::constant_u32, kInvalidValue, kInvalidValue, 0U},
+             {3U, Opcode::constant_u32, kInvalidValue, kInvalidValue, 1U},
+             {4U, Opcode::constant_u32, kInvalidValue, kInvalidValue, UINT32_MAX},
+             {5U, Opcode::add_u32, 1U, 2U, 0U},
+             {6U, Opcode::multiply_u32, 5U, 3U, 0U},
+             {7U, Opcode::xor_u32, 6U, 2U, 0U},
+             {8U, Opcode::and_u32, 7U, 4U, 0U},
+             {9U, Opcode::or_u32, 8U, 2U, 0U},
+             {10U, Opcode::subtract_u32, 9U, 9U, 0U}},
+            {TerminatorKind::return_value, kInvalidBlock, kInvalidBlock,
+             kInvalidBlock, kInvalidValue, 10U},
+            kInvalidBlock, kInvalidBlock};
+        return GraphFunction{"u32_semantic_regression", {ValueType::u32},
+                             false, ValueType::u32, {std::move(entry)}};
+    };
+
+    const auto evaluate = [](const GraphFunction& function,
+                             const std::uint32_t input,
+                             std::uint32_t& output) {
+        std::unordered_map<rift::ir::ValueId, std::uint32_t> values;
+        for (const auto& instruction : function.blocks[0].instructions) {
+            std::uint32_t lhs = 0U;
+            std::uint32_t rhs = 0U;
+            if (instruction.src0 != kInvalidValue) {
+                const auto found = values.find(instruction.src0);
+                if (found == values.end()) return false;
+                lhs = found->second;
+            }
+            if (instruction.src1 != kInvalidValue) {
+                const auto found = values.find(instruction.src1);
+                if (found == values.end()) return false;
+                rhs = found->second;
+            }
+            std::uint32_t result = instruction.immediate;
+            switch (instruction.opcode) {
+            case Opcode::parameter_u32: result = input; break;
+            case Opcode::constant_u32: break;
+            case Opcode::add_u32: result = lhs + rhs; break;
+            case Opcode::subtract_u32: result = lhs - rhs; break;
+            case Opcode::multiply_u32: result = lhs * rhs; break;
+            case Opcode::xor_u32: result = lhs ^ rhs; break;
+            case Opcode::and_u32: result = lhs & rhs; break;
+            case Opcode::or_u32: result = lhs | rhs; break;
+            default: return false;
+            }
+            values.emplace(instruction.result, result);
+        }
+        const auto returned =
+            values.find(function.blocks[0].terminator.return_value);
+        if (returned == values.end()) return false;
+        output = returned->second;
+        return true;
+    };
+
+    const std::uint32_t inputs[] = {
+        0U, 1U, 2U, 3U, 7U, 0x7fffffffU, 0x80000000U,
+        0xfffffffeU, 0xffffffffU, 0x55555555U, 0xaaaaaaaaU};
+    for (const std::uint32_t input : inputs) {
+        GraphFunction original = make_function();
+        GraphFunction optimized = original;
+        rift::ir::CfgOptimizationStats stats;
+        std::vector<rift::ir::CfgDiagnostic> diagnostics;
+        RIFT_CHECK(rift::ir::optimize_cfg(
+            optimized, stats, diagnostics));
+        RIFT_CHECK(diagnostics.empty());
+        std::uint32_t before = 0U;
+        std::uint32_t after = 0U;
+        RIFT_CHECK(evaluate(original, input, before));
+        RIFT_CHECK(evaluate(optimized, input, after));
+        RIFT_CHECK(before == after);
+    }
 }
