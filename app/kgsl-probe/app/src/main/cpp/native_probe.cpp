@@ -252,7 +252,7 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
 
     if (written < 0 || static_cast<std::size_t>(written) >= sizeof(report)) {
         return env->NewStringUTF(
-            "{\"schema\":\"rift-kgsl-feasibility-v3\","
+            "{\"schema\":\"rift-kgsl-feasibility-v4\","
             "\"error\":\"report_format_failed\"}");
     }
     return env->NewStringUTF(report);
