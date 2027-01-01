@@ -336,7 +336,7 @@ VKAPI_ATTR void VKAPI_CALL rift_destroy_device(
 VKAPI_ATTR VkResult VKAPI_CALL rift_allocate_command_buffers(
     VkDevice device, const VkCommandBufferAllocateInfo* info,
     VkCommandBuffer* buffers) {
-    const void* dispatch_key = device_dispatch_key(device);
+    void* dispatch_key = device_dispatch_key(device);
     if (dispatch_key == nullptr) {
         log_error("loader did not initialize VkDevice dispatch data before command-buffer allocation");
         return VK_ERROR_INITIALIZATION_FAILED;
