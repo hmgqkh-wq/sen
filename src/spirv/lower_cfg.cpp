@@ -30,6 +30,7 @@ using rift::ir::PhiNode;
 using rift::ir::TerminatorKind;
 using rift::ir::ValueId;
 using rift::ir::ValueType;
+using rift::ir::kInvalidValue;
 
 struct ConstantValue final {
     ValueType type{ValueType::u32};
