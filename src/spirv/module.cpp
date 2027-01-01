@@ -7,7 +7,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -22,6 +24,10 @@ struct PendingWorkgroupSize final {
 struct TypeInfo final {
     SpvOp opcode{SpvOpNop};
     std::vector<std::uint32_t> operands;
+};
+struct ConstantInfo final {
+    std::uint32_t type_id{0U};
+    std::uint32_t literal{0U};
 };
 struct Decorations final {
     std::uint32_t descriptor_set{UINT32_MAX};
@@ -132,7 +138,7 @@ ModuleReport validate_module(const std::span<const std::uint32_t> words) {
     std::vector<PendingWorkgroupSize> pending_workgroup_sizes;
     std::unordered_map<std::uint32_t, TypeInfo> types;
     std::unordered_map<std::uint32_t, Decorations> decorations;
-    std::unordered_map<std::uint32_t, std::uint32_t> constants;
+    std::unordered_map<std::uint32_t, ConstantInfo> constants;
     std::vector<VariableInfo> variables;
     spvtools::SpirvTools tools(SPV_ENV_VULKAN_1_4);
     tools.SetMessageConsumer(
@@ -165,6 +171,7 @@ ModuleReport validate_module(const std::span<const std::uint32_t> words) {
             ++report.instruction_count;
 
             switch (instruction.opcode) {
+            case SpvOpTypeInt:
             case SpvOpTypePointer:
             case SpvOpTypeStruct:
             case SpvOpTypeArray:
@@ -188,11 +195,12 @@ ModuleReport validate_module(const std::span<const std::uint32_t> words) {
                 types.insert_or_assign(instruction.result_id, std::move(type));
                 break;
             }
-            case SpvOpConstant:
-            case SpvOpSpecConstant: {
+            case SpvOpConstant: {
                 std::uint32_t literal = 0U;
                 if (read_operand_word(instruction, 2U, literal)) {
-                    constants.insert_or_assign(instruction.result_id, literal);
+                    constants.insert_or_assign(
+                        instruction.result_id,
+                        ConstantInfo{instruction.type_id, literal});
                 }
                 break;
             }
@@ -430,16 +438,28 @@ ModuleReport validate_module(const std::span<const std::uint32_t> words) {
                     break;
                 }
                 const auto length = constants.find(type->second.operands[1U]);
-                if (length == constants.end() || length->second == 0U ||
+                bool valid_length = length != constants.end();
+                std::uint32_t length_value = 0U;
+                if (valid_length) {
+                    const auto length_type = types.find(length->second.type_id);
+                    valid_length =
+                        length_type != types.end() &&
+                        length_type->second.opcode == SpvOpTypeInt &&
+                        length_type->second.operands.size() >= 2U &&
+                        length_type->second.operands[0U] == 32U &&
+                        length_type->second.operands[1U] == 0U;
+                    length_value = length->second.literal;
+                }
+                if (!valid_length || length_value == 0U ||
                     (!descriptor.runtime_sized && descriptor_count_known &&
                      descriptor.descriptor_count >
                          std::numeric_limits<std::uint32_t>::max() /
-                             length->second)) {
+                             length_value)) {
                     descriptor_count_known = false;
                     descriptor.descriptor_count = 0U;
                 } else if (descriptor_count_known &&
                            !descriptor.runtime_sized) {
-                    descriptor.descriptor_count *= length->second;
+                    descriptor.descriptor_count *= length_value;
                 }
                 base_type_id = type->second.operands[0U];
                 continue;
