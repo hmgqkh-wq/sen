@@ -69,7 +69,7 @@ struct KgslContextResult final {
 struct KgslContextOptions final {
     bool vulkan_context{true};
     bool preamble{true};
-    bool no_gmem_allocation{true};
+    bool no_gmem_allocation{false};
 };
 
 // Returns only the known KGSL context flags used by the validated probe.
