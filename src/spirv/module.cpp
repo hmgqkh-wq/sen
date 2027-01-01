@@ -36,6 +36,7 @@ struct Decorations final {
     bool non_writable{false};
     bool block{false};
     bool buffer_block{false};
+    std::uint32_t built_in{UINT32_MAX};
 };
 struct VariableInfo final {
     std::uint32_t variable_id{0U};
@@ -89,6 +90,34 @@ bool decode_literal_string(const spv_parsed_instruction_t& instruction,
     return false;
 }
 
+std::uint64_t member_decoration_key(
+    const std::uint32_t type_id,
+    const std::uint32_t member_index) noexcept {
+    return (static_cast<std::uint64_t>(type_id) << 32U) |
+           static_cast<std::uint64_t>(member_index);
+}
+
+BuiltInUniformity classify_builtin_uniformity(
+    const std::uint32_t builtin) noexcept {
+    switch (builtin) {
+    case SpvBuiltInWorkgroupSize:
+    case SpvBuiltInWorkgroupId:
+    case SpvBuiltInNumWorkgroups:
+    case SpvBuiltInSubgroupSize:
+    case SpvBuiltInNumSubgroups:
+    case SpvBuiltInSubgroupId:
+    case SpvBuiltInDeviceIndex:
+        return BuiltInUniformity::subgroup_uniform;
+    case SpvBuiltInGlobalInvocationId:
+    case SpvBuiltInLocalInvocationId:
+    case SpvBuiltInLocalInvocationIndex:
+    case SpvBuiltInSubgroupLocalInvocationId:
+        return BuiltInUniformity::subgroup_divergent;
+    default:
+        return BuiltInUniformity::unknown;
+    }
+}
+
 ExecutionModel to_execution_model(const std::uint32_t model) {
     switch (model) {
     case SpvExecutionModelVertex:
@@ -138,6 +167,7 @@ ModuleReport validate_module(const std::span<const std::uint32_t> words) {
     std::vector<PendingWorkgroupSize> pending_workgroup_sizes;
     std::unordered_map<std::uint32_t, TypeInfo> types;
     std::unordered_map<std::uint32_t, Decorations> decorations;
+    std::unordered_map<std::uint64_t, std::uint32_t> member_builtins;
     std::unordered_map<std::uint32_t, ConstantInfo> constants;
     std::vector<VariableInfo> variables;
     spvtools::SpirvTools tools(SPV_ENV_VULKAN_1_4);
@@ -166,7 +196,7 @@ ModuleReport validate_module(const std::span<const std::uint32_t> words) {
         };
     const spvtools::InstructionParser instruction_parser =
         [&report, &pending_workgroup_sizes, &types, &decorations,
-         &constants, &variables](
+         &member_builtins, &constants, &variables](
             const spv_parsed_instruction_t& instruction) {
             ++report.instruction_count;
 
@@ -255,8 +285,39 @@ ModuleReport validate_module(const std::span<const std::uint32_t> words) {
                 case SpvDecorationBufferBlock:
                     target_decorations.buffer_block = true;
                     break;
+                case SpvDecorationBuiltIn:
+                    if (!read_operand_word(instruction, 2U, value)) {
+                        report.diagnostics.push_back(
+                            {2U, 0U, "BuiltIn decoration has no value"});
+                        return SPV_ERROR_INVALID_DATA;
+                    }
+                    target_decorations.built_in = value;
+                    break;
                 default:
                     break;
+                }
+                break;
+            }
+            case SpvOpMemberDecorate: {
+                std::uint32_t target_type = 0U;
+                std::uint32_t member_index = 0U;
+                std::uint32_t decoration = 0U;
+                if (!read_operand_word(instruction, 0U, target_type) ||
+                    !read_operand_word(instruction, 1U, member_index) ||
+                    !read_operand_word(instruction, 2U, decoration)) {
+                    report.diagnostics.push_back(
+                        {2U, 0U, "Malformed OpMemberDecorate"});
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                if (decoration == SpvDecorationBuiltIn) {
+                    std::uint32_t builtin = 0U;
+                    if (!read_operand_word(instruction, 3U, builtin)) {
+                        report.diagnostics.push_back(
+                            {2U, 0U, "BuiltIn member decoration has no value"});
+                        return SPV_ERROR_INVALID_DATA;
+                    }
+                    member_builtins.insert_or_assign(
+                        member_decoration_key(target_type, member_index), builtin);
                 }
                 break;
             }
@@ -379,6 +440,47 @@ ModuleReport validate_module(const std::span<const std::uint32_t> words) {
     // are available. Unknown layouts remain unknown; this pass does not guess
     // byte sizes or descriptor access from shader names.
     for (const VariableInfo& variable : variables) {
+        const auto variable_decorations = decorations.find(variable.variable_id);
+        if (variable_decorations != decorations.end() &&
+            variable_decorations->second.built_in != UINT32_MAX) {
+            report.built_ins.push_back({
+                variable.variable_id,
+                variable_decorations->second.built_in,
+                variable.storage_class,
+                kNoBuiltInMember,
+                classify_builtin_uniformity(variable_decorations->second.built_in)});
+        }
+
+        const auto pointer_type = types.find(variable.pointer_type_id);
+        if (pointer_type != types.end() &&
+            pointer_type->second.opcode == SpvOpTypePointer &&
+            pointer_type->second.operands.size() >= 3U &&
+            pointer_type->second.operands[1U] == variable.storage_class) {
+            const std::uint32_t pointee_type_id = pointer_type->second.operands[2U];
+            const auto pointee = types.find(pointee_type_id);
+            if (pointee != types.end() &&
+                pointee->second.opcode == SpvOpTypeStruct) {
+                // OpTypeStruct's first parsed operand is its result ID; each
+                // subsequent operand is the type ID for one member.
+                for (std::size_t operand_index = 1U;
+                     operand_index < pointee->second.operands.size();
+                     ++operand_index) {
+                    const auto member_index = static_cast<std::uint32_t>(
+                        operand_index - 1U);
+                    const auto builtin = member_builtins.find(
+                        member_decoration_key(pointee_type_id, member_index));
+                    if (builtin != member_builtins.end()) {
+                        report.built_ins.push_back({
+                            variable.variable_id,
+                            builtin->second,
+                            variable.storage_class,
+                            member_index,
+                            classify_builtin_uniformity(builtin->second)});
+                    }
+                }
+            }
+        }
+
         if (variable.storage_class == SpvStorageClassPushConstant) {
             const auto pointer = types.find(variable.pointer_type_id);
             if (pointer != types.end() &&
@@ -391,7 +493,6 @@ ModuleReport validate_module(const std::span<const std::uint32_t> words) {
             continue;
         }
 
-        const auto variable_decorations = decorations.find(variable.variable_id);
         if (variable_decorations == decorations.end() ||
             variable_decorations->second.descriptor_set == UINT32_MAX ||
             variable_decorations->second.binding == UINT32_MAX) {

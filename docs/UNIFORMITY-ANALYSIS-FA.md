@@ -42,3 +42,19 @@ and subgroup participation semantics. Uniformity is an optimization
 precondition, not permission to bypass those rules.
 
 The analysis lives in RIFT's own IR and does not link, copy, or call Mesa/Turnip.
+
+## Vulkan SPIR-V BuiltIn facts
+
+The SPIR-V module reflector records BuiltIn decorations on variables and on
+interface-block members. The current conservative subgroup-uniform set is
+WorkgroupSize, WorkgroupId, NumWorkgroups, SubgroupSize, NumSubgroups,
+SubgroupId and DeviceIndex. GlobalInvocationId, LocalInvocationId,
+LocalInvocationIndex and SubgroupLocalInvocationId are classified as
+subgroup-divergent. Other BuiltIns remain unknown rather than being guessed.
+
+PushConstant reflection separately marks only the base pointer as
+subgroup-uniform. It does not claim that a dynamic access chain or a loaded
+value is uniform. These source facts are not yet wired to OpLoad lowering;
+the next stage must propagate pointer/index uniformity and preserve memory
+ordering, access qualifiers and subgroup participation before any wave-broadcast
+rewrite is enabled.

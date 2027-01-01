@@ -46,6 +46,7 @@ void test_optimizer_identities_and_randomized_equivalence();
 void test_optimizer_folds_boolean_and_select();
 void test_bool_parameter_zero_one_semantics();
 void test_spirv_reflects_descriptor_array_shape_and_image_kind();
+void test_spirv_reflects_builtin_uniformity_for_direct_and_struct_members();
 void test_spirv_reflects_storage_buffer_binding_and_push_constants();
 void test_spirv_validates_and_summarizes_minimal_compute_module();
 void test_vulkan_probe_compute_shader_is_valid_vulkan_spirv();
@@ -192,6 +193,7 @@ int main() {
  RIFT_RUN(test_bool_parameter_zero_one_semantics);
  RIFT_RUN(test_vulkan_probe_compute_shader_is_valid_vulkan_spirv);
  RIFT_RUN(test_spirv_reflects_descriptor_array_shape_and_image_kind);
+ RIFT_RUN(test_spirv_reflects_builtin_uniformity_for_direct_and_struct_members);
  RIFT_RUN(test_spirv_reflects_storage_buffer_binding_and_push_constants);
  RIFT_RUN(test_spirv_validates_and_summarizes_minimal_compute_module);
  RIFT_RUN(test_spirv_reflects_id_based_local_size_without_resolving_it);

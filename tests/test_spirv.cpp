@@ -1,6 +1,7 @@
 #include "test_support.hpp"
 #include "rift/spirv/module.hpp"
 #include <spirv-tools/libspirv.hpp>
+#include <spirv/unified1/spirv.h>
 #include <cstdint>
 #include <string_view>
 #include <vector>
@@ -67,6 +68,33 @@ OpMemberDecorate %push_block 0 Offset 0
 %ptr_push_block = OpTypePointer PushConstant %push_block
 %push = OpVariable %ptr_push_block PushConstant
 %function = OpTypeFunction %void
+%main = OpFunction %void None %function
+%label = OpLabel
+OpReturn
+OpFunctionEnd
+)";
+
+constexpr std::string_view kComputeShaderWithBuiltIns = R"(
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %main "main" %global_id %local_id %workgroup_id %interface_block
+OpExecutionMode %main LocalSize 1 1 1
+%void = OpTypeVoid
+%function = OpTypeFunction %void
+%u32 = OpTypeInt 32 0
+%v3u32 = OpTypeVector %u32 3
+%ptr_input_v3u32 = OpTypePointer Input %v3u32
+%global_id = OpVariable %ptr_input_v3u32 Input
+OpDecorate %global_id BuiltIn GlobalInvocationId
+%local_id = OpVariable %ptr_input_v3u32 Input
+OpDecorate %local_id BuiltIn LocalInvocationId
+%workgroup_id = OpVariable %ptr_input_v3u32 Input
+OpDecorate %workgroup_id BuiltIn WorkgroupId
+%interface = OpTypeStruct %v3u32
+OpDecorate %interface Block
+OpMemberDecorate %interface 0 BuiltIn NumWorkgroups
+%ptr_input_interface = OpTypePointer Input %interface
+%interface_block = OpVariable %ptr_input_interface Input
 %main = OpFunction %void None %function
 %label = OpLabel
 OpReturn
@@ -194,6 +222,7 @@ RIFT_TEST(test_spirv_reflects_storage_buffer_binding_and_push_constants) {
     RIFT_CHECK(descriptor.readable);
     RIFT_CHECK(!descriptor.writable);
     RIFT_CHECK(report.push_constants.size() == 1U);
+    RIFT_CHECK(report.push_constants.front().base_pointer_subgroup_uniform);
 }
 
 RIFT_TEST(test_spirv_reflects_descriptor_array_shape_and_image_kind) {
@@ -212,4 +241,57 @@ RIFT_TEST(test_spirv_reflects_descriptor_array_shape_and_image_kind) {
     RIFT_CHECK(descriptor.array_rank == 1U);
     RIFT_CHECK(descriptor.descriptor_count == 3U);
     RIFT_CHECK(!descriptor.runtime_sized);
+}
+
+RIFT_TEST(test_spirv_reflects_builtin_uniformity_for_direct_and_struct_members) {
+    spvtools::SpirvTools assembler(SPV_ENV_VULKAN_1_4);
+    std::vector<std::uint32_t> binary;
+    RIFT_CHECK(assembler.Assemble(
+        kComputeShaderWithBuiltIns.data(),
+        kComputeShaderWithBuiltIns.size(), &binary));
+    const auto report = rift::spirv::validate_module(binary);
+    RIFT_CHECK(report.valid);
+    RIFT_CHECK(report.built_ins.size() == 4U);
+
+    std::size_t divergent_count = 0U;
+    std::size_t uniform_count = 0U;
+    bool saw_global_id = false;
+    bool saw_local_id = false;
+    bool saw_workgroup_id = false;
+    bool saw_num_workgroups_member = false;
+    for (const auto& builtin : report.built_ins) {
+        if (builtin.uniformity ==
+            rift::spirv::BuiltInUniformity::subgroup_divergent) {
+            ++divergent_count;
+        }
+        if (builtin.uniformity ==
+            rift::spirv::BuiltInUniformity::subgroup_uniform) {
+            ++uniform_count;
+        }
+        if (builtin.builtin_raw == SpvBuiltInGlobalInvocationId) {
+            saw_global_id = true;
+            RIFT_CHECK(builtin.member_index == rift::spirv::kNoBuiltInMember);
+            RIFT_CHECK(builtin.uniformity ==
+                       rift::spirv::BuiltInUniformity::subgroup_divergent);
+        } else if (builtin.builtin_raw == SpvBuiltInLocalInvocationId) {
+            saw_local_id = true;
+            RIFT_CHECK(builtin.uniformity ==
+                       rift::spirv::BuiltInUniformity::subgroup_divergent);
+        } else if (builtin.builtin_raw == SpvBuiltInWorkgroupId) {
+            saw_workgroup_id = true;
+            RIFT_CHECK(builtin.uniformity ==
+                       rift::spirv::BuiltInUniformity::subgroup_uniform);
+        } else if (builtin.builtin_raw == SpvBuiltInNumWorkgroups) {
+            saw_num_workgroups_member = true;
+            RIFT_CHECK(builtin.member_index == 0U);
+            RIFT_CHECK(builtin.uniformity ==
+                       rift::spirv::BuiltInUniformity::subgroup_uniform);
+        }
+    }
+    RIFT_CHECK(divergent_count == 2U);
+    RIFT_CHECK(uniform_count == 2U);
+    RIFT_CHECK(saw_global_id);
+    RIFT_CHECK(saw_local_id);
+    RIFT_CHECK(saw_workgroup_id);
+    RIFT_CHECK(saw_num_workgroups_member);
 }
