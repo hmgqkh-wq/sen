@@ -190,6 +190,7 @@ struct State final {
     VkPipelineLayout pipeline_layout{VK_NULL_HANDLE};
     VkPipeline pipeline{VK_NULL_HANDLE};
     VkPipeline executable_capture_pipeline{VK_NULL_HANDLE};
+    VkPipeline pipeline_binary_capture_pipeline{VK_NULL_HANDLE};
     VkCommandPool command_pool{VK_NULL_HANDLE};
     VkCommandBuffer command_buffer{VK_NULL_HANDLE};
     VkFence fence{VK_NULL_HANDLE};
@@ -249,6 +250,7 @@ struct State final {
     VkResult executable_properties_result{VK_NOT_READY};
     VkResult executable_statistics_result{VK_NOT_READY};
     VkResult executable_representations_result{VK_NOT_READY};
+    VkResult pipeline_binary_capture_pipeline_result{VK_NOT_READY};
     VkResult pipeline_binary_key_result{VK_NOT_READY};
     VkResult pipeline_binary_count_result{VK_NOT_READY};
     VkResult pipeline_binary_create_result{VK_NOT_READY};
@@ -362,6 +364,7 @@ struct State final {
     bool pipeline_binary_feature_supported{false};
     bool pipeline_binary_extension_enabled{false};
     bool pipeline_binary_functions_loaded{false};
+    bool pipeline_binary_capture_pipeline_created{false};
     bool pipeline_binary_capture_attempted{false};
     bool pipeline_binary_created{false};
     bool pipeline_binary_data_captured{false};
@@ -1279,7 +1282,7 @@ void collect_pipeline_binary_diagnostics(
     if (!s.pipeline_binary_extension_enabled ||
         !s.pipeline_binary_functions_loaded ||
         s.device == VK_NULL_HANDLE ||
-        s.pipeline == VK_NULL_HANDLE) return;
+        s.pipeline_binary_capture_pipeline == VK_NULL_HANDLE) return;
 
     s.pipeline_binary_capture_attempted = true;
     VkComputePipelineCreateInfo compute_info = base_pipeline_info;
@@ -1310,7 +1313,7 @@ void collect_pipeline_binary_diagnostics(
     // objects, so assuming one handle would silently discard valid payloads.
     VkPipelineBinaryCreateInfoKHR create_info{};
     create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_CREATE_INFO_KHR;
-    create_info.pipeline = s.pipeline;
+    create_info.pipeline = s.pipeline_binary_capture_pipeline;
     create_info.pPipelineCreateInfo = nullptr;
 
     VkPipelineBinaryHandlesInfoKHR count_info{};
@@ -1374,6 +1377,7 @@ void collect_pipeline_binary_diagnostics(
         record.size_result = s.get_pipeline_binary_data(
             s.device, &data_info, &binary_key, &required_size, nullptr);
         record.reported_size = required_size;
+        record.key_hex = key_to_hex(binary_key);
         if (required_size <=
             std::numeric_limits<std::size_t>::max() - s.pipeline_binary_reported_size) {
             s.pipeline_binary_reported_size += required_size;
@@ -1911,28 +1915,35 @@ bool execute(State& s) {
     stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
     stage.module = s.shader;
     stage.pName = s.entry_point_name.c_str();
-    VkPipelineCreateFlags2CreateInfo capture_data_flags{};
     VkComputePipelineCreateInfo pipeline_info{};
     pipeline_info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
     pipeline_info.stage = stage;
     pipeline_info.layout = s.pipeline_layout;
-    if (s.pipeline_binary_extension_enabled) {
-        capture_data_flags.sType =
-            VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO;
-        capture_data_flags.flags = VK_PIPELINE_CREATE_2_CAPTURE_DATA_BIT_KHR;
-        pipeline_info.pNext = &capture_data_flags;
-    }
     s.pipeline_result = vkCreateComputePipelines(
         s.device, VK_NULL_HANDLE, 1U, &pipeline_info, nullptr, &s.pipeline);
     s.pipeline_created =
         s.pipeline_result == VK_SUCCESS && s.pipeline != VK_NULL_HANDLE;
     if (!s.pipeline_created) return false;
     if (s.compiler_requested) {
-        // This capture-only duplicate is never submitted. The original
-        // pipeline remains the sole pipeline used by the timed workload.
         collect_pipeline_executable_diagnostics(s, pipeline_info);
-        collect_pipeline_binary_diagnostics(s, pipeline_info);
         collect_amd_shader_info(s);
+    }
+    if (s.compiler_requested && s.pipeline_binary_extension_enabled) {
+        VkPipelineCreateFlags2CreateInfo capture_data_flags{};
+        capture_data_flags.sType =
+            VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO;
+        capture_data_flags.flags = VK_PIPELINE_CREATE_2_CAPTURE_DATA_BIT_KHR;
+        VkComputePipelineCreateInfo binary_capture_info = pipeline_info;
+        binary_capture_info.pNext = &capture_data_flags;
+        s.pipeline_binary_capture_pipeline_result = vkCreateComputePipelines(
+            s.device, VK_NULL_HANDLE, 1U, &binary_capture_info, nullptr,
+            &s.pipeline_binary_capture_pipeline);
+        s.pipeline_binary_capture_pipeline_created =
+            s.pipeline_binary_capture_pipeline_result == VK_SUCCESS &&
+            s.pipeline_binary_capture_pipeline != VK_NULL_HANDLE;
+        if (s.pipeline_binary_capture_pipeline_created) {
+            collect_pipeline_binary_diagnostics(s, binary_capture_info);
+        }
     }
 
     std::uint32_t successful_sweep_variants = 0U;
@@ -2443,6 +2454,8 @@ void cleanup(State& s) noexcept {
         }
         if (s.executable_capture_pipeline != VK_NULL_HANDLE)
             vkDestroyPipeline(s.device, s.executable_capture_pipeline, nullptr);
+        if (s.pipeline_binary_capture_pipeline != VK_NULL_HANDLE)
+            vkDestroyPipeline(s.device, s.pipeline_binary_capture_pipeline, nullptr);
         for (const SubgroupSweepRecord& record : s.subgroup_sweep_records) {
             if (record.pipeline != VK_NULL_HANDLE)
                 vkDestroyPipeline(s.device, record.pipeline, nullptr);
@@ -2940,6 +2953,11 @@ std::string make_report(const State& s) {
       << ",\"extension_enabled\":" << b(s.pipeline_binary_extension_enabled)
       << ",\"functions_loaded\":" << b(s.pipeline_binary_functions_loaded)
       << ",\"capture_attempted\":" << b(s.pipeline_binary_capture_attempted)
+      << ",\"capture_pipeline_created\":"
+      << b(s.pipeline_binary_capture_pipeline_created)
+      << ",\"capture_pipeline_result\":"
+      << static_cast<int>(s.pipeline_binary_capture_pipeline_result)
+      << ",\"capture_pipeline_submitted\":false"
       << ",\"key_result\":" << static_cast<int>(s.pipeline_binary_key_result)
       << ",\"pipeline_key_hex\":\"" << s.pipeline_binary_key_hex << "\""
       << ",\"count_query_result\":"
