@@ -317,13 +317,16 @@ OpFunctionEnd
 constexpr std::string_view kStorageBufferLoadModule = R"(
 OpCapability Shader
 OpMemoryModel Logical GLSL450
-OpEntryPoint GLCompute %main "main" %buffer %workgroup_id
+OpEntryPoint GLCompute %main "main" %buffer %workgroup_id %global_id
 OpExecutionMode %main LocalSize 64 1 1
 OpName %main "main"
 OpName %load_element "load_element"
+OpName %load_element_divergent "load_element_divergent"
+OpName %load_element_unknown "load_element_unknown"
 OpDecorate %buffer DescriptorSet 2
 OpDecorate %buffer Binding 7
 OpDecorate %workgroup_id BuiltIn WorkgroupId
+OpDecorate %global_id BuiltIn GlobalInvocationId
 OpDecorate %block Block
 OpMemberDecorate %block 0 Offset 16
 OpDecorate %runtime_u32 ArrayStride 4
@@ -338,13 +341,17 @@ OpDecorate %runtime_u32 ArrayStride 4
 %ptr_storage_u32 = OpTypePointer StorageBuffer %u32
 %void_fn = OpTypeFunction %void
 %load_fn = OpTypeFunction %u32
+%load_param_fn = OpTypeFunction %u32 %u32
 %zero = OpConstant %u32 0
 %buffer = OpVariable %ptr_storage_block StorageBuffer
 %workgroup_id = OpVariable %ptr_input_v3u32 Input
+%global_id = OpVariable %ptr_input_v3u32 Input
 %main = OpFunction %void None %void_fn
 %main_entry = OpLabel
 OpReturn
 OpFunctionEnd
+
+; A workgroup-uniform index must yield a uniform address, not a uniform load value.
 %load_element = OpFunction %u32 None %load_fn
 %entry = OpLabel
 %workgroup_x_ptr = OpAccessChain %ptr_input_u32 %workgroup_id %zero
@@ -352,6 +359,25 @@ OpFunctionEnd
 %element_ptr = OpAccessChain %ptr_storage_u32 %buffer %zero %index
 %element = OpLoad %u32 %element_ptr
 OpReturnValue %element
+OpFunctionEnd
+
+; A per-invocation index makes the address divergent.
+%load_element_divergent = OpFunction %u32 None %load_fn
+%div_entry = OpLabel
+%global_x_ptr = OpAccessChain %ptr_input_u32 %global_id %zero
+%div_index = OpLoad %u32 %global_x_ptr
+%div_element_ptr = OpAccessChain %ptr_storage_u32 %buffer %zero %div_index
+%div_element = OpLoad %u32 %div_element_ptr
+OpReturnValue %div_element
+OpFunctionEnd
+
+; An ordinary function parameter carries no uniformity proof.
+%load_element_unknown = OpFunction %u32 None %load_param_fn
+%external_index = OpFunctionParameter %u32
+%unknown_entry = OpLabel
+%unknown_element_ptr = OpAccessChain %ptr_storage_u32 %buffer %zero %external_index
+%unknown_element = OpLoad %u32 %unknown_element_ptr
+OpReturnValue %unknown_element
 OpFunctionEnd
 )";
 
@@ -1308,5 +1334,31 @@ RIFT_TEST(test_spirv_cfg_extracts_storage_buffer_load_provenance) {
     RIFT_CHECK(analysis.value_of(block.instructions[1U].result) ==
                rift::ir::Uniformity::unknown);
     RIFT_CHECK(analysis.value_of(block.terminator.return_value) ==
+               rift::ir::Uniformity::unknown);
+
+    const auto divergent =
+        rift::spirv::lower_scalar_cfg_function(words, "load_element_divergent");
+    RIFT_CHECK(divergent.success);
+    RIFT_CHECK(divergent.buffer_loads.size() == 1U);
+    RIFT_CHECK(divergent.parameter_uniformity.size() == 2U);
+    RIFT_CHECK(divergent.parameter_uniformity[0U] ==
+               rift::ir::Uniformity::divergent);
+    RIFT_CHECK(divergent.buffer_loads[0U].address_uniformity ==
+               rift::ir::Uniformity::divergent);
+    const auto divergent_analysis = rift::ir::analyze_uniformity(
+        divergent.function, divergent.parameter_uniformity);
+    RIFT_CHECK(divergent_analysis.valid);
+    RIFT_CHECK(divergent_analysis.value_of(
+                   divergent.buffer_loads[0U].result) ==
+               rift::ir::Uniformity::unknown);
+
+    const auto unknown =
+        rift::spirv::lower_scalar_cfg_function(words, "load_element_unknown");
+    RIFT_CHECK(unknown.success);
+    RIFT_CHECK(unknown.buffer_loads.size() == 1U);
+    RIFT_CHECK(unknown.parameter_uniformity.size() == 2U);
+    RIFT_CHECK(unknown.parameter_uniformity[0U] ==
+               rift::ir::Uniformity::unknown);
+    RIFT_CHECK(unknown.buffer_loads[0U].address_uniformity ==
                rift::ir::Uniformity::unknown);
 }
