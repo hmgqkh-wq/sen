@@ -82,6 +82,14 @@ void test_cfg_global_value_numbering_respects_dominance();
 void test_cfg_global_value_numbering_handles_loop_and_switch_edges();
 void test_cfg_global_value_numbering_merges_dominated_literal_constants();
 void test_cfg_optimizer_folds_constant_phi_nodes();
+void test_uniformity_propagates_uniform_and_divergent_scalar_values();
+void test_uniformity_tracks_divergent_control_and_reconvergence();
+void test_uniformity_keeps_unknown_inputs_unproven();
+void test_uniformity_same_phi_source_ignores_divergent_path_selection();
+void test_uniformity_select_with_equivalent_arms_ignores_condition();
+void test_uniformity_handles_switch_selector_and_merge();
+void test_uniformity_rejects_bad_cfg_and_parameter_seed_count();
+void test_uniformity_propagates_float_operations_without_rewriting_them();
 
 
 void test_spirv_cfg_lowers_diamond_and_typed_phi();
@@ -136,6 +144,14 @@ int main() {
  RIFT_RUN(test_cfg_global_value_numbering_handles_loop_and_switch_edges);
  RIFT_RUN(test_cfg_global_value_numbering_merges_dominated_literal_constants);
  RIFT_RUN(test_cfg_optimizer_folds_constant_phi_nodes);
+ RIFT_RUN(test_uniformity_propagates_uniform_and_divergent_scalar_values);
+ RIFT_RUN(test_uniformity_tracks_divergent_control_and_reconvergence);
+ RIFT_RUN(test_uniformity_keeps_unknown_inputs_unproven);
+ RIFT_RUN(test_uniformity_same_phi_source_ignores_divergent_path_selection);
+ RIFT_RUN(test_uniformity_select_with_equivalent_arms_ignores_condition);
+ RIFT_RUN(test_uniformity_handles_switch_selector_and_merge);
+ RIFT_RUN(test_uniformity_rejects_bad_cfg_and_parameter_seed_count);
+ RIFT_RUN(test_uniformity_propagates_float_operations_without_rewriting_them);
  RIFT_RUN(test_ir_accepts_valid_ssa);
  RIFT_RUN(test_ir_rejects_use_before_definition);
  RIFT_RUN(test_ir_rejects_duplicate_definition);

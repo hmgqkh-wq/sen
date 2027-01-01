@@ -37,6 +37,7 @@ add_library(rift_core STATIC
  src/ir/passes.cpp
  src/ir/cfg.cpp
  src/ir/cfg_passes.cpp
+ src/ir/uniformity.cpp
  src/platform/kgsl_probe.cpp
  src/platform/kgsl_memory.cpp
  src/platform/kgsl_context.cpp
@@ -84,6 +85,7 @@ if(RIFT_BUILD_TESTS AND NOT ANDROID)
  add_executable(rift-tests
   tests/main.cpp
   tests/test_ir_cfg.cpp
+  tests/test_uniformity.cpp
   tests/test_execution_graph.cpp
   tests/test_ir.cpp
   tests/test_optimizer.cpp

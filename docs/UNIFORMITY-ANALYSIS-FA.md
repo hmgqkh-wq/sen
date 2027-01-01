@@ -1,0 +1,44 @@
+# RIFT scalar SSA uniformity analysis
+
+## Purpose
+
+This is a compiler foundation for later Adreno wave-level and uniform-memory
+optimizations. It does not issue GPU instructions, alter shader semantics, or
+claim a performance gain by itself.
+
+## Input contract
+
+The caller supplies one uniformity seed for each GraphFunction parameter.
+A source frontend must derive those facts from Vulkan/SPIR-V semantics:
+push constants and draw-uniform state may be subgroup-uniform, while
+invocation IDs and per-invocation values are not. The analysis never guesses.
+Unknown seeds are not upgraded to uniform without proof.
+
+## Lattice and guarantees
+
+- uniform: proven equal across invocations in the relevant subgroup.
+- divergent: may vary across invocations; wave-uniform rewrites are unsafe.
+- unknown: no proof either way; consumers must not treat it as uniform.
+
+Constants are uniform. Pure scalar operations propagate operand uniformity.
+A select with equivalent arms is independent of its condition. Phi nodes account
+for incoming values and branch reconvergence. Structured conditional/switch
+regions use the CFG merge target; unstructured regions are conservatively
+marked through their reachable successors. Invalid CFGs and incorrect
+parameter seed counts fail closed with diagnostics and no partial facts.
+
+The current scalar IR has no memory operations. This pass therefore does not
+infer uniform loads, cache behavior, memory aliasing, or subgroup intrinsic
+semantics. Those must be added alongside a typed memory/effect model before
+uniform-load transformations are enabled.
+
+## Adreno 840 application path
+
+The next compiler steps are to add typed buffer-load operations with explicit
+address/value provenance, propagate uniformity through pointer arithmetic,
+and only then select a wave-broadcast lowering for uniform loads. Candidate
+lowerings must preserve Vulkan memory ordering, descriptor bounds, robustness,
+and subgroup participation semantics. Uniformity is an optimization
+precondition, not permission to bypass those rules.
+
+The analysis lives in RIFT's own IR and does not link, copy, or call Mesa/Turnip.
