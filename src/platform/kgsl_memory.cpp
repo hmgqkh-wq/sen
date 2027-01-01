@@ -64,6 +64,15 @@ constexpr unsigned long kIoctlGpuMemFreeId =
 constexpr unsigned long kIoctlGpuMemSyncCache =
     static_cast<unsigned long>(_IOW(0x09, 0x37, KgslGpuMemSyncCache));
 
+std::uint64_t next_owner_token() noexcept {
+    static std::atomic<std::uint64_t> next{1U};
+    std::uint64_t token = next.fetch_add(1U, std::memory_order_relaxed);
+    if (token == 0U) {
+        token = next.fetch_add(1U, std::memory_order_relaxed);
+    }
+    return token;
+}
+
 void free_allocation(const int descriptor, const std::uint32_t id) noexcept {
     if (descriptor < 0 || id == 0U) {
         return;
@@ -104,6 +113,7 @@ KgslBuffer& KgslBuffer::operator=(KgslBuffer&& other) noexcept {
     }
     reset();
     descriptor_ = std::exchange(other.descriptor_, -1);
+    owner_token_ = std::exchange(other.owner_token_, 0U);
     id_ = std::exchange(other.id_, 0U);
     gpu_address_ = std::exchange(other.gpu_address_, 0U);
     size_ = std::exchange(other.size_, 0U);
@@ -213,6 +223,7 @@ void KgslBuffer::reset() noexcept {
     }
 #endif
     descriptor_ = -1;
+    owner_token_ = 0U;
     id_ = 0U;
     gpu_address_ = 0U;
     size_ = 0U;
@@ -234,6 +245,7 @@ KgslDevice& KgslDevice::operator=(KgslDevice&& other) noexcept {
     }
     reset();
     descriptor_ = std::exchange(other.descriptor_, -1);
+    owner_token_ = std::exchange(other.owner_token_, 0U);
     return *this;
 }
 
@@ -251,6 +263,7 @@ KgslMemoryResult KgslDevice::open(const std::string_view path) {
     }
     reset();
     descriptor_ = opened;
+    owner_token_ = next_owner_token();
     return {KgslMemoryStatus::success, 0};
 #else
     (void)path;
@@ -265,7 +278,8 @@ bool KgslDevice::is_open() const noexcept {
 KgslMemoryResult KgslDevice::allocate_buffer(
     const std::size_t requested_size,
     KgslBuffer& output,
-    const bool cpu_map) noexcept {
+    const bool cpu_map,
+    const KgslMemoryUsage usage) noexcept {
     if (requested_size == 0U || output.valid()) {
         return {KgslMemoryStatus::invalid_argument, 0};
     }
@@ -276,6 +290,9 @@ KgslMemoryResult KgslDevice::allocate_buffer(
 
     KgslGpuMemAllocId allocation{};
     allocation.flags = cpu_map ? kKgslMemoryUseCpuMap : 0U;
+    if (usage == KgslMemoryUsage::command) {
+        allocation.flags |= (16U << 8U); // KGSL_MEMTYPE_COMMAND usage hint.
+    }
     allocation.size = requested_size;
     if (::ioctl(descriptor_, kIoctlGpuMemAllocId, &allocation) < 0) {
         const int error = errno;
@@ -297,6 +314,7 @@ KgslMemoryResult KgslDevice::allocate_buffer(
 
     KgslBuffer candidate;
     candidate.descriptor_ = owned_descriptor;
+    candidate.owner_token_ = owner_token_;
     candidate.id_ = allocation.id;
     candidate.size_ = allocation.size;
     candidate.mapping_size_ = allocation.mmapsize;
@@ -351,6 +369,7 @@ KgslMemoryResult KgslDevice::allocate_buffer(
     return {KgslMemoryStatus::success, 0};
 #else
     (void)cpu_map;
+    (void)usage;
     return {KgslMemoryStatus::unsupported_platform, 0};
 #endif
 }
@@ -362,6 +381,7 @@ void KgslDevice::reset() noexcept {
     }
 #endif
     descriptor_ = -1;
+    owner_token_ = 0U;
 }
 
 } // namespace rift::platform
