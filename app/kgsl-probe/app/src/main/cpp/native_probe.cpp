@@ -1,6 +1,7 @@
 #include <jni.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 
 #include "rift/platform/kgsl_probe.hpp"
@@ -21,10 +22,70 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
     const rift::platform::KgslDeviceInfo& info = result.device_info;
     const rift::platform::KgslDriverVersion& version = result.version;
 
-    char report[2048]{};
+    // Exercise the new direct KGSL runtime with application-owned resources:
+    // open the device, allocate/map a small buffer, clean/invalidate its cache,
+    // verify the CPU-visible pattern, and create/destroy a probe-only context.
+    rift::platform::KgslDevice runtime_device;
+    const rift::platform::KgslMemoryResult runtime_open =
+        runtime_device.open("/dev/kgsl-3d0");
+    rift::platform::KgslBuffer runtime_buffer;
+    rift::platform::KgslMemoryResult runtime_alloc{};
+    rift::platform::KgslMemoryResult runtime_clean{};
+    rift::platform::KgslMemoryResult runtime_invalidate{};
+    bool runtime_mapped = false;
+    bool runtime_pattern_match = false;
+    std::size_t runtime_mapping_size = 0U;
+    if (runtime_open) {
+        runtime_alloc = runtime_device.allocate_buffer(
+            4096U, runtime_buffer, true, rift::platform::KgslMemoryUsage::generic);
+        if (runtime_alloc) {
+            runtime_mapped = runtime_buffer.is_cpu_mapped();
+            runtime_mapping_size = runtime_buffer.mapping_size();
+            if (runtime_mapped && runtime_buffer.mapped_bytes().size() >= 64U) {
+                auto bytes = runtime_buffer.mapped_bytes();
+                for (std::size_t index = 0U; index < 64U; ++index) {
+                    bytes[index] = static_cast<std::byte>(
+                        static_cast<std::uint8_t>((index * 37U) ^ 0xA5U));
+                }
+            }
+            runtime_clean = runtime_buffer.sync_to_gpu(0U, 64U);
+            if (runtime_clean && runtime_mapped &&
+                runtime_buffer.mapped_bytes().size() >= 64U) {
+                runtime_invalidate = runtime_buffer.sync_from_gpu(0U, 64U);
+                if (runtime_invalidate) {
+                    runtime_pattern_match = true;
+                    const auto bytes = runtime_buffer.mapped_bytes();
+                    for (std::size_t index = 0U; index < 64U; ++index) {
+                        const auto actual = std::to_integer<std::uint8_t>(bytes[index]);
+                        const auto expected = static_cast<std::uint8_t>(
+                            (index * 37U) ^ 0xA5U);
+                        if (actual != expected) {
+                            runtime_pattern_match = false;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    rift::platform::KgslContext runtime_context;
+    const rift::platform::KgslContextOptions runtime_context_options{
+        true, true, true};
+    const rift::platform::KgslContextResult runtime_context_create =
+        runtime_open
+            ? runtime_context.create(runtime_device, runtime_context_options)
+            : rift::platform::KgslContextResult{
+                  rift::platform::KgslContextStatus::device_not_open, 0};
+    const rift::platform::KgslContextResult runtime_context_destroy =
+        runtime_context_create ? runtime_context.destroy()
+                               : rift::platform::KgslContextResult{
+                                     rift::platform::KgslContextStatus::not_created, 0};
+
+    char report[4096]{};
     const int written = std::snprintf(
         report, sizeof(report),
-        "{\"schema\":\"rift-kgsl-feasibility-v3\","
+        "{\"schema\":\"rift-kgsl-feasibility-v4\","
         "\"device_hint\":\"Adreno 840 / OnePlus 15\","
         "\"kgsl\":{"
             "\"node\":\"/dev/kgsl-3d0\","
@@ -41,7 +102,30 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
             "\"version_query_attempted\":%s,"
             "\"version_valid\":%s,"
             "\"driver_version\":\"%u.%u\","
-            "\"device_version\":\"%u.%u\""
+            "\"device_version\":\"%u.%u\","
+            "\"uche_gmem_vaddr_query_attempted\":%s,"
+            "\"uche_gmem_vaddr_valid\":%s,"
+            "\"uche_gmem_vaddr\":\"0x%llx\","
+            "\"uche_gmem_vaddr_errno\":%d,"
+            "\"ucode_version_query_attempted\":%s,"
+            "\"ucode_version_valid\":%s,"
+            "\"pfp_firmware\":%u,"
+            "\"pm4_firmware\":%u,"
+            "\"ucode_version_errno\":%d,"
+            "\"gpmu_version_query_attempted\":%s,"
+            "\"gpmu_version_valid\":%s,"
+            "\"gpmu_major\":%u,"
+            "\"gpmu_minor\":%u,"
+            "\"gpmu_features\":%u,"
+            "\"gpmu_version_errno\":%d,"
+            "\"highest_bank_bit_query_attempted\":%s,"
+            "\"highest_bank_bit_valid\":%s,"
+            "\"highest_bank_bit\":%u,"
+            "\"highest_bank_bit_errno\":%d,"
+            "\"device_bitness_query_attempted\":%s,"
+            "\"device_bitness_valid\":%s,"
+            "\"device_bitness\":%u,"
+            "\"device_bitness_errno\":%d"
         "},"
         "\"kgsl_context\":{"
             "\"type\":\"Vulkan\","
@@ -69,7 +153,25 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
             "\"lifecycle_complete\":%s"
         "},"
         "\"gpu_commands_submitted\":false,"
-        "\"gpu_memory_mapped_or_written\":false,"
+        "\"legacy_probe_memory_mapped_or_written\":false,"
+        "\"direct_kgsl_runtime\":{"
+            "\"device_opened\":%s,"
+            "\"device_open_errno\":%d,"
+            "\"buffer_allocated\":%s,"
+            "\"buffer_alloc_errno\":%d,"
+            "\"cpu_mapped\":%s,"
+            "\"mapping_size_bytes\":%llu,"
+            "\"cache_clean_succeeded\":%s,"
+            "\"cache_clean_errno\":%d,"
+            "\"cache_invalidate_succeeded\":%s,"
+            "\"cache_invalidate_errno\":%d,"
+            "\"cpu_pattern_roundtrip_match\":%s,"
+            "\"context_created\":%s,"
+            "\"context_create_errno\":%d,"
+            "\"context_destroyed\":%s,"
+            "\"context_destroy_errno\":%d,"
+            "\"commands_submitted\":false"
+        "},"
         "\"vulkan_instance_created\":false,"
         "\"vulkan_device_created\":false}",
         rift::platform::kgsl_status_name(result.status),
@@ -88,6 +190,29 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
         static_cast<unsigned int>(version.driver_minor),
         static_cast<unsigned int>(version.device_major),
         static_cast<unsigned int>(version.device_minor),
+        json_bool(result.uche_gmem_vaddr_query_attempted),
+        json_bool(result.uche_gmem_vaddr_valid),
+        static_cast<unsigned long long>(result.uche_gmem_vaddr),
+        result.uche_gmem_vaddr_error,
+        json_bool(result.ucode_version_query_attempted),
+        json_bool(result.ucode_version_valid),
+        static_cast<unsigned int>(result.ucode_version.pfp),
+        static_cast<unsigned int>(result.ucode_version.pm4),
+        result.ucode_version_error,
+        json_bool(result.gpmu_version_query_attempted),
+        json_bool(result.gpmu_version_valid),
+        static_cast<unsigned int>(result.gpmu_version.major),
+        static_cast<unsigned int>(result.gpmu_version.minor),
+        static_cast<unsigned int>(result.gpmu_version.features),
+        result.gpmu_version_error,
+        json_bool(result.highest_bank_bit_query_attempted),
+        json_bool(result.highest_bank_bit_valid),
+        static_cast<unsigned int>(result.highest_bank_bit),
+        result.highest_bank_bit_error,
+        json_bool(result.device_bitness_query_attempted),
+        json_bool(result.device_bitness_valid),
+        static_cast<unsigned int>(result.device_bitness),
+        result.device_bitness_error,
         json_bool(result.context_create_attempted),
         json_bool(result.context_created),
         json_bool(result.context_destroyed),
@@ -106,7 +231,22 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
         static_cast<unsigned int>(result.gpu_memory_flags),
         result.gpu_memory_alloc_error,
         result.gpu_memory_free_error,
-        json_bool(result.gpu_memory_allocated && result.gpu_memory_freed));
+        json_bool(result.gpu_memory_allocated && result.gpu_memory_freed),
+        json_bool(static_cast<bool>(runtime_open)),
+        runtime_open.system_error,
+        json_bool(static_cast<bool>(runtime_alloc)),
+        runtime_alloc.system_error,
+        json_bool(runtime_mapped),
+        static_cast<unsigned long long>(runtime_mapping_size),
+        json_bool(static_cast<bool>(runtime_clean)),
+        runtime_clean.system_error,
+        json_bool(static_cast<bool>(runtime_invalidate)),
+        runtime_invalidate.system_error,
+        json_bool(runtime_pattern_match),
+        json_bool(static_cast<bool>(runtime_context_create)),
+        runtime_context_create.system_error,
+        json_bool(static_cast<bool>(runtime_context_destroy)),
+        runtime_context_destroy.system_error);
 
     if (written < 0 || static_cast<std::size_t>(written) >= sizeof(report)) {
         return env->NewStringUTF(
