@@ -140,3 +140,32 @@ dependent. A reported representation is not assumed to be native Adreno
 machine code unless its contents and semantics establish that. A device that
 does not support this extension remains fully usable with the existing
 correctness and timing probes.
+
+
+## Driver capability discovery and AMD shader-info probe v0.12.0
+
+The parallel RIFT probe now records the complete device-extension inventory
+(name and specification version), core compute limits, and Vulkan subgroup
+properties (size, supported shader stages, and supported operation classes).
+This makes vendor and optional extension exposure measurable on the actual
+Android driver instead of inferring it from the advertised Vulkan API version.
+
+If the device advertises `VK_AMD_shader_info`, the probe enables that extension
+and independently requests compute-shader resource statistics, opaque binary
+information, and human-readable disassembly for the original benchmark
+pipeline. Each information type is optional and is reported independently:
+unsupported query types do not abort benchmark execution. Captured payloads
+are bounded to 512 KiB; the JSON includes at most 128 bytes of binary hex and
+an 8 KiB disassembly preview. The extension's binary format and disassembly
+syntax are implementation-defined, so neither is automatically labelled
+native Adreno machine code.
+
+The existing `VK_KHR_pipeline_executable_properties` capture pipeline remains
+separate and is never submitted or timed. AMD shader-info queries inspect the
+already-created benchmark pipeline but do not modify its flags or command
+stream. The timing pipeline and the correctness oracle are unchanged.
+
+A reported zero in a driver-specific instruction statistic is not interpreted
+as proof that a corresponding SPIR-V memory operation disappeared. Compare
+driver statistics with the emitted SPIR-V and independently validated
+readback; investigate inconsistencies with purpose-built control shaders.

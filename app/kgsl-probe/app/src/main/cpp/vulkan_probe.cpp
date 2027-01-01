@@ -4,9 +4,11 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <iomanip>
+#include <iterator>
 #include <limits>
 #include <sstream>
 #include <string>
@@ -32,6 +34,14 @@ constexpr std::uint32_t kMaxExecutableStatistics = 64U;
 constexpr std::uint32_t kMaxExecutableRepresentations = 32U;
 constexpr std::size_t kMaxRepresentationCaptureBytes = 512U * 1024U;
 constexpr std::size_t kMaxRepresentationPreviewBytes = 8192U;
+constexpr std::size_t kMaxAmdShaderInfoCaptureBytes = 512U * 1024U;
+constexpr std::size_t kMaxAmdShaderInfoTextPreviewBytes = 8192U;
+constexpr std::size_t kMaxAmdShaderInfoBinaryPreviewBytes = 128U;
+
+struct DeviceExtensionRecord final {
+    std::string name{};
+    std::uint32_t spec_version{0U};
+};
 
 struct ExecutableStatisticRecord final {
     std::string name{};
@@ -118,6 +128,7 @@ struct State final {
     VkFence fence{VK_NULL_HANDLE};
     VkQueryPool timestamp_query_pool{VK_NULL_HANDLE};
     VkPhysicalDeviceProperties properties{};
+    VkPhysicalDeviceSubgroupProperties subgroup_properties{};
     std::vector<std::uint32_t> shader_words{};
     std::string entry_point_name{"main"};
     std::uint32_t expected_value{rift::platform::kVulkanProbeExpectedValue};
@@ -161,6 +172,11 @@ struct State final {
     VkResult executable_properties_result{VK_NOT_READY};
     VkResult executable_statistics_result{VK_NOT_READY};
     VkResult executable_representations_result{VK_NOT_READY};
+    VkResult amd_shader_info_statistics_result{VK_NOT_READY};
+    VkResult amd_shader_info_binary_size_result{VK_NOT_READY};
+    VkResult amd_shader_info_binary_result{VK_NOT_READY};
+    VkResult amd_shader_info_disassembly_size_result{VK_NOT_READY};
+    VkResult amd_shader_info_disassembly_result{VK_NOT_READY};
 
     std::uint32_t physical_count{0U};
     std::uint32_t queue_family{UINT32_MAX};
@@ -170,10 +186,14 @@ struct State final {
     std::vector<std::uint64_t> gpu_elapsed_ticks_samples{};
     std::vector<std::uint64_t> gpu_elapsed_ns_samples{};
     std::vector<ExecutableRecord> executable_records{};
+    std::vector<DeviceExtensionRecord> device_extensions{};
     PFN_vkGetPipelineExecutablePropertiesKHR get_executable_properties{};
     PFN_vkGetPipelineExecutableStatisticsKHR get_executable_statistics{};
     PFN_vkGetPipelineExecutableInternalRepresentationsKHR
         get_executable_representations{};
+#if defined(VK_AMD_shader_info)
+    PFN_vkGetShaderInfoAMD get_shader_info_amd{};
+#endif
     std::uint64_t gpu_elapsed_ticks{0U};
     std::uint64_t gpu_elapsed_ns{0U};
     std::uint64_t gpu_elapsed_ns_min{0U};
@@ -188,6 +208,20 @@ struct State final {
     std::uint32_t compiler_operation_count{0U};
     std::uint32_t compiler_total_dispatch_count{0U};
     std::uint64_t compiler_measured_integer_ops{0U};
+    std::size_t amd_shader_binary_size{0U};
+    std::size_t amd_shader_disassembly_size{0U};
+    std::uint32_t amd_vgpr_used{0U};
+    std::uint32_t amd_sgpr_used{0U};
+    std::uint32_t amd_lds_size_per_local_workgroup{0U};
+    std::size_t amd_lds_usage_size_bytes{0U};
+    std::size_t amd_scratch_memory_usage_size_bytes{0U};
+    std::uint32_t amd_physical_vgprs{0U};
+    std::uint32_t amd_physical_sgprs{0U};
+    std::uint32_t amd_available_vgprs{0U};
+    std::uint32_t amd_available_sgprs{0U};
+    std::uint32_t amd_workgroup_size[3]{0U, 0U, 0U};
+    std::string amd_shader_binary_preview_hex{};
+    std::string amd_shader_disassembly_preview{};
 
     bool compiler_requested{false};
     bool compiler_input_from_buffer{false};
@@ -209,6 +243,14 @@ struct State final {
     bool executable_functions_loaded{false};
     bool executable_capture_pipeline_created{false};
     bool executable_properties_available{false};
+    bool amd_shader_info_supported{false};
+    bool amd_shader_info_enabled{false};
+    bool amd_shader_info_function_loaded{false};
+    bool amd_shader_info_statistics_available{false};
+    bool amd_shader_info_binary_available{false};
+    bool amd_shader_info_binary_truncated{false};
+    bool amd_shader_info_disassembly_available{false};
+    bool amd_shader_info_disassembly_truncated{false};
     bool device_created{false};
     bool queue_retrieved{false};
     bool buffer_created{false};
@@ -303,13 +345,22 @@ bool choose_compute_device(State& s) {
             candidate, &family_count, families.data());
         families.resize(family_count);
 
+        VkPhysicalDeviceSubgroupProperties subgroup_properties{};
+        subgroup_properties.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
+        VkPhysicalDeviceProperties2 properties2{};
+        properties2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+        properties2.pNext = &subgroup_properties;
+        vkGetPhysicalDeviceProperties2(candidate, &properties2);
+
         for (std::uint32_t i = 0U; i < family_count; ++i) {
             if (families[i].queueCount == 0U ||
                 (families[i].queueFlags & VK_QUEUE_COMPUTE_BIT) == 0U) {
                 continue;
             }
             s.physical = candidate;
-            s.properties = properties;
+            s.properties = properties2.properties;
+            s.subgroup_properties = subgroup_properties;
             s.queue_family = i;
             s.timestamp_valid_bits = families[i].timestampValidBits;
             s.timestamp_period_ns = properties.limits.timestampPeriod;
@@ -551,56 +602,81 @@ bool prepare_rift_parallel_alu_shader(State& s) {
 
 
 void discover_pipeline_executable_support(State& s) {
-    s.stage = "query_pipeline_executable_support";
+    s.stage = "query_device_capabilities";
     std::uint32_t extension_count = 0U;
     s.executable_extension_enumeration_result =
         vkEnumerateDeviceExtensionProperties(
             s.physical, nullptr, &extension_count, nullptr);
-    if (s.executable_extension_enumeration_result != VK_SUCCESS ||
-        extension_count == 0U) return;
-
-    std::vector<VkExtensionProperties> extensions(extension_count);
-    s.executable_extension_enumeration_result =
-        vkEnumerateDeviceExtensionProperties(
-            s.physical, nullptr, &extension_count, extensions.data());
     if (s.executable_extension_enumeration_result != VK_SUCCESS) return;
 
+    std::vector<VkExtensionProperties> extensions(extension_count);
+    if (extension_count > 0U) {
+        s.executable_extension_enumeration_result =
+            vkEnumerateDeviceExtensionProperties(
+                s.physical, nullptr, &extension_count, extensions.data());
+        if (s.executable_extension_enumeration_result != VK_SUCCESS) return;
+    }
+
+    s.device_extensions.clear();
+    s.device_extensions.reserve(extensions.size());
     for (const VkExtensionProperties& extension : extensions) {
+        DeviceExtensionRecord record;
+        record.name = extension.extensionName;
+        record.spec_version = extension.specVersion;
+        s.device_extensions.push_back(std::move(record));
+
         if (std::strcmp(extension.extensionName,
                 VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME) == 0) {
             s.executable_extension_supported = true;
-            break;
         }
+#if defined(VK_AMD_shader_info)
+        if (std::strcmp(extension.extensionName,
+                VK_AMD_SHADER_INFO_EXTENSION_NAME) == 0) {
+            s.amd_shader_info_supported = true;
+        }
+#endif
     }
-    if (!s.executable_extension_supported) return;
 
-    VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR executable_feature{};
-    executable_feature.sType =
-        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR;
-    VkPhysicalDeviceFeatures2 features{};
-    features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-    features.pNext = &executable_feature;
-    vkGetPhysicalDeviceFeatures2(s.physical, &features);
-    s.executable_feature_supported =
-        executable_feature.pipelineExecutableInfo == VK_TRUE;
+    if (s.executable_extension_supported) {
+        VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR executable_feature{};
+        executable_feature.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR;
+        VkPhysicalDeviceFeatures2 features{};
+        features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+        features.pNext = &executable_feature;
+        vkGetPhysicalDeviceFeatures2(s.physical, &features);
+        s.executable_feature_supported =
+            executable_feature.pipelineExecutableInfo == VK_TRUE;
+    }
 }
 
 void load_pipeline_executable_functions(State& s) {
-    if (!s.executable_extension_enabled || s.device == VK_NULL_HANDLE) return;
-    s.get_executable_properties =
-        reinterpret_cast<PFN_vkGetPipelineExecutablePropertiesKHR>(
-            vkGetDeviceProcAddr(s.device, "vkGetPipelineExecutablePropertiesKHR"));
-    s.get_executable_statistics =
-        reinterpret_cast<PFN_vkGetPipelineExecutableStatisticsKHR>(
-            vkGetDeviceProcAddr(s.device, "vkGetPipelineExecutableStatisticsKHR"));
-    s.get_executable_representations =
-        reinterpret_cast<PFN_vkGetPipelineExecutableInternalRepresentationsKHR>(
-            vkGetDeviceProcAddr(
-                s.device, "vkGetPipelineExecutableInternalRepresentationsKHR"));
-    s.executable_functions_loaded =
-        s.get_executable_properties != nullptr &&
-        s.get_executable_statistics != nullptr &&
-        s.get_executable_representations != nullptr;
+    if (s.device == VK_NULL_HANDLE) return;
+    if (s.executable_extension_enabled) {
+        s.get_executable_properties =
+            reinterpret_cast<PFN_vkGetPipelineExecutablePropertiesKHR>(
+                vkGetDeviceProcAddr(s.device, "vkGetPipelineExecutablePropertiesKHR"));
+        s.get_executable_statistics =
+            reinterpret_cast<PFN_vkGetPipelineExecutableStatisticsKHR>(
+                vkGetDeviceProcAddr(s.device, "vkGetPipelineExecutableStatisticsKHR"));
+        s.get_executable_representations =
+            reinterpret_cast<PFN_vkGetPipelineExecutableInternalRepresentationsKHR>(
+                vkGetDeviceProcAddr(
+                    s.device, "vkGetPipelineExecutableInternalRepresentationsKHR"));
+        s.executable_functions_loaded =
+            s.get_executable_properties != nullptr &&
+            s.get_executable_statistics != nullptr &&
+            s.get_executable_representations != nullptr;
+    }
+#if defined(VK_AMD_shader_info)
+    if (s.amd_shader_info_enabled) {
+        s.get_shader_info_amd =
+            reinterpret_cast<PFN_vkGetShaderInfoAMD>(
+                vkGetDeviceProcAddr(s.device, "vkGetShaderInfoAMD"));
+        s.amd_shader_info_function_loaded =
+            s.get_shader_info_amd != nullptr;
+    }
+#endif
 }
 
 void collect_pipeline_executable_diagnostics(
@@ -763,6 +839,109 @@ void collect_pipeline_executable_diagnostics(
     }
 }
 
+void collect_amd_shader_info(State& s) {
+#if defined(VK_AMD_shader_info)
+    if (!s.amd_shader_info_function_loaded ||
+        s.device == VK_NULL_HANDLE || s.pipeline == VK_NULL_HANDLE) {
+        return;
+    }
+
+    VkShaderStatisticsInfoAMD statistics{};
+    std::size_t statistics_size = sizeof(statistics);
+    s.amd_shader_info_statistics_result = s.get_shader_info_amd(
+        s.device, s.pipeline, VK_SHADER_STAGE_COMPUTE_BIT,
+        VK_SHADER_INFO_TYPE_STATISTICS_AMD, &statistics_size, &statistics);
+    if (s.amd_shader_info_statistics_result == VK_SUCCESS &&
+        statistics_size >= sizeof(statistics)) {
+        s.amd_shader_info_statistics_available = true;
+        s.amd_vgpr_used = statistics.resourceUsage.numUsedVgprs;
+        s.amd_sgpr_used = statistics.resourceUsage.numUsedSgprs;
+        s.amd_lds_size_per_local_workgroup =
+            statistics.resourceUsage.ldsSizePerLocalWorkGroup;
+        s.amd_lds_usage_size_bytes =
+            statistics.resourceUsage.ldsUsageSizeInBytes;
+        s.amd_scratch_memory_usage_size_bytes =
+            statistics.resourceUsage.scratchMemUsageSizeInBytes;
+        s.amd_physical_vgprs = statistics.numPhysicalVgprs;
+        s.amd_physical_sgprs = statistics.numPhysicalSgprs;
+        s.amd_available_vgprs = statistics.numAvailableVgprs;
+        s.amd_available_sgprs = statistics.numAvailableSgprs;
+        for (std::size_t i = 0U; i < 3U; ++i) {
+            s.amd_workgroup_size[i] = statistics.computeWorkGroupSize[i];
+        }
+    }
+
+    std::size_t binary_required = 0U;
+    s.amd_shader_info_binary_size_result = s.get_shader_info_amd(
+        s.device, s.pipeline, VK_SHADER_STAGE_COMPUTE_BIT,
+        VK_SHADER_INFO_TYPE_BINARY_AMD, &binary_required, nullptr);
+    s.amd_shader_binary_size = binary_required;
+    if ((s.amd_shader_info_binary_size_result == VK_SUCCESS ||
+         s.amd_shader_info_binary_size_result == VK_INCOMPLETE) &&
+        binary_required > 0U &&
+        binary_required <= kMaxAmdShaderInfoCaptureBytes) {
+        std::vector<std::uint8_t> binary(binary_required);
+        std::size_t actual_size = binary.size();
+        s.amd_shader_info_binary_result = s.get_shader_info_amd(
+            s.device, s.pipeline, VK_SHADER_STAGE_COMPUTE_BIT,
+            VK_SHADER_INFO_TYPE_BINARY_AMD, &actual_size, binary.data());
+        if (s.amd_shader_info_binary_result == VK_SUCCESS ||
+            s.amd_shader_info_binary_result == VK_INCOMPLETE) {
+            actual_size = std::min(actual_size, binary.size());
+            s.amd_shader_info_binary_available = actual_size > 0U;
+            const std::size_t preview_size = std::min(
+                actual_size, kMaxAmdShaderInfoBinaryPreviewBytes);
+            std::ostringstream hex;
+            hex << std::hex << std::setfill('0');
+            for (std::size_t i = 0U; i < preview_size; ++i) {
+                hex << std::setw(2) << static_cast<unsigned>(binary[i]);
+            }
+            s.amd_shader_binary_preview_hex = hex.str();
+            s.amd_shader_info_binary_truncated = actual_size > preview_size;
+        }
+    } else if (binary_required > kMaxAmdShaderInfoCaptureBytes) {
+        s.amd_shader_info_binary_truncated = true;
+    }
+
+    std::size_t disassembly_required = 0U;
+    s.amd_shader_info_disassembly_size_result = s.get_shader_info_amd(
+        s.device, s.pipeline, VK_SHADER_STAGE_COMPUTE_BIT,
+        VK_SHADER_INFO_TYPE_DISASSEMBLY_AMD, &disassembly_required, nullptr);
+    s.amd_shader_disassembly_size = disassembly_required;
+    if ((s.amd_shader_info_disassembly_size_result == VK_SUCCESS ||
+         s.amd_shader_info_disassembly_size_result == VK_INCOMPLETE) &&
+        disassembly_required > 0U &&
+        disassembly_required <= kMaxAmdShaderInfoCaptureBytes) {
+        std::vector<char> disassembly(disassembly_required, char{0});
+        std::size_t actual_size = disassembly.size();
+        s.amd_shader_info_disassembly_result = s.get_shader_info_amd(
+            s.device, s.pipeline, VK_SHADER_STAGE_COMPUTE_BIT,
+            VK_SHADER_INFO_TYPE_DISASSEMBLY_AMD, &actual_size,
+            disassembly.data());
+        if (s.amd_shader_info_disassembly_result == VK_SUCCESS ||
+            s.amd_shader_info_disassembly_result == VK_INCOMPLETE) {
+            actual_size = std::min(actual_size, disassembly.size());
+            const auto null_position = std::find(
+                disassembly.begin(),
+                disassembly.begin() + static_cast<std::ptrdiff_t>(actual_size),
+                char{0});
+            const std::size_t text_size = static_cast<std::size_t>(
+                std::distance(disassembly.begin(), null_position));
+            const std::size_t preview_size = std::min(
+                text_size, kMaxAmdShaderInfoTextPreviewBytes);
+            if (preview_size > 0U) {
+                s.amd_shader_disassembly_preview.assign(
+                    disassembly.data(), preview_size);
+                s.amd_shader_info_disassembly_available = true;
+            }
+            s.amd_shader_info_disassembly_truncated = text_size > preview_size;
+        }
+    } else if (disassembly_required > kMaxAmdShaderInfoCaptureBytes) {
+        s.amd_shader_info_disassembly_truncated = true;
+    }
+#endif
+}
+
 bool execute(State& s) {
     s.stage = "create_instance";
     VkApplicationInfo app{};
@@ -811,18 +990,27 @@ bool execute(State& s) {
     device_info.pEnabledFeatures = &features;
     VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR
         enabled_executable_feature{};
-    const char* executable_extension_name =
-        VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME;
+    std::vector<const char*> enabled_extensions;
     if (s.compiler_requested && s.executable_extension_supported &&
         s.executable_feature_supported) {
         enabled_executable_feature.sType =
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR;
         enabled_executable_feature.pipelineExecutableInfo = VK_TRUE;
         device_info.pNext = &enabled_executable_feature;
-        device_info.enabledExtensionCount = 1U;
-        device_info.ppEnabledExtensionNames = &executable_extension_name;
+        enabled_extensions.push_back(
+            VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
         s.executable_extension_enabled = true;
     }
+#if defined(VK_AMD_shader_info)
+    if (s.compiler_requested && s.amd_shader_info_supported) {
+        enabled_extensions.push_back(VK_AMD_SHADER_INFO_EXTENSION_NAME);
+        s.amd_shader_info_enabled = true;
+    }
+#endif
+    device_info.enabledExtensionCount =
+        static_cast<std::uint32_t>(enabled_extensions.size());
+    device_info.ppEnabledExtensionNames =
+        enabled_extensions.empty() ? nullptr : enabled_extensions.data();
     s.device_result = vkCreateDevice(s.physical, &device_info, nullptr, &s.device);
     s.device_created =
         s.device_result == VK_SUCCESS && s.device != VK_NULL_HANDLE;
@@ -1000,6 +1188,7 @@ bool execute(State& s) {
         // This capture-only duplicate is never submitted. The original
         // pipeline remains the sole pipeline used by the timed workload.
         collect_pipeline_executable_diagnostics(s, pipeline_info);
+        collect_amd_shader_info(s);
     }
 
     s.stage = "record_compute_command";
@@ -1383,6 +1572,36 @@ std::string make_report(const State& s) {
       << ",\"driver_version\":" << s.properties.driverVersion
       << ",\"compute_queue_found\":" << b(s.compute_queue_found)
       << ",\"queue_family_index\":" << s.queue_family << "}"
+      << ",\"device_capabilities\":{\"extension_count\":"
+      << s.device_extensions.size() << ",\"extensions\":[";
+    for (std::size_t i = 0U; i < s.device_extensions.size(); ++i) {
+        if (i != 0U) o << ",";
+        o << "{\"name\":\"" << json_escape(s.device_extensions[i].name)
+          << "\",\"spec_version\":" << s.device_extensions[i].spec_version
+          << "}";
+    }
+    o << "],\"subgroup\":{\"size\":"
+      << s.subgroup_properties.subgroupSize
+      << ",\"supported_stages\":"
+      << s.subgroup_properties.supportedStages
+      << ",\"supported_operations\":"
+      << s.subgroup_properties.supportedOperations
+      << ",\"quad_operations_in_all_stages\":"
+      << b(s.subgroup_properties.quadOperationsInAllStages == VK_TRUE)
+      << "},\"compute_limits\":{\"max_workgroup_invocations\":"
+      << s.properties.limits.maxComputeWorkGroupInvocations
+      << ",\"max_workgroup_size_x\":"
+      << s.properties.limits.maxComputeWorkGroupSize[0]
+      << ",\"max_workgroup_size_y\":"
+      << s.properties.limits.maxComputeWorkGroupSize[1]
+      << ",\"max_workgroup_size_z\":"
+      << s.properties.limits.maxComputeWorkGroupSize[2]
+      << ",\"max_workgroup_count_x\":"
+      << s.properties.limits.maxComputeWorkGroupCount[0]
+      << ",\"max_shared_memory_bytes\":"
+      << s.properties.limits.maxComputeSharedMemorySize
+      << ",\"max_storage_buffer_range\":"
+      << s.properties.limits.maxStorageBufferRange << "}}"
       << ",\"device\":{\"created\":" << b(s.device_created)
       << ",\"result\":" << static_cast<int>(s.device_result)
       << ",\"queue_retrieved\":" << b(s.queue_retrieved) << "}"
@@ -1591,6 +1810,48 @@ std::string make_report(const State& s) {
       << ",\"capture_pipeline_submitted\":false"
       << ",\"capture_pipeline_used_for_timing\":false"
       << ",\"native_machine_code_exposed\":\"driver_dependent_not_assumed\"}"
+      << ",\"amd_shader_info\":{\"extension_supported\":"
+      << b(s.amd_shader_info_supported)
+      << ",\"extension_enabled\":" << b(s.amd_shader_info_enabled)
+      << ",\"function_loaded\":" << b(s.amd_shader_info_function_loaded)
+      << ",\"statistics_result\":"
+      << static_cast<int>(s.amd_shader_info_statistics_result)
+      << ",\"statistics_available\":"
+      << b(s.amd_shader_info_statistics_available)
+      << ",\"statistics\":{\"vgpr_used\":" << s.amd_vgpr_used
+      << ",\"sgpr_used\":" << s.amd_sgpr_used
+      << ",\"lds_size_per_local_workgroup\":"
+      << s.amd_lds_size_per_local_workgroup
+      << ",\"lds_usage_size_bytes\":" << s.amd_lds_usage_size_bytes
+      << ",\"scratch_memory_usage_size_bytes\":"
+      << s.amd_scratch_memory_usage_size_bytes
+      << ",\"physical_vgprs\":" << s.amd_physical_vgprs
+      << ",\"physical_sgprs\":" << s.amd_physical_sgprs
+      << ",\"available_vgprs\":" << s.amd_available_vgprs
+      << ",\"available_sgprs\":" << s.amd_available_sgprs
+      << ",\"workgroup_size\":[" << s.amd_workgroup_size[0] << ","
+      << s.amd_workgroup_size[1] << "," << s.amd_workgroup_size[2] << "]}"
+      << ",\"binary_size_result\":"
+      << static_cast<int>(s.amd_shader_info_binary_size_result)
+      << ",\"binary_result\":"
+      << static_cast<int>(s.amd_shader_info_binary_result)
+      << ",\"binary_size_bytes\":" << s.amd_shader_binary_size
+      << ",\"binary_available\":" << b(s.amd_shader_info_binary_available)
+      << ",\"binary_truncated\":" << b(s.amd_shader_info_binary_truncated)
+      << ",\"binary_preview_hex\":\""
+      << s.amd_shader_binary_preview_hex << "\""
+      << ",\"disassembly_size_result\":"
+      << static_cast<int>(s.amd_shader_info_disassembly_size_result)
+      << ",\"disassembly_result\":"
+      << static_cast<int>(s.amd_shader_info_disassembly_result)
+      << ",\"disassembly_size_bytes\":"
+      << s.amd_shader_disassembly_size
+      << ",\"disassembly_available\":"
+      << b(s.amd_shader_info_disassembly_available)
+      << ",\"disassembly_truncated\":"
+      << b(s.amd_shader_info_disassembly_truncated)
+      << ",\"disassembly_preview\":\""
+      << json_escape(s.amd_shader_disassembly_preview) << "\"}"
       << ",\"gpu_commands_submitted\":" << b(s.queue_submitted)
       << ",\"user_data_touched\":false"
       << ",\"cleanup_deferred\":" << b(s.cleanup_deferred)
