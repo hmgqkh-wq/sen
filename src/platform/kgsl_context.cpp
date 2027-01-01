@@ -551,28 +551,48 @@ void KgslContext::release_noexcept() noexcept {
     }
 
     if (!all_submissions_retired && !pending_submissions_.empty()) {
-        // A destructor cannot report a timeout. Do not free GPU-visible
-        // allocations whose retirement could not be confirmed. Move the
-        // retained leases into intentionally process-lifetime storage; KGSL
-        // will reclaim the underlying handles when the process exits.
-        auto* const quarantine =
-            new (std::nothrow) std::vector<PendingSubmission>(
-                std::move(pending_submissions_));
-        if (quarantine == nullptr) {
-            // Best-effort fallback: leak each lease independently rather
-            // than letting the vector destructor release live GPU memory.
-            for (PendingSubmission& submission : pending_submissions_) {
-                for (std::shared_ptr<void>& resource : submission.resources) {
-                    auto* const retained =
-                        new (std::nothrow) std::shared_ptr<void>(
-                            std::move(resource));
-                    (void)retained;
+        // A destructor cannot report a timeout. Preserve the context itself,
+        // its fd, and every referenced allocation; destroying the KGSL context
+        // while retirement is unknown could invalidate still-running work.
+        struct QuarantinedContext final {
+            int descriptor{-1};
+            std::uint32_t context_id{0U};
+            std::vector<PendingSubmission> submissions;
+        };
+
+        auto* const quarantine = new (std::nothrow) QuarantinedContext{
+            descriptor_, id_, std::move(pending_submissions_)};
+        if (quarantine != nullptr) {
+            // Deliberately process-lifetime: the OS reclaims these handles at
+            // process exit, after the GPU client's address space is torn down.
+            (void)quarantine;
+            descriptor_ = -1;
+            owner_token_ = 0U;
+            id_ = 0U;
+            flags_ = 0U;
+            return;
+        }
+
+        // Allocation failure fallback. Keep the KGSL context fd open and do
+        // not issue DRAWCTXT_DESTROY. Independently retain each resource lease
+        // where possible; this path is only reached under allocator failure.
+        for (PendingSubmission& submission : pending_submissions_) {
+            for (std::shared_ptr<void>& resource : submission.resources) {
+                if (resource == nullptr) {
+                    continue;
                 }
+                auto* const retained =
+                    new (std::nothrow) std::shared_ptr<void>(
+                        std::move(resource));
+                (void)retained;
             }
         }
-        // The quarantine is deliberately not deleted: a failed GPU wait
-        // leaves ownership uncertain until the process is torn down by OS.
-        (void)quarantine;
+        // Intentionally leak the context fd/id until process exit too.
+        descriptor_ = -1;
+        owner_token_ = 0U;
+        id_ = 0U;
+        flags_ = 0U;
+        return;
     }
 
     KgslDrawContextDestroy request{id_};
