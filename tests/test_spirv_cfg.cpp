@@ -707,11 +707,12 @@ RIFT_TEST(test_spirv_cfg_emits_executable_vulkan11_compute_wrapper) {
     for (std::size_t offset = 5U; offset < emitted.words.size();) {
         const std::uint32_t header = emitted.words[offset];
         const std::size_t word_count = static_cast<std::size_t>(header >> 16U);
-        const auto opcode = static_cast<SpvOp>(header & 0xffffU);
-        if (opcode == SpvOpFunctionCall) has_function_call = true;
-        if (opcode == SpvOpVariable && word_count == 4U &&
-            emitted.words[offset + 3U] ==
-                static_cast<std::uint32_t>(SpvStorageClassStorageBuffer)) {
+        // SPIR-V core opcode/storage-class numeric values:
+        // OpFunctionCall=57, OpVariable=59, StorageBuffer=12.
+        const std::uint32_t opcode = header & 0xffffU;
+        if (opcode == 57U) has_function_call = true;
+        if (opcode == 59U && word_count == 4U &&
+            emitted.words[offset + 3U] == 12U) {
             has_storage_variable = true;
         }
         RIFT_CHECK(word_count > 0U);
