@@ -1,3 +1,4 @@
+#include "rift/platform/paired_benchmark.hpp"
 #include "test_support.hpp"
 
 #include "rift/ir/passes.hpp"
@@ -412,4 +413,43 @@ RIFT_TEST(test_spirv_lowering_rejects_unknown_function_name) {
     RIFT_CHECK(!lowered.success);
     RIFT_CHECK(!lowered.diagnostics.empty());
     RIFT_CHECK(lowered.function.instructions.empty());
+}
+
+
+RIFT_TEST(test_dot_product_comparison_uses_balanced_abba_order) {
+    using rift::platform::DotProductVariant;
+    using rift::platform::kDotProductPairedOrder;
+    RIFT_CHECK(kDotProductPairedOrder.size() == 4U);
+    RIFT_CHECK(kDotProductPairedOrder[0U] == DotProductVariant::packed_udot);
+    RIFT_CHECK(kDotProductPairedOrder[1U] == DotProductVariant::scalar_reference);
+    RIFT_CHECK(kDotProductPairedOrder[2U] == DotProductVariant::scalar_reference);
+    RIFT_CHECK(kDotProductPairedOrder[3U] == DotProductVariant::packed_udot);
+}
+
+RIFT_TEST(test_gpu_timestamp_summary_handles_odd_and_even_sample_counts) {
+    const auto odd = rift::platform::summarize_gpu_timestamps(
+        std::vector<std::uint64_t>{28072U, 27135U, 27187U, 27708U, 27552U});
+    RIFT_CHECK(odd.valid);
+    RIFT_CHECK(odd.sample_count == 5U);
+    RIFT_CHECK(odd.min_ns == 27135U);
+    RIFT_CHECK(odd.median_ns == 27552U);
+    RIFT_CHECK(odd.max_ns == 28072U);
+
+    const auto even = rift::platform::summarize_gpu_timestamps(
+        std::vector<std::uint64_t>{40U, 10U, 30U, 20U});
+    RIFT_CHECK(even.valid);
+    RIFT_CHECK(even.sample_count == 4U);
+    RIFT_CHECK(even.min_ns == 10U);
+    RIFT_CHECK(even.median_ns == 25U);
+    RIFT_CHECK(even.max_ns == 40U);
+}
+
+RIFT_TEST(test_gpu_timestamp_summary_rejects_empty_samples) {
+    const auto empty =
+        rift::platform::summarize_gpu_timestamps(std::vector<std::uint64_t>{});
+    RIFT_CHECK(!empty.valid);
+    RIFT_CHECK(empty.sample_count == 0U);
+    RIFT_CHECK(empty.min_ns == 0U);
+    RIFT_CHECK(empty.median_ns == 0U);
+    RIFT_CHECK(empty.max_ns == 0U);
 }

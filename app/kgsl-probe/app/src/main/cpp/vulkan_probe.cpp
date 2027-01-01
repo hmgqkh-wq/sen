@@ -2,6 +2,7 @@
 #include <vulkan/vulkan.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -18,6 +19,7 @@
 #include "rift/ir/cfg.hpp"
 #include "rift/ir/cfg_passes.hpp"
 #include "rift/platform/vulkan_probe_shader.hpp"
+#include "rift/platform/paired_benchmark.hpp"
 #include "rift/spirv/emit_cfg.hpp"
 
 namespace {
@@ -2629,6 +2631,257 @@ std::string make_report(const State& s) {
     return o.str();
 }
 
+
+std::string pipeline_statistic_value(
+    const State& s, const std::string& statistic_name) {
+    for (const ExecutableRecord& executable : s.executable_records) {
+        for (const ExecutableStatisticRecord& statistic : executable.statistics) {
+            if (statistic.name == statistic_name) return statistic.value;
+        }
+    }
+    return {};
+}
+
+bool same_dot_product_device(const State& lhs, const State& rhs) noexcept {
+    return lhs.physical_selected && rhs.physical_selected &&
+        lhs.properties.vendorID == rhs.properties.vendorID &&
+        lhs.properties.deviceID == rhs.properties.deviceID &&
+        lhs.properties.driverVersion == rhs.properties.driverVersion &&
+        lhs.properties.apiVersion == rhs.properties.apiVersion &&
+        lhs.timestamp_period_ns == rhs.timestamp_period_ns;
+}
+
+std::string make_dot_product_comparison_run_json(
+    const State& s,
+    const rift::platform::DotProductVariant variant,
+    const std::size_t run_index) {
+    const bool packed =
+        variant == rift::platform::DotProductVariant::packed_udot;
+    std::ostringstream o;
+    o << "{\"run_index\":" << run_index
+      << ",\"variant\":\"" << (packed ? "packed_udot" : "scalar_reference")
+      << "\",\"stage\":\"" << json_escape(s.stage)
+      << "\",\"verified\":" << b(s.verified)
+      << ",\"verified_elements\":"
+      << (s.verified ? s.compiler_expected_values.size() : 0U)
+      << ",\"timestamps_supported\":" << b(s.timestamps_supported)
+      << ",\"timestamp_result_available\":"
+      << b(s.timestamp_result_available)
+      << ",\"sample_gpu_elapsed_ns\":[";
+    for (std::size_t i = 0U; i < s.gpu_elapsed_ns_samples.size(); ++i) {
+        if (i != 0U) o << ",";
+        o << s.gpu_elapsed_ns_samples[i];
+    }
+    o << "],\"gpu_elapsed_ns_min\":" << s.gpu_elapsed_ns_min
+      << ",\"gpu_elapsed_ns_median\":" << s.gpu_elapsed_ns
+      << ",\"gpu_elapsed_ns_max\":" << s.gpu_elapsed_ns_max
+      << ",\"host_submit_wait_ns\":" << s.host_submit_wait_ns
+      << ",\"feature_enabled\":" << b(s.integer_dot_product_enabled)
+      << ",\"integer_dot_product_supported\":"
+      << b(s.integer_dot_product_supported)
+      << ",\"packed_4x8_unsigned_accelerated\":"
+      << b(s.integer_dot_product_properties
+               .integerDotProduct4x8BitPackedUnsignedAccelerated == VK_TRUE)
+      << ",\"spirv_words\":" << s.shader_words.size()
+      << ",\"emitted_integer_spirv_instruction_count_per_invocation\":"
+      << s.compiler_lowered_operation_count
+      << ",\"pipeline_statistics\":{"
+      << "\"instruction_count_all\":\""
+      << json_escape(pipeline_statistic_value(s, "Instruction count all"))
+      << "\",\"alu_instruction_count_32bit\":\""
+      << json_escape(pipeline_statistic_value(s, "ALU instruction count 32bit"))
+      << "\",\"register_footprint\":\""
+      << json_escape(pipeline_statistic_value(
+             s, "Overall register footprint per shader instance"))
+      << "\",\"scratch_memory_usage\":\""
+      << json_escape(pipeline_statistic_value(
+             s, "Scratch memory usage per shader instance"))
+      << "\",\"alu_fiber_occupancy_percent\":\""
+      << json_escape(pipeline_statistic_value(s, "ALU fiber occupancy percentage"))
+      << "\"}"
+      << ",\"device\":{\"vendor_id\":" << s.properties.vendorID
+      << ",\"device_id\":" << s.properties.deviceID
+      << ",\"driver_version\":" << s.properties.driverVersion
+      << ",\"api_version\":" << s.properties.apiVersion
+      << ",\"name\":\"" << json_escape(s.properties.deviceName) << "\"}"
+      << ",\"resources_cleaned\":" << b(s.resources_cleaned)
+      << ",\"cleanup_deferred\":" << b(s.cleanup_deferred)
+      << ",\"internal_error\":" << b(s.internal_error)
+      << ",\"workload\":{\"invocations_per_dispatch\":"
+      << s.compiler_invocation_count
+      << ",\"workgroup_size_x\":" << s.compiler_workgroup_size
+      << ",\"timed_dispatches_per_sample\":"
+      << s.compiler_timed_dispatch_count
+      << ",\"dot_products_per_invocation\":"
+      << s.compiler_dot_product_count << "}}";
+    return o.str();
+}
+
+std::string make_dot_product_comparison_variant_json(
+    const char* variant_name,
+    const std::vector<std::uint64_t>& samples,
+    const std::uint32_t verified_runs,
+    const std::uint32_t total_runs,
+    const std::uint64_t equivalent_dot_products_per_sample) {
+    const rift::platform::TimestampSummary summary =
+        rift::platform::summarize_gpu_timestamps(samples);
+    const bool all_verified = verified_runs == total_runs && total_runs > 0U;
+    std::ostringstream o;
+    o << "{\"variant\":\"" << variant_name
+      << "\",\"sample_count\":" << samples.size()
+      << ",\"sample_gpu_elapsed_ns\":[";
+    for (std::size_t i = 0U; i < samples.size(); ++i) {
+        if (i != 0U) o << ",";
+        o << samples[i];
+    }
+    o << "],\"min_gpu_elapsed_ns\":" << summary.min_ns
+      << ",\"median_gpu_elapsed_ns\":" << summary.median_ns
+      << ",\"max_gpu_elapsed_ns\":" << summary.max_ns
+      << ",\"equivalent_dot_products_per_sample\":"
+      << equivalent_dot_products_per_sample
+      << ",\"equivalent_dot_products_per_second\":"
+      << (summary.valid && summary.median_ns > 0U
+              ? static_cast<std::uint64_t>(
+                    static_cast<long double>(equivalent_dot_products_per_sample) *
+                    1'000'000'000.0L /
+                    static_cast<long double>(summary.median_ns))
+              : 0U)
+      << ",\"verified_runs\":" << verified_runs
+      << ",\"total_runs\":" << total_runs
+      << ",\"all_runs_verified\":" << b(all_verified) << "}";
+    return o.str();
+}
+
+std::string make_dot_product_comparison_report(
+    const std::array<State, 4U>& states) {
+    std::array<std::vector<std::uint64_t>, 2U> samples{};
+    std::array<std::uint32_t, 2U> verified_runs{};
+    bool runs_complete = true;
+    bool device_consistent = true;
+    bool oracle_outputs_match = true;
+    bool packed_feature_enabled = true;
+    bool scalar_feature_not_enabled = true;
+
+    for (std::size_t run = 0U;
+         run < rift::platform::kDotProductPairedOrder.size(); ++run) {
+        const State& state = states[run];
+        const bool packed =
+            rift::platform::kDotProductPairedOrder[run] ==
+            rift::platform::DotProductVariant::packed_udot;
+        const std::size_t variant_index = packed ? 0U : 1U;
+        samples[variant_index].insert(
+            samples[variant_index].end(),
+            state.gpu_elapsed_ns_samples.begin(),
+            state.gpu_elapsed_ns_samples.end());
+        if (state.verified) ++verified_runs[variant_index];
+
+        const bool expected_variant =
+            packed ? state.compiler_dot_product_workload &&
+                         !state.compiler_scalar_dot_product_workload
+                   : state.compiler_scalar_dot_product_workload &&
+                         !state.compiler_dot_product_workload;
+        const bool complete =
+            expected_variant && state.verified &&
+            state.timestamp_result_available &&
+            state.gpu_elapsed_ns_samples.size() ==
+                state.compiler_timestamp_sample_count &&
+            state.resources_cleaned && !state.cleanup_deferred &&
+            !state.internal_error;
+        runs_complete = runs_complete && complete;
+        if (run > 0U) {
+            device_consistent =
+                device_consistent &&
+                same_dot_product_device(states[0U], state);
+            oracle_outputs_match =
+                oracle_outputs_match &&
+                states[0U].compiler_expected_values ==
+                    state.compiler_expected_values;
+        }
+        if (packed) {
+            packed_feature_enabled =
+                packed_feature_enabled && state.integer_dot_product_enabled;
+        } else {
+            scalar_feature_not_enabled =
+                scalar_feature_not_enabled &&
+                !state.integer_dot_product_enabled;
+        }
+    }
+
+    const std::uint64_t equivalent_dot_products_per_sample =
+        static_cast<std::uint64_t>(states[0U].compiler_dot_product_count) *
+        static_cast<std::uint64_t>(states[0U].compiler_invocation_count) *
+        static_cast<std::uint64_t>(states[0U].compiler_timed_dispatch_count);
+    const rift::platform::TimestampSummary packed_summary =
+        rift::platform::summarize_gpu_timestamps(samples[0U]);
+    const rift::platform::TimestampSummary scalar_summary =
+        rift::platform::summarize_gpu_timestamps(samples[1U]);
+    const bool comparison_valid =
+        runs_complete && device_consistent && oracle_outputs_match &&
+        packed_feature_enabled && scalar_feature_not_enabled &&
+        packed_summary.valid && scalar_summary.valid;
+    const long double speedup =
+        packed_summary.valid && scalar_summary.valid &&
+                packed_summary.median_ns > 0U
+            ? static_cast<long double>(scalar_summary.median_ns) /
+                  static_cast<long double>(packed_summary.median_ns)
+            : 0.0L;
+    const long double time_reduction_percent =
+        scalar_summary.valid && scalar_summary.median_ns > 0U
+            ? (static_cast<long double>(scalar_summary.median_ns) -
+               static_cast<long double>(packed_summary.median_ns)) *
+                  100.0L /
+                  static_cast<long double>(scalar_summary.median_ns)
+            : 0.0L;
+
+    std::ostringstream o;
+    o << "{\"schema\":\"rift-dot-product-paired-comparison-v1\""
+      << ",\"stage\":\"" << (comparison_valid ? "verified" : "incomplete")
+      << "\",\"comparison_valid\":" << b(comparison_valid)
+      << ",\"protocol\":\"ABBA_balanced_order\""
+      << ",\"run_order\":[\"packed_udot\",\"scalar_reference\","
+         "\"scalar_reference\",\"packed_udot\"]"
+      << ",\"runs\":[";
+    for (std::size_t run = 0U; run < states.size(); ++run) {
+        if (run != 0U) o << ",";
+        o << make_dot_product_comparison_run_json(
+            states[run], rift::platform::kDotProductPairedOrder[run], run);
+    }
+    o << "]"
+      << ",\"device_identity_consistent\":" << b(device_consistent)
+      << ",\"cpu_oracle_outputs_match_across_runs\":"
+      << b(oracle_outputs_match)
+      << ",\"packed_integer_dot_feature_enabled_for_both_runs\":"
+      << b(packed_feature_enabled)
+      << ",\"scalar_integer_dot_feature_disabled_for_both_runs\":"
+      << b(scalar_feature_not_enabled)
+      << ",\"measurement\":{\"runs_per_variant\":2"
+      << ",\"timestamp_samples_per_run\":"
+      << states[0U].compiler_timestamp_sample_count
+      << ",\"combined_samples_per_variant\":" << samples[0U].size()
+      << ",\"timed_dispatches_per_sample\":"
+      << states[0U].compiler_timed_dispatch_count
+      << ",\"timing_includes_inter_dispatch_barriers\":true"
+      << ",\"timing_excludes_sample_boundary_barriers\":true"
+      << ",\"timing_excludes_pipeline_creation_and_host_readback\":true"
+      << ",\"each_run_uses_a_fresh_vulkan_instance_and_device\":true"
+      << ",\"all_runs_completed_and_verified\":" << b(runs_complete) << "}"
+      << ",\"packed_udot\":"
+      << make_dot_product_comparison_variant_json(
+             "packed_udot", samples[0U], verified_runs[0U], 2U,
+             equivalent_dot_products_per_sample)
+      << ",\"scalar_reference\":"
+      << make_dot_product_comparison_variant_json(
+             "scalar_reference", samples[1U], verified_runs[1U], 2U,
+             equivalent_dot_products_per_sample)
+      << ",\"packed_speedup_over_scalar\":"
+      << std::fixed << std::setprecision(4) << static_cast<double>(speedup)
+      << ",\"packed_gpu_time_reduction_percent\":"
+      << std::fixed << std::setprecision(2)
+      << static_cast<double>(time_reduction_percent)
+      << ",\"user_data_touched\":false}";
+    return o.str();
+}
+
 }  // namespace
 
 extern "C" JNIEXPORT jstring JNICALL
@@ -2723,6 +2976,44 @@ Java_org_a840forge_riftprobe_MainActivity_nativeRiftScalarDotProductProbeJson(
             "{\"schema\":\"rift-vulkan-compute-probe-v1\","
             "\"stage\":\"report_allocation_failed\","
             "\"internal_error\":true}");
+    }
+}
+
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_a840forge_riftprobe_MainActivity_nativeRiftDotProductComparisonProbeJson(
+    JNIEnv* env, jobject /* thiz */) {
+    std::array<State, 4U> states{};
+    for (std::size_t run = 0U;
+         run < rift::platform::kDotProductPairedOrder.size(); ++run) {
+        State& state = states[run];
+        try {
+            const bool packed =
+                rift::platform::kDotProductPairedOrder[run] ==
+                rift::platform::DotProductVariant::packed_udot;
+            const bool prepared = packed
+                ? prepare_rift_packed_dot_product_shader(state)
+                : prepare_rift_scalar_dot_product_shader(state);
+            if (prepared) {
+                (void)execute(state);
+            } else {
+                state.stage = "shader_prepare_failed";
+            }
+        } catch (...) {
+            state.internal_error = true;
+            state.stage = "internal_exception";
+        }
+        cleanup(state);
+    }
+
+    try {
+        const std::string report = make_dot_product_comparison_report(states);
+        return env->NewStringUTF(report.c_str());
+    } catch (...) {
+        return env->NewStringUTF(
+            "{\"schema\":\"rift-dot-product-paired-comparison-v1\","
+            "\"stage\":\"report_allocation_failed\","
+            "\"comparison_valid\":false,\"internal_error\":true}");
     }
 }
 

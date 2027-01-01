@@ -312,7 +312,33 @@ The scalar reference uses the same deterministic input words, 64 packed
 weights, workgroup size, separate input/output StorageBuffers, ping-pong
 descriptor sets, 41-dispatch schedule, barriers, timestamp windows and CPU
 oracle as the UDOT path. It does not enable VK_KHR_shader_integer_dot_product.
-Run both actions after the same heavy-game preconditioning. Compare the
-five-sample GPU medians, not host fence-wait time or source-IR operation-rate
-estimates. Since these are separate Vulkan runs, test order and thermal drift
-can bias the comparison; repeat in reverse order for stronger evidence.
+Compare GPU timestamp medians, not host fence-wait time or source-IR operation-rate
+estimates. No game preconditioning is required; ordinary phone use, GPU clocks,
+power state and background activity may vary and should be treated as recorded
+context rather than forced into one prescribed starting condition.
+
+
+## RIFT v0.20.0 — paired packed-UDOT versus scalar comparison
+
+The Android app adds one combined comparison action. It executes four bounded
+benchmark runs in balanced ABBA order: packed UDOT, scalar reference, scalar
+reference, packed UDOT. Each run uses the same deterministic 4096-word input,
+64-dot fan-out/reduction, 64-lane workgroups, separate app-owned input/output
+StorageBuffers, one warm-up dispatch, and five timestamp samples of eight timed
+dispatches. Each algorithm therefore contributes ten raw GPU timestamp samples.
+
+Each run creates a fresh Vulkan instance/device and pipeline on the same selected
+physical GPU. The report checks that vendor, device, driver, API and timestamp
+period remain consistent across all four runs; it also requires every run's
+4096-element readback to match the CPU oracle and requires the two algorithms'
+CPU oracle outputs to match. The aggregate comparison is marked valid only when
+all four runs pass these checks and packed-dot acceleration is enabled only for
+UDOT. Per-run results include bounded pipeline-executable statistics.
+
+The ABBA order reduces simple first-versus-last ordering bias, but it does not
+eliminate clock, power, foreground-activity, or driver-scheduling variation.
+No forced game preconditioning is required. Timestamp windows include eight
+dispatches and their seven internal compute dependencies; they exclude pipeline
+creation, sample-boundary dependencies, host readback, and host fence-wait time.
+This remains a compute microbenchmark, not game FPS or native instruction
+throughput.
