@@ -94,6 +94,10 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
     std::size_t nop_packet_dwords = 0U;
     const bool nop_packet_built =
         rift::platform::emit_adreno_type7_cp_nop(nop_packet, nop_packet_dwords);
+    const bool nop_stream_validated = nop_packet_built &&
+        rift::platform::validate_adreno_type7_stream(
+            std::span<const std::uint32_t>{
+                nop_packet.data(), nop_packet_dwords});
     const bool nop_target_gate_passed =
         result.device_info_valid && info.chip_id == kAdreno840ChipId;
     rift::platform::KgslBuffer runtime_command_buffer;
@@ -105,7 +109,7 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
     bool runtime_nop_timestamp_retired = false;
     rift::platform::KgslSubmissionResult runtime_nop_submit{};
     rift::platform::KgslContextResult runtime_nop_wait{};
-    if (runtime_context_create && nop_packet_built && nop_target_gate_passed) {
+    if (runtime_context_create && nop_stream_validated && nop_target_gate_passed) {
         runtime_command_alloc = runtime_device.allocate_buffer(
             4096U, runtime_command_buffer, true,
             rift::platform::KgslMemoryUsage::command);
@@ -154,7 +158,7 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
     char report[6144]{};
     const int written = std::snprintf(
         report, sizeof(report),
-        "{\"schema\":\"rift-kgsl-feasibility-v6\","
+        "{\"schema\":\"rift-kgsl-feasibility-v7\","
         "\"device_hint\":\"Adreno 840 / OnePlus 15\","
         "\"kgsl\":{"
             "\"node\":\"/dev/kgsl-3d0\","
@@ -241,6 +245,7 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
             "\"context_destroy_errno\":%d,"
             "\"nop_target_gate_passed\":%s,"
             "\"nop_packet_built\":%s,"
+            "\"nop_stream_validated\":%s,"
             "\"nop_packet_header\":\"0x%08x\","
             "\"nop_packet_dwords\":%llu,"
             "\"command_buffer_allocated\":%s,"
@@ -336,6 +341,7 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
         runtime_context_destroy.system_error,
         json_bool(nop_target_gate_passed),
         json_bool(nop_packet_built),
+        json_bool(nop_stream_validated),
         static_cast<unsigned int>(nop_packet[0]),
         static_cast<unsigned long long>(nop_packet_dwords),
         json_bool(static_cast<bool>(runtime_command_alloc)),
@@ -355,7 +361,7 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
 
     if (written < 0 || static_cast<std::size_t>(written) >= sizeof(report)) {
         return env->NewStringUTF(
-            "{\"schema\":\"rift-kgsl-feasibility-v6\","
+            "{\"schema\":\"rift-kgsl-feasibility-v7\","
             "\"error\":\"report_format_failed\"}");
     }
     return env->NewStringUTF(report);
