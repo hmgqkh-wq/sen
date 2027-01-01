@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <string_view>
 #include <vector>
@@ -46,19 +47,41 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
             rift::ir::CfgOptimizationStats stats;
             std::vector<rift::ir::CfgDiagnostic> diagnostics;
             if (!rift::ir::optimize_cfg(
-                    lowered.function, stats, diagnostics) ||
-                !diagnostics.empty()) {
+                    lowered.function, stats, diagnostics)) {
+                std::fprintf(stderr, "optimize_cfg rejected function '%.*s' with %zu diagnostic(s):\n",
+                             static_cast<int>(function_name.size()),
+                             function_name.data(), diagnostics.size());
+                for (const rift::ir::CfgDiagnostic& diagnostic : diagnostics) {
+                    std::fprintf(stderr, "  block=%u instruction=%zu: %s\n",
+                                 diagnostic.block_id, diagnostic.instruction_index,
+                                 diagnostic.message.c_str());
+                }
+                std::abort();
+            }
+            if (!diagnostics.empty()) {
+                std::fprintf(stderr, "optimize_cfg returned diagnostics for '%.*s'\n",
+                             static_cast<int>(function_name.size()),
+                             function_name.data());
                 std::abort();
             }
 
             const auto emitted = rift::spirv::emit_cfg_module(lowered.function);
             if (!emitted.success || emitted.words.empty()) {
+                std::fprintf(stderr, "emit_cfg_module failed for '%.*s':\n",
+                             static_cast<int>(function_name.size()),
+                             function_name.data());
+                for (const std::string& diagnostic : emitted.diagnostics) {
+                    std::fprintf(stderr, "  %s\n", diagnostic.c_str());
+                }
                 std::abort();
             }
             const auto round_tripped =
                 rift::spirv::lower_scalar_cfg_function(emitted.words, function_name);
             if (!round_tripped.success ||
                 !rift::ir::verify_cfg(round_tripped.function).empty()) {
+                std::fprintf(stderr, "SPIR-V CFG round-trip failed for '%.*s'\n",
+                             static_cast<int>(function_name.size()),
+                             function_name.data());
                 std::abort();
             }
         };
