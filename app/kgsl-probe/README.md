@@ -35,3 +35,8 @@ rift-kgsl-feasibility-v3 includes node/device info, an optional driver version,
 context flags and context lifecycle status, and the 4 KiB allocation lifecycle.
 GPU command submission, memory mapping/writes, Vulkan instance creation, and
 Vulkan device creation are explicitly reported as false.
+
+
+## Vulkan Compute + GPU Timing Probe v0.5.0
+
+The probe performs one unmeasured warm-up dispatch followed by a bounded batch of 64 fixed dispatches writing only to its own 4-byte buffer. When the selected queue exposes timestamp support, a Vulkan timestamp query reports GPU elapsed ticks and nanoseconds around the batch. This validates dispatch timing instrumentation and dispatch-batch overhead only; it is not an ALU-throughput, memory-bandwidth, game-FPS, or Turnip-specific benchmark.

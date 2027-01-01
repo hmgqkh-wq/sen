@@ -1,6 +1,7 @@
 #include <jni.h>
 #include <vulkan/vulkan.h>
 
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -14,6 +15,7 @@ namespace {
 
 constexpr VkDeviceSize kBufferBytes = sizeof(std::uint32_t);
 constexpr std::uint64_t kFenceTimeoutNs = 5'000'000'000ULL;
+constexpr std::uint32_t kBenchmarkDispatchCount = 64U;
 
 const char* b(const bool value) noexcept { return value ? "true" : "false"; }
 
@@ -33,6 +35,7 @@ struct State final {
     VkCommandPool command_pool{VK_NULL_HANDLE};
     VkCommandBuffer command_buffer{VK_NULL_HANDLE};
     VkFence fence{VK_NULL_HANDLE};
+    VkQueryPool timestamp_query_pool{VK_NULL_HANDLE};
     VkPhysicalDeviceProperties properties{};
 
     const char* stage{"start"};
@@ -57,10 +60,17 @@ struct State final {
     VkResult wait_result{VK_NOT_READY};
     VkResult map_result{VK_NOT_READY};
     VkResult invalidate_result{VK_NOT_READY};
+    VkResult timestamp_pool_result{VK_NOT_READY};
+    VkResult timestamp_result{VK_NOT_READY};
 
     std::uint32_t physical_count{0U};
     std::uint32_t queue_family{UINT32_MAX};
+    std::uint32_t timestamp_valid_bits{0U};
     std::uint32_t memory_type{UINT32_MAX};
+    std::uint64_t timestamp_values[2]{0U, 0U};
+    std::uint64_t gpu_elapsed_ticks{0U};
+    std::uint64_t gpu_elapsed_ns{0U};
+    float timestamp_period_ns{0.0F};
     VkMemoryPropertyFlags memory_flags{0U};
     bool memory_coherent{false};
     void* mapped{nullptr};
@@ -69,6 +79,9 @@ struct State final {
     bool instance_created{false};
     bool physical_selected{false};
     bool compute_queue_found{false};
+    bool timestamps_supported{false};
+    bool timestamp_query_pool_created{false};
+    bool timestamp_result_available{false};
     bool device_created{false};
     bool queue_retrieved{false};
     bool buffer_created{false};
@@ -171,6 +184,13 @@ bool choose_compute_device(State& s) {
             s.physical = candidate;
             s.properties = properties;
             s.queue_family = i;
+            s.timestamp_valid_bits = families[i].timestampValidBits;
+            s.timestamp_period_ns = properties.limits.timestampPeriod;
+            s.timestamps_supported =
+                s.timestamp_valid_bits > 0U &&
+                properties.limits.timestampComputeAndGraphics == VK_TRUE &&
+                std::isfinite(s.timestamp_period_ns) &&
+                s.timestamp_period_ns > 0.0F;
             s.physical_selected = true;
             s.compute_queue_found = true;
             return true;
@@ -372,6 +392,19 @@ bool execute(State& s) {
         s.command_buffer != VK_NULL_HANDLE;
     if (!s.command_buffer_allocated) return false;
 
+    s.stage = "create_benchmark_resources";
+    if (s.timestamps_supported) {
+        VkQueryPoolCreateInfo query_info{};
+        query_info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+        query_info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        query_info.queryCount = 2U;
+        s.timestamp_pool_result = vkCreateQueryPool(
+            s.device, &query_info, nullptr, &s.timestamp_query_pool);
+        s.timestamp_query_pool_created =
+            s.timestamp_pool_result == VK_SUCCESS &&
+            s.timestamp_query_pool != VK_NULL_HANDLE;
+    }
+
     VkCommandBufferBeginInfo begin{};
     begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -383,7 +416,40 @@ bool execute(State& s) {
     vkCmdBindDescriptorSets(
         s.command_buffer, VK_PIPELINE_BIND_POINT_COMPUTE,
         s.pipeline_layout, 0U, 1U, &s.descriptor_set, 0U, nullptr);
+
+    // One warm-up dispatch is excluded from the measured batch.
     vkCmdDispatch(s.command_buffer, 1U, 1U, 1U);
+    VkMemoryBarrier warmup_dependency{};
+    warmup_dependency.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    warmup_dependency.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    warmup_dependency.dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    vkCmdPipelineBarrier(
+        s.command_buffer,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        0U, 1U, &warmup_dependency, 0U, nullptr, 0U, nullptr);
+
+    if (s.timestamp_query_pool_created) {
+        vkCmdResetQueryPool(s.command_buffer, s.timestamp_query_pool, 0U, 2U);
+        vkCmdWriteTimestamp(
+            s.command_buffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+            s.timestamp_query_pool, 0U);
+    }
+
+    for (std::uint32_t i = 0U; i < kBenchmarkDispatchCount; ++i) {
+        vkCmdDispatch(s.command_buffer, 1U, 1U, 1U);
+        if (i + 1U < kBenchmarkDispatchCount) {
+            VkMemoryBarrier dependency{};
+            dependency.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+            dependency.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+            dependency.dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+            vkCmdPipelineBarrier(
+                s.command_buffer,
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                0U, 1U, &dependency, 0U, nullptr, 0U, nullptr);
+        }
+    }
 
     VkBufferMemoryBarrier barrier{};
     barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
@@ -398,6 +464,11 @@ bool execute(State& s) {
         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
         VK_PIPELINE_STAGE_HOST_BIT,
         0U, 0U, nullptr, 1U, &barrier, 0U, nullptr);
+    if (s.timestamp_query_pool_created) {
+        vkCmdWriteTimestamp(
+            s.command_buffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+            s.timestamp_query_pool, 1U);
+    }
     s.command_end_result = vkEndCommandBuffer(s.command_buffer);
     s.command_recorded = s.command_end_result == VK_SUCCESS;
     if (!s.command_recorded) return false;
@@ -421,6 +492,31 @@ bool execute(State& s) {
         vkWaitForFences(s.device, 1U, &s.fence, VK_TRUE, kFenceTimeoutNs);
     s.fence_completed = s.wait_result == VK_SUCCESS;
     if (!s.fence_completed) return false;
+
+    if (s.timestamp_query_pool_created) {
+        s.timestamp_result = vkGetQueryPoolResults(
+            s.device, s.timestamp_query_pool, 0U, 2U,
+            sizeof(s.timestamp_values), s.timestamp_values,
+            sizeof(std::uint64_t),
+            VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
+        if (s.timestamp_result == VK_SUCCESS) {
+            const std::uint64_t mask =
+                s.timestamp_valid_bits >= 64U
+                    ? UINT64_MAX
+                    : ((std::uint64_t{1U} << s.timestamp_valid_bits) - 1U);
+            s.gpu_elapsed_ticks =
+                (s.timestamp_values[1] - s.timestamp_values[0]) & mask;
+            const long double elapsed_ns =
+                static_cast<long double>(s.gpu_elapsed_ticks) *
+                static_cast<long double>(s.timestamp_period_ns);
+            if (std::isfinite(static_cast<double>(elapsed_ns)) &&
+                elapsed_ns >= 0.0L &&
+                elapsed_ns <= static_cast<long double>(UINT64_MAX)) {
+                s.gpu_elapsed_ns = static_cast<std::uint64_t>(elapsed_ns);
+                s.timestamp_result_available = true;
+            }
+        }
+    }
 
     s.stage = "readback";
     s.map_result =
@@ -467,6 +563,8 @@ void cleanup(State& s) noexcept {
         }
         if (s.fence != VK_NULL_HANDLE)
             vkDestroyFence(s.device, s.fence, nullptr);
+        if (s.timestamp_query_pool != VK_NULL_HANDLE)
+            vkDestroyQueryPool(s.device, s.timestamp_query_pool, nullptr);
         if (s.command_pool != VK_NULL_HANDLE)
             vkDestroyCommandPool(s.device, s.command_pool, nullptr);
         if (s.pipeline != VK_NULL_HANDLE)
@@ -559,7 +657,17 @@ std::string make_report(const State& s) {
       << ",\"fence_completed\":" << b(s.fence_completed)
       << ",\"wait_result\":" << static_cast<int>(s.wait_result)
       << ",\"dispatch\":[1,1,1]}"
-      << ",\"readback\":{\"mapped\":" << b(s.mapped_ok)
+      << ",\"benchmark\":{\"dispatch_count\":" << kBenchmarkDispatchCount
+      << ",\"timestamps_supported\":" << b(s.timestamps_supported)
+      << ",\"timestamp_valid_bits\":" << s.timestamp_valid_bits
+      << ",\"timestamp_period_ns\":" << s.timestamp_period_ns
+      << ",\"query_pool_created\":" << b(s.timestamp_query_pool_created)
+      << ",\"query_pool_result\":" << static_cast<int>(s.timestamp_pool_result)
+      << ",\"query_result\":" << static_cast<int>(s.timestamp_result)
+      << ",\"result_available\":" << b(s.timestamp_result_available)
+      << ",\"gpu_elapsed_ticks\":" << s.gpu_elapsed_ticks
+      << ",\"gpu_elapsed_ns\":" << s.gpu_elapsed_ns << "}"
+      << ",\"readback\":{\"mapped\": << b(s.mapped_ok)
       << ",\"map_result\":" << static_cast<int>(s.map_result)
       << ",\"invalidate_attempted\":" << b(s.invalidate_attempted)
       << ",\"invalidate_result\":" << static_cast<int>(s.invalidate_result)

@@ -42,7 +42,7 @@ public final class MainActivity extends Activity {
         TextView explanation = new TextView(this);
         explanation.setText(
                 "آزمون KGSL مشخصات GPU، ساخت و حذف context خالی و تخصیص/آزادسازی ۴ کیلوبایت را بررسی می‌کند.\n\n"
-                + "آزمون Vulkan یک compute shader ثابت و مستقل را با یک invocation اجرا می‌کند. shader فقط مقدار 0xA840 را در بافر ۴‌بایتی متعلق به همین برنامه می‌نویسد؛ سپس مقدار از CPU خوانده و بررسی می‌شود. هیچ فایل، داده یا shader بازی خوانده یا اجرا نمی‌شود.\n\n"
+                + "آزمون Vulkan ابتدا مسیر را با یک dispatch گرم می‌کند و سپس یک batch محدود شامل ۶۴ dispatch از shader ثابت اجرا می‌کند. در صورت پشتیبانی صف GPU، timestamp query سخت‌افزاری زمان GPU را گزارش می‌کند. این اندازه‌گیری سربار dispatch است، نه توان ALU، پهنای باند یا FPS بازی. shader فقط مقدار 0xA840 را در بافر ۴‌بایتی متعلق به همین برنامه می‌نویسد. هیچ فایل، داده یا shader بازی خوانده یا اجرا نمی‌شود.\n\n"
                 + "در صورت timeout یا از دست‌رفتن device، منابع فعال عمداً تخریب نمی‌شوند؛ برنامه را ببند و دوباره باز کن و آزمون را تکرار نکن.");
         explanation.setTextSize(14.0f);
         explanation.setPadding(0, pad / 2, 0, pad);
@@ -54,7 +54,7 @@ public final class MainActivity extends Activity {
         content.addView(kgslButton);
 
         vulkanButton = new Button(this);
-        vulkanButton.setText("اجرای compute probe در Vulkan");
+        vulkanButton.setText("اجرای Compute + GPU timing");
         content.addView(vulkanButton);
 
         Button shareButton = new Button(this);

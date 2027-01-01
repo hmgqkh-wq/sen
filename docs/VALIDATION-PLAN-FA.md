@@ -39,3 +39,8 @@ Perfetto و ابزارهای خارجی مکمل‌اند؛ مسیر پایهٔ 
 - بهبود p95/p99 یا زمان GPU را نیز بررسی کرده باشد، نه فقط FPS لحظه‌ای.
 
 سرعت بیشتر یک Shader به‌تنهایی به معنی افزایش FPS کل بازی نیست.
+
+
+## GPU timing baseline (probe v0.5)
+
+The Vulkan compute probe performs one warm-up dispatch and then a bounded batch of 64 fixed dispatches. If the selected compute queue reports nonzero timestampValidBits and timestampComputeAndGraphics, a two-entry Vulkan timestamp query is used around the batch. The delta is masked to the queue's valid timestamp width and converted using timestampPeriod. If timestamp queries are unavailable, the compute/readback validation still runs and the report states that timing is unavailable. This batch is a dispatch-overhead baseline only, not an ALU-throughput or bandwidth benchmark. A successful run must verify the fixed readback, complete its fence, and clean up all resources.
