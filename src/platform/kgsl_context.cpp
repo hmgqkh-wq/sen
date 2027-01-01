@@ -291,6 +291,20 @@ KgslSubmissionResult KgslContext::submit(
     }
 
 #if defined(__ANDROID__)
+    // Apply bounded backpressure before retaining another batch. Waiting for
+    // the oldest timestamp also retires all earlier work on this context.
+    if (pending_submissions_.size() >= kMaximumPendingSubmissions) {
+        const KgslContextResult retired = wait_timestamp(
+            pending_submissions_.front().timestamp, kKgslMaximumWaitMs);
+        if (!retired) {
+            return {
+                retired.status == KgslContextStatus::timeout
+                    ? KgslSubmissionStatus::timeout
+                    : KgslSubmissionStatus::system_error,
+                retired.system_error,
+                0U};
+        }
+    }
     const auto user_pointer = [](const void* pointer) noexcept {
         return static_cast<std::uint64_t>(
             reinterpret_cast<std::uintptr_t>(pointer));
@@ -529,10 +543,38 @@ void KgslContext::release_noexcept() noexcept {
         return;
     }
 #if defined(__ANDROID__)
+    bool all_submissions_retired = pending_submissions_.empty();
     if (!pending_submissions_.empty()) {
-        (void)wait_timestamp(
+        const KgslContextResult waited = wait_timestamp(
             pending_submissions_.back().timestamp, kKgslMaximumWaitMs);
+        all_submissions_retired = static_cast<bool>(waited);
     }
+
+    if (!all_submissions_retired && !pending_submissions_.empty()) {
+        // A destructor cannot report a timeout. Do not free GPU-visible
+        // allocations whose retirement could not be confirmed. Move the
+        // retained leases into intentionally process-lifetime storage; KGSL
+        // will reclaim the underlying handles when the process exits.
+        auto* const quarantine =
+            new (std::nothrow) std::vector<PendingSubmission>(
+                std::move(pending_submissions_));
+        if (quarantine == nullptr) {
+            // Best-effort fallback: leak each lease independently rather
+            // than letting the vector destructor release live GPU memory.
+            for (PendingSubmission& submission : pending_submissions_) {
+                for (std::shared_ptr<void>& resource : submission.resources) {
+                    auto* const retained =
+                        new (std::nothrow) std::shared_ptr<void>(
+                            std::move(resource));
+                    (void)retained;
+                }
+            }
+        }
+        // The quarantine is deliberately not deleted: a failed GPU wait
+        // leaves ownership uncertain until the process is torn down by OS.
+        (void)quarantine;
+    }
+
     KgslDrawContextDestroy request{id_};
     (void)::ioctl(descriptor_, kIoctlDrawContextDestroy, &request);
     (void)::close(descriptor_);
