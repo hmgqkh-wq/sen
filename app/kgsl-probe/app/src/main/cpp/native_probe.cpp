@@ -3,10 +3,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
+#include <span>
+#include <array>
 
 #include "rift/platform/kgsl_probe.hpp"
 #include "rift/platform/kgsl_memory.hpp"
 #include "rift/platform/kgsl_context.hpp"
+#include "rift/platform/adreno_pm4.hpp"
 
 namespace {
 
@@ -79,12 +83,61 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
             ? runtime_context.create(runtime_device, runtime_context_options)
             : rift::platform::KgslContextResult{
                   rift::platform::KgslContextStatus::device_not_open, 0};
-    const rift::platform::KgslContextResult runtime_context_destroy =
-        runtime_context_create ? runtime_context.destroy()
-                               : rift::platform::KgslContextResult{
-                                     rift::platform::KgslContextStatus::not_created, 0};
 
-    char report[4096]{};
+    // First direct command-processor exercise: one Type-7 CP_NOP packet.
+    // It changes no GPU state or memory. A timestamp wait checks that KGSL
+    // accepted and retired this RIFT-owned indirect buffer. This is not a
+    // shader, draw, compute, or rendering workload.
+    std::array<std::uint32_t, 2U> nop_packet{};
+    std::size_t nop_packet_dwords = 0U;
+    const bool nop_packet_built =
+        rift::platform::emit_adreno_type7_cp_nop(nop_packet, nop_packet_dwords);
+    rift::platform::KgslBuffer runtime_command_buffer;
+    rift::platform::KgslMemoryResult runtime_command_alloc{};
+    bool runtime_command_mapped = false;
+    bool runtime_nop_submit_attempted = false;
+    bool runtime_nop_timestamp_retired = false;
+    rift::platform::KgslSubmissionResult runtime_nop_submit{};
+    rift::platform::KgslContextResult runtime_nop_wait{};
+    if (runtime_context_create && nop_packet_built) {
+        runtime_command_alloc = runtime_device.allocate_buffer(
+            4096U, runtime_command_buffer, true,
+            rift::platform::KgslMemoryUsage::command);
+        if (runtime_command_alloc) {
+            runtime_command_mapped = runtime_command_buffer.is_cpu_mapped() &&
+                runtime_command_buffer.mapped_bytes().size() >=
+                    nop_packet_dwords * sizeof(std::uint32_t);
+            if (runtime_command_mapped) {
+                std::memcpy(
+                    runtime_command_buffer.mapped_bytes().data(),
+                    nop_packet.data(),
+                    nop_packet_dwords * sizeof(std::uint32_t));
+                const rift::platform::KgslIndirectBuffer indirect{
+                    &runtime_command_buffer, 0U,
+                    nop_packet_dwords * sizeof(std::uint32_t)};
+                runtime_nop_submit_attempted = true;
+                runtime_nop_submit = runtime_context.submit(
+                    std::span<const rift::platform::KgslIndirectBuffer>{
+                        &indirect, 1U},
+                    std::span<const rift::platform::KgslBuffer* const>{});
+                if (runtime_nop_submit) {
+                    runtime_nop_wait = runtime_context.wait_timestamp(
+                        runtime_nop_submit.timestamp, 5000U);
+                    runtime_nop_timestamp_retired =
+                        static_cast<bool>(runtime_nop_wait);
+                }
+            }
+        }
+    }
+
+    const rift::platform::KgslContextResult runtime_context_destroy =
+        runtime_context_create
+            ? ((runtime_nop_submit && !runtime_nop_timestamp_retired)
+                ? runtime_nop_wait : runtime_context.destroy())
+            : rift::platform::KgslContextResult{
+                  rift::platform::KgslContextStatus::not_created, 0};
+
+    char report[6144]{};
     const int written = std::snprintf(
         report, sizeof(report),
         "{\"schema\":\"rift-kgsl-feasibility-v4\","
@@ -154,7 +207,7 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
             "\"free_errno\":%d,"
             "\"lifecycle_complete\":%s"
         "},"
-        "\"gpu_commands_submitted\":false,"
+        "\"gpu_workload_submitted\":false,"
         "\"legacy_probe_memory_mapped_or_written\":false,"
         "\"direct_kgsl_runtime\":{"
             "\"device_opened\":%s,"
@@ -172,7 +225,18 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
             "\"context_create_errno\":%d,"
             "\"context_destroyed\":%s,"
             "\"context_destroy_errno\":%d,"
-            "\"commands_submitted\":false"
+            "\"nop_packet_built\":%s,"
+            "\"command_buffer_allocated\":%s,"
+            "\"command_buffer_mapped\":%s,"
+            "\"nop_submit_attempted\":%s,"
+            "\"nop_submit_succeeded\":%s,"
+            "\"nop_submit_status\":%u,"
+            "\"nop_submit_errno\":%d,"
+            "\"nop_timestamp\":%u,"
+            "\"nop_submit_mechanism\":%u,"
+            "\"nop_timestamp_retired\":%s,"
+            "\"nop_wait_errno\":%d,"
+            "\"shader_or_draw_submitted\":false"
         "},"
         "\"vulkan_instance_created\":false,"
         "\"vulkan_device_created\":false}",
@@ -248,7 +312,18 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
         json_bool(static_cast<bool>(runtime_context_create)),
         runtime_context_create.system_error,
         json_bool(static_cast<bool>(runtime_context_destroy)),
-        runtime_context_destroy.system_error);
+        runtime_context_destroy.system_error,
+        json_bool(nop_packet_built),
+        json_bool(static_cast<bool>(runtime_command_alloc)),
+        json_bool(runtime_command_mapped),
+        json_bool(runtime_nop_submit_attempted),
+        json_bool(static_cast<bool>(runtime_nop_submit)),
+        static_cast<unsigned int>(runtime_nop_submit.status),
+        runtime_nop_submit.system_error,
+        static_cast<unsigned int>(runtime_nop_submit.timestamp),
+        static_cast<unsigned int>(runtime_nop_submit.mechanism),
+        json_bool(runtime_nop_timestamp_retired),
+        runtime_nop_wait.system_error);
 
     if (written < 0 || static_cast<std::size_t>(written) >= sizeof(report)) {
         return env->NewStringUTF(
