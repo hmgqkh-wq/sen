@@ -56,12 +56,7 @@ public final class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView explanation = new TextView(this);
-        explanation.setText(
-                "مجموعه‌ای از آزمون‌های مستقل: چرخهٔ منابع KGSL؛ اجرای Compute و زمان‌سنجی GPU در Vulkan؛ "
-                + "کامپایل Shaderهای RIFT، سنجش موازی ALU و آزمون واقعی packed unsigned 4x8-bit dot product با ۴۰۹۶ invocation؛ همراه با کشف extensionهای Vulkan، قابلیت‌های Subgroup و Integer Dot Product و کنترل خواندن/نوشتن StorageBuffer در دو بافر مستقل. نتایج محاسباتی با Oracle پردازنده تطبیق داده می‌شوند.\n"
-                + "آزمون KGSL در صورت تطبیق شناسهٔ تراشه با Adreno 840 توالی CP_NOP، CP_MEM_WRITE و CP_WAIT_MEM_WRITES را به بافر متعلق به RIFT ارسال می‌کند؛ پس از بازنشستگی timestamp و invalidate حافظه، مقدار نوشته‌شده را از CPU می‌خواند. این آزمون مسیر command processor و حافظه را می‌سنجد، نه اجرای Shader، Draw یا Compute.\n"
-                + "در صورت پشتیبانی درایور، نمایش‌های داخلی کامپایل Shader نیز از KHR pipeline executable properties استخراج و با سقف مشخص به‌صورت Base64 در گزارش قرار می‌گیرند؛ این فقط مرجع آفلاین تحلیل Backend است و وابستگی Runtime نهایی RIFT نیست.\n"
-                + "بنچمارک‌ها مسیر Compute را می‌سنجند، نه FPS بازی یا پهنای‌باند خالص حافظه. فقط از بافرهای متعلق به برنامه استفاده می‌شود. در صورت cleanup_deferred=true برنامه را ببند و دوباره باز کن.");
+        explanation.setText("مجموعهٔ آزمون‌های GPU؛ نتایج هر آزمون در پایین صفحه ثبت می‌شود.");
         explanation.setTextSize(13.0f);
         explanation.setPadding(0, pad / 3, 0, pad / 2);
         content.addView(explanation);
@@ -127,7 +122,8 @@ public final class MainActivity extends Activity {
         reportScroll.setMinimumHeight((int) (120.0f * getResources().getDisplayMetrics().density));
         reportScroll.addView(reportView);
         content.addView(reportScroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                (int) (260.0f * getResources().getDisplayMetrics().density)));
 
         kgslButton.setOnClickListener(view -> runProbe(0));
         vulkanButton.setOnClickListener(view -> runProbe(1));
@@ -156,7 +152,13 @@ public final class MainActivity extends Activity {
             startActivity(Intent.createChooser(intent, "اشتراک گزارش RIFT"));
         });
 
-        setContentView(content);
+        ScrollView pageScroll = new ScrollView(this);
+        pageScroll.setFillViewport(true);
+        pageScroll.setVerticalScrollBarEnabled(true);
+        pageScroll.setScrollbarFadingEnabled(false);
+        pageScroll.addView(content, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        setContentView(pageScroll);
         updateButtons();
     }
 
