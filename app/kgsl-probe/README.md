@@ -123,9 +123,13 @@ When available, the app builds a separate capture-only duplicate of the
 benchmark compute pipeline with executable-statistics and internal-
 representations capture flags. It queries executable names, descriptions,
 shader-stage masks, subgroup sizes, supported statistics, and internal
-representation metadata. Text representations are returned as bounded
-previews (up to 8 KiB); individual representation capture is capped at
-512 KiB. Binary representation payloads are not included in the JSON report.
+representation metadata. Text representations are returned as bounded previews (up to 8 KiB). Total
+capture is capped at 512 KiB and Base64 export at 256 KiB; retrieved text and
+binary payloads are included in the JSON report with explicit exported-byte
+and truncation fields. The offline tool
+`tools/extract_pipeline_representations.py` can write these opaque payloads to
+files and produce a provenance manifest. It does not identify a payload as
+native Adreno ISA and its outputs are not runtime inputs.
 
 The diagnostic pipeline is never submitted and never used for GPU timing. The
 original pipeline remains the only pipeline in the benchmark command buffer.

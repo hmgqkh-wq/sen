@@ -19,6 +19,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Test offline pipeline representation extractor
+        run: python3 tests/test_extract_pipeline_representations.py
       - name: Install build tools
         run: sudo apt-get update && sudo apt-get install -y clang libclang-rt-18-dev cmake ninja-build
       - name: Configure with sanitizers
