@@ -14,12 +14,13 @@ RIFT با هدف ساخت یک پیاده‌سازی مستقل Vulkan برای 
 - [x] SPIRV-Tools و SPIRV-Headers با commitهای دقیق برای Host و Android اضافه شدند.
 - [x] اعتبارسنجی SPIR-V با قواعد Vulkan 1.4 و reflection برای capability، entry point و workgroup size.
 - [x] دو مسیر مستقل SPIR-V lowering: مسیر خطی تک-basic-block و مسیر CFG برای branch/selection/loop/switch/phi در scalar subset.
-- [x] SPIR-V emitter برای بازتولید ماژول Vulkan 1.4 از GraphFunction و اعتبارسنجی مجدد خروجی.
+- [x] دو مسیر SPIR-V emission: ماژول کمکی برای round-trip و wrapper اجرایی Vulkan 1.1 که تابع u32 در GraphFunction را با OpFunctionCall اجرا و خروجی را در StorageBuffer می‌نویسد؛ اعتبارسنجی SPIR-V و تست میزبان دارد.
 - [x] CFG verifier با reachability، dominance و بررسی edge-useهای phi؛ CFG DCE با حفظ signature و fail-atomic.
 - [x] ساخت کتابخانه‌های استاتیک ARM64 برای Android از طریق NDK.
 - [x] APK امکان‌سنجی KGSL v3: خواندن DEVICE_INFO، ساخت/حذف context و تخصیص/آزادسازی حافظه؛ روی OnePlus 15 تأیید شد.
 - [x] APK اجرای Compute در Vulkan: ساخت Instance/Device/Pipeline، ارسال فرمان و readback صحیح 0xA840؛ روی Adreno 840 تأیید شد.
 - [x] نسخهٔ 0.5: batch محدود ۶۴ dispatch و timestamp query سخت‌افزاری در صورت پشتیبانی صف.
+- [x] مسیر آزمایشی v0.6: ساخت GraphFunction، اجرای CFG optimizer، تولید SPIR-V اجرایی و اتصال آن به Vulkan Compute؛ تست میزبان موفق، تأیید واقعی روی گوشی هنوز در انتظار است.
 - [ ] بنچمارک‌های مستقل ALU، حافظه و الگوهای دسترسی همراه با کنترل صحت و تکرارپذیری.
 - [ ] lowering برای vector/pointer، memory effects، function calls و control flowهای پیچیده‌تر؛ نیازمند گسترش semantics و IR.
 - [ ] Vulkan Frontend/ICD، runtime و backend تولید کد اختصاصی A840؛ هنوز پیاده‌سازی نشده‌اند.
@@ -28,7 +29,7 @@ RIFT با هدف ساخت یک پیاده‌سازی مستقل Vulkan برای 
 
 - include/rift و src: هستهٔ C++20 مستقل.
 - include/rift/spirv و src/spirv: اعتبارسنجی، reflection و lowering محدود SPIR-V.
-- app/kgsl-probe: اپ Android/ARM64 برای query فقط‌خواندنی DEVICE_INFO؛ بدون تخصیص حافظه، فرمان GPU یا Vulkan Device.
+- app/kgsl-probe: اپ Android/ARM64 برای آزمون KGSL، اجرای Vulkan Compute، timestamp query و اجرای Shader تولیدشده از IR خود RIFT.
 - tests/fuzz-corpus: پنج seed معتبر برای scalar integer، scalar binary32، CFG diamond، CFG loop و CFG switch؛ Fuzzer مسیر validator، lowering خطی/گرافی، optimize_cfg و emitter را هدف می‌گیرد.
 - tests: تست‌های IR، optimizer، SPIR-V، lowering، SPSC و امکان‌سنجی پلتفرم.
 - docs: معماری، محدودیت‌های Android و معیارهای پذیرش.
