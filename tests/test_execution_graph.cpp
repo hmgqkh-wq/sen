@@ -164,7 +164,7 @@ RIFT_TEST(test_execution_graph_matches_randomized_hazard_oracle) {
     std::uniform_int_distribution<unsigned int> offset_dist(0U, 63U);
     std::uniform_int_distribution<unsigned int> size_dist(1U, 16U);
     std::uniform_int_distribution<unsigned int> mode_dist(1U, 3U);
-    std::uniform_int_distribution<unsigned int> domain_dist(1U, 4U);
+    std::uniform_int_distribution<unsigned int> domain_dist(1U, 3U);
 
     const auto mode_reads = [](const ResourceAccessMode mode) {
         return mode == ResourceAccessMode::read ||

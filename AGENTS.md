@@ -85,7 +85,7 @@ When reporting completion, include the commit, CI run, artifact identity, valida
 
 ## Explicit non-goal: guest CPU translation
 
-Do not implement, prototype, or propose an RIFT x86/x86-64/ARM guest CPU translator or a parallel replacement for FEX, Box64, Cross86, or a host's native CPU translation. The RIFT CPU backend is only for RIFT-owned compiler/runtime/scheduler/cache/validation work. Existing host CPU execution remains untouched. Keep engineering effort on the independent graphics compiler, Vulkan execution layer/ICD, Adreno backend, resource graph, and optional auxiliary accelerator providers.
+Do not implement, prototype, or propose an RIFT x86/x86-64/ARM guest CPU translator or a parallel replacement for FEX, Box64, Cross86, or a host's native CPU translation. The RIFT CPU backend is only for RIFT-owned compiler/runtime/scheduler/cache/validation work. Existing host CPU execution remains untouched. Keep engineering effort on the independent graphics compiler, Vulkan ICD, Adreno backend, host-consumable resource graph and platform-specific packaging.
 
 
 ## Host-consumable output is a hard acceptance gate
