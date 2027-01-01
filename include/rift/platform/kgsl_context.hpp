@@ -1,10 +1,44 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+#include <span>
 
 namespace rift::platform {
 
 class KgslDevice;
+class KgslBuffer;
+
+struct KgslIndirectBuffer final {
+    const KgslBuffer* buffer{nullptr};
+    std::size_t offset_bytes{0U};
+    std::size_t size_bytes{0U};
+};
+
+enum class KgslSubmissionStatus : std::uint8_t {
+    success,
+    unsupported_platform,
+    context_not_created,
+    wrong_device,
+    invalid_argument,
+    unsupported_ioctl,
+    system_error
+};
+
+struct KgslSubmissionResult final {
+    KgslSubmissionStatus status{KgslSubmissionStatus::unsupported_platform};
+    int system_error{0};
+    std::uint32_t timestamp{0U};
+
+    [[nodiscard]] explicit operator bool() const noexcept {
+        return status == KgslSubmissionStatus::success;
+    }
+};
+
+[[nodiscard]] bool valid_kgsl_command_range(
+    std::size_t allocation_size,
+    std::size_t offset_bytes,
+    std::size_t size_bytes) noexcept;
 
 enum class KgslContextStatus : std::uint8_t {
     success,
@@ -60,6 +94,14 @@ public:
         std::uint32_t timestamp,
         std::uint32_t timeout_ms) noexcept;
 
+    // Submit already-built indirect command buffers through KGSL_GPU_COMMAND.
+    // Every allocation referenced by the command stream must be supplied in
+    // memory_objects. Call sync_to_gpu for CPU-written data before submission,
+    // and retain every buffer until the returned timestamp has retired.
+    [[nodiscard]] KgslSubmissionResult submit(
+        std::span<const KgslIndirectBuffer> command_buffers,
+        std::span<const KgslBuffer* const> memory_objects);
+
     // Explicit destruction reports ioctl errors and keeps ownership on error.
     [[nodiscard]] KgslContextResult destroy() noexcept;
 
@@ -67,6 +109,7 @@ private:
     void release_noexcept() noexcept;
 
     int descriptor_{-1};
+    std::uint64_t owner_token_{0U};
     std::uint32_t id_{0U};
     std::uint32_t flags_{0U};
 };
