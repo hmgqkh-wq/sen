@@ -955,3 +955,62 @@ RIFT_TEST(test_cfg_global_value_numbering_merges_dominated_literal_constants) {
     RIFT_CHECK(optimized_child.instructions[1U].src2 == 5U);
     RIFT_CHECK(verify_cfg(function).empty());
 }
+
+
+RIFT_TEST(test_cfg_optimizer_folds_constant_phi_nodes) {
+    using namespace rift::ir;
+
+    const auto make_function = [](const std::uint32_t right_value) {
+        BasicBlock entry{
+            1U, {},
+            {{1U, Opcode::parameter_bool, kInvalidValue, kInvalidValue, 0U},
+             {2U, Opcode::constant_u32, kInvalidValue, kInvalidValue, 19U},
+             {3U, Opcode::constant_u32, kInvalidValue, kInvalidValue, right_value}},
+            {TerminatorKind::conditional_branch, kInvalidBlock, 10U, 20U, 1U},
+            30U, kInvalidBlock};
+        BasicBlock left{
+            10U, {}, {},
+            {TerminatorKind::branch, 30U},
+            kInvalidBlock, kInvalidBlock};
+        BasicBlock right{
+            20U, {}, {},
+            {TerminatorKind::branch, 30U},
+            kInvalidBlock, kInvalidBlock};
+        BasicBlock join{
+            30U,
+            {{4U, ValueType::u32, {{10U, 2U}, {20U, 3U}}}},
+            {},
+            {TerminatorKind::return_value, kInvalidBlock, kInvalidBlock,
+             kInvalidBlock, kInvalidValue, 4U},
+            kInvalidBlock, kInvalidBlock};
+        return GraphFunction{
+            "constant_phi", {ValueType::boolean}, false, ValueType::u32,
+            {std::move(entry), std::move(left), std::move(right), std::move(join)}};
+    };
+
+    GraphFunction equivalent = make_function(19U);
+    RIFT_CHECK(verify_cfg(equivalent).empty());
+    CfgOptimizationStats equivalent_stats;
+    std::vector<CfgDiagnostic> diagnostics;
+    RIFT_CHECK(optimize_cfg(equivalent, equivalent_stats, diagnostics));
+    RIFT_CHECK(diagnostics.empty());
+    RIFT_CHECK(equivalent_stats.phis_folded == 1U);
+    RIFT_CHECK(equivalent_stats.common_subexpressions_removed == 2U);
+    RIFT_CHECK(equivalent_stats.instructions_removed == 2U);
+    RIFT_CHECK(equivalent.blocks[3U].phis.empty());
+    RIFT_CHECK(equivalent.blocks[3U].instructions.empty());
+    RIFT_CHECK(equivalent.blocks[3U].terminator.return_value == 2U);
+    RIFT_CHECK(verify_cfg(equivalent).empty());
+
+    GraphFunction distinct = make_function(27U);
+    RIFT_CHECK(verify_cfg(distinct).empty());
+    CfgOptimizationStats distinct_stats;
+    diagnostics.clear();
+    RIFT_CHECK(optimize_cfg(distinct, distinct_stats, diagnostics));
+    RIFT_CHECK(diagnostics.empty());
+    RIFT_CHECK(distinct_stats.phis_folded == 0U);
+    RIFT_CHECK(distinct.blocks[3U].phis.size() == 1U);
+    RIFT_CHECK(distinct.blocks[3U].phis[0U].incoming[0U].value == 2U);
+    RIFT_CHECK(distinct.blocks[3U].phis[0U].incoming[1U].value == 3U);
+    RIFT_CHECK(verify_cfg(distinct).empty());
+}
