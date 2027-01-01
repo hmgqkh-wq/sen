@@ -267,7 +267,9 @@ RIFT_TEST(test_execution_graph_matches_randomized_hazard_oracle) {
                         if (mode_writes(earlier.mode) && mode_writes(later.mode))
                             expected_reasons |= dependency_write_after_write;
 
-                        if (earlier.domain != later.domain) {
+                        const bool has_write =
+                            mode_writes(earlier.mode) || mode_writes(later.mode);
+                        if (has_write && earlier.domain != later.domain) {
                             expected_reasons |= dependency_cross_domain_visibility;
                             // Every test resource uses mirrored backing.
                             expected_transfer = true;
