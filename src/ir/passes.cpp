@@ -22,7 +22,7 @@ struct KeyHash {
 bool u32bin(Opcode o) noexcept {
  return o==Opcode::add_u32||o==Opcode::subtract_u32||o==Opcode::multiply_u32||
         o==Opcode::xor_u32||o==Opcode::and_u32||o==Opcode::or_u32||
-        o==Opcode::dot_u8x4_unsigned;
+        o==Opcode::dot_u8x4_unsigned||o==Opcode::dot_u8x4_unsigned_scalar;
 }
 bool boolbin(Opcode o) noexcept {return o==Opcode::logical_and||o==Opcode::logical_or;}
 bool f32bin(Opcode o) noexcept {return o==Opcode::add_f32||o==Opcode::subtract_f32||o==Opcode::multiply_f32;}
@@ -30,6 +30,7 @@ bool cse_eligible(Opcode o) noexcept {return !f32bin(o)&&o!=Opcode::negate_f32;}
 bool commutative(Opcode o) noexcept {
  return o==Opcode::add_u32||o==Opcode::multiply_u32||o==Opcode::xor_u32||
         o==Opcode::and_u32||o==Opcode::or_u32||o==Opcode::dot_u8x4_unsigned||
+        o==Opcode::dot_u8x4_unsigned_scalar||
         o==Opcode::equal_u32||
         o==Opcode::logical_and||o==Opcode::logical_or;
 }
@@ -49,7 +50,7 @@ bool known(Opcode o) noexcept {
  case Opcode::constant_u32:case Opcode::constant_bool:
  case Opcode::add_u32:case Opcode::subtract_u32:case Opcode::multiply_u32:
  case Opcode::xor_u32:case Opcode::and_u32:case Opcode::or_u32:
- case Opcode::dot_u8x4_unsigned:
+ case Opcode::dot_u8x4_unsigned:case Opcode::dot_u8x4_unsigned_scalar:
  case Opcode::equal_u32:case Opcode::unsigned_less_than_u32:
  case Opcode::logical_not:case Opcode::logical_and:case Opcode::logical_or:
  case Opcode::select_u32:case Opcode::parameter_f32:
@@ -86,7 +87,7 @@ bool eval(const Instruction& i,const std::unordered_map<ValueId,Constant>& cs,Co
  case Opcode::xor_u32:out={ValueType::u32,a->bits^b->bits};return true;
  case Opcode::and_u32:out={ValueType::u32,a->bits&b->bits};return true;
  case Opcode::or_u32:out={ValueType::u32,a->bits|b->bits};return true;
- case Opcode::dot_u8x4_unsigned:{
+ case Opcode::dot_u8x4_unsigned:case Opcode::dot_u8x4_unsigned_scalar:{
   const std::uint32_t x0=(a->bits&0xffU)*(b->bits&0xffU);
   const std::uint32_t x1=((a->bits>>8U)&0xffU)*((b->bits>>8U)&0xffU);
   const std::uint32_t x2=((a->bits>>16U)&0xffU)*((b->bits>>16U)&0xffU);
@@ -133,7 +134,7 @@ bool simplify(const Instruction& i,const std::unordered_map<ValueId,Constant>& c
   if(b&&b->bits==0U)return to_alias(i.src0);if(a&&a->bits==0U)return to_alias(i.src1);
   if((a&&a->bits==UINT32_MAX)||(b&&b->bits==UINT32_MAX))return u32(UINT32_MAX);
   if(i.src0==i.src1)return to_alias(i.src0);break;
- case Opcode::dot_u8x4_unsigned:break;
+ case Opcode::dot_u8x4_unsigned:case Opcode::dot_u8x4_unsigned_scalar:break;
  case Opcode::equal_u32:if(i.src0==i.src1)return boolean(true);break;
  case Opcode::unsigned_less_than_u32:if(i.src0==i.src1)return boolean(false);break;
  case Opcode::logical_and:
@@ -248,7 +249,7 @@ std::vector<Diagnostic> verify(const Function& f) {
    result=ValueType::boolean;break;
   case Opcode::add_u32:case Opcode::subtract_u32:case Opcode::multiply_u32:
   case Opcode::xor_u32:case Opcode::and_u32:case Opcode::or_u32:
-  case Opcode::dot_u8x4_unsigned:
+  case Opcode::dot_u8x4_unsigned:case Opcode::dot_u8x4_unsigned_scalar:
    operand(i.src0,ValueType::u32,"src0");operand(i.src1,ValueType::u32,"src1");unused(i.src2,"src2");break;
   case Opcode::equal_u32:case Opcode::unsigned_less_than_u32:
    operand(i.src0,ValueType::u32,"src0");operand(i.src1,ValueType::u32,"src1");
