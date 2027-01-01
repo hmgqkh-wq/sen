@@ -61,6 +61,7 @@ void test_cfg_dce_preserves_signature_and_rejects_invalid_input_atomically();
 void test_cfg_global_value_numbering_respects_dominance();
 void test_cfg_global_value_numbering_handles_loop_and_switch_edges();
 void test_cfg_global_value_numbering_merges_dominated_literal_constants();
+void test_cfg_optimizer_folds_constant_phi_nodes();
 
 
 void test_spirv_cfg_lowers_diamond_and_typed_phi();
@@ -114,6 +115,7 @@ int main() {
  RIFT_RUN(test_cfg_global_value_numbering_respects_dominance);
  RIFT_RUN(test_cfg_global_value_numbering_handles_loop_and_switch_edges);
  RIFT_RUN(test_cfg_global_value_numbering_merges_dominated_literal_constants);
+ RIFT_RUN(test_cfg_optimizer_folds_constant_phi_nodes);
  RIFT_RUN(test_ir_accepts_valid_ssa);
  RIFT_RUN(test_ir_rejects_use_before_definition);
  RIFT_RUN(test_ir_rejects_duplicate_definition);
