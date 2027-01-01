@@ -30,6 +30,6 @@ PACKAGE="${OUT}/RIFT-A840-Peanuts-Android-ARM64-v0.2.0.zip"
 rm -f "${PACKAGE}"
 (cd "${WORK}" && zip -q -X "${PACKAGE}" meta.json vulkan.rift.so libc++_shared.so)
 unzip -t "${PACKAGE}" >/dev/null
-unzip -Z1 "${PACKAGE}" | sort | diff -u <(printf 'libc++_shared.so\nvulkan.rift.so\nmeta.json\n') -
+unzip -Z1 "${PACKAGE}" | sort | diff -u <(printf 'libc++_shared.so\nmeta.json\nvulkan.rift.so\n') -
 printf '%s\n' "${PACKAGE}"
 sha256sum "${PACKAGE}"
