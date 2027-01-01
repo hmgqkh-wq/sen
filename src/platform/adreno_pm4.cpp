@@ -102,4 +102,28 @@ bool emit_adreno_type7_cp_nop(
     return true;
 }
 
+bool emit_adreno_type7_cp_mem_write(
+    const std::span<std::uint32_t> destination,
+    std::size_t& written_dwords,
+    const std::uint64_t gpu_address,
+    const std::uint32_t value) noexcept {
+    written_dwords = 0U;
+    if (destination.size() < 4U || gpu_address == 0U ||
+        (gpu_address & 0x3U) != 0U) {
+        return false;
+    }
+
+    std::uint32_t header = 0U;
+    if (!make_adreno_type7_header(kAdrenoCpMemWriteOpcode, 3U, header)) {
+        return false;
+    }
+
+    destination[0] = header;
+    destination[1] = static_cast<std::uint32_t>(gpu_address & 0xFFFFFFFFU);
+    destination[2] = static_cast<std::uint32_t>(gpu_address >> 32U);
+    destination[3] = value;
+    written_dwords = 4U;
+    return true;
+}
+
 } // namespace rift::platform
