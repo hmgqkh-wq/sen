@@ -59,7 +59,7 @@ public final class MainActivity extends Activity {
         explanation.setText(
                 "مجموعه‌ای از آزمون‌های مستقل: چرخهٔ منابع KGSL؛ اجرای Compute و زمان‌سنجی GPU در Vulkan؛ "
                 + "کامپایل Shaderهای RIFT، سنجش موازی ALU و آزمون واقعی packed unsigned 4x8-bit dot product با ۴۰۹۶ invocation؛ همراه با کشف extensionهای Vulkan، قابلیت‌های Subgroup و Integer Dot Product و کنترل خواندن/نوشتن StorageBuffer در دو بافر مستقل. نتایج محاسباتی با Oracle پردازنده تطبیق داده می‌شوند.\n"
-                + "آزمون KGSL در صورت تطبیق شناسهٔ تراشه با Adreno 840 یک بستهٔ بی‌اثر CP_NOP را ارسال و بازنشستگی timestamp آن را بررسی می‌کند؛ از این مسیر Shader، Draw یا Compute اجرا نمی‌شود.\n"
+                + "آزمون KGSL در صورت تطبیق شناسهٔ تراشه با Adreno 840 یک CP_NOP و سپس CP_MEM_WRITE را به بافر متعلق به RIFT ارسال می‌کند؛ بعد از بازنشستگی timestamp مقدار نوشته‌شده را از CPU می‌خواند. این آزمون مسیر command processor و حافظه را می‌سنجد، نه اجرای Shader، Draw یا Compute.\n"
                 + "در صورت پشتیبانی درایور، نمایش‌های داخلی کامپایل Shader نیز از KHR pipeline executable properties استخراج و با سقف مشخص به‌صورت Base64 در گزارش قرار می‌گیرند؛ این فقط مرجع آفلاین تحلیل Backend است و وابستگی Runtime نهایی RIFT نیست.\n"
                 + "بنچمارک‌ها مسیر Compute را می‌سنجند، نه FPS بازی یا پهنای‌باند خالص حافظه. فقط از بافرهای متعلق به برنامه استفاده می‌شود. در صورت cleanup_deferred=true برنامه را ببند و دوباره باز کن.");
         explanation.setTextSize(13.0f);
@@ -67,7 +67,7 @@ public final class MainActivity extends Activity {
         content.addView(explanation);
 
         kgslButton = new Button(this);
-        kgslButton.setText("آزمون منابع KGSL + ارسال CP_NOP برای Adreno 840");
+        kgslButton.setText("آزمون KGSL: CP_NOP + نوشتن GPU در بافر");
         content.addView(kgslButton);
 
         vulkanButton = new Button(this);
