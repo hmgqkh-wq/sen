@@ -646,3 +646,79 @@ RIFT_TEST(test_spirv_cfg_rejects_unknown_function_name) {
     RIFT_CHECK(!lowered.diagnostics.empty());
     RIFT_CHECK(lowered.function.blocks.empty());
 }
+
+RIFT_TEST(test_spirv_cfg_emits_executable_vulkan11_compute_wrapper) {
+    using rift::ir::BasicBlock;
+    using rift::ir::GraphFunction;
+    using rift::ir::Instruction;
+    using rift::ir::Opcode;
+    using rift::ir::Terminator;
+    using rift::ir::TerminatorKind;
+    using rift::ir::ValueType;
+
+    GraphFunction function;
+    function.name = "multiply_add";
+    function.parameters = {ValueType::u32};
+    function.return_type = ValueType::u32;
+
+    BasicBlock block;
+    block.id = 1U;
+    block.instructions.emplace_back(
+        1U, Opcode::parameter_u32, rift::ir::kInvalidValue,
+        rift::ir::kInvalidValue, 0U);
+    block.instructions.emplace_back(
+        2U, Opcode::constant_u32, rift::ir::kInvalidValue,
+        rift::ir::kInvalidValue, 3U);
+    block.instructions.emplace_back(
+        3U, Opcode::constant_u32, rift::ir::kInvalidValue,
+        rift::ir::kInvalidValue, 5U);
+    block.instructions.emplace_back(4U, Opcode::multiply_u32, 1U, 2U, 0U);
+    block.instructions.emplace_back(5U, Opcode::add_u32, 4U, 3U, 0U);
+    block.terminator = Terminator{
+        TerminatorKind::return_value,
+        rift::ir::kInvalidBlock, rift::ir::kInvalidBlock,
+        rift::ir::kInvalidBlock, rift::ir::kInvalidValue, 5U};
+    function.blocks.push_back(block);
+
+    RIFT_CHECK(rift::ir::verify_cfg(function).empty());
+    rift::ir::CfgOptimizationStats optimization_stats;
+    std::vector<rift::ir::CfgDiagnostic> optimization_diagnostics;
+    RIFT_CHECK(rift::ir::optimize_cfg(
+        function, optimization_stats, optimization_diagnostics));
+    RIFT_CHECK(optimization_diagnostics.empty());
+
+    const auto emitted =
+        rift::spirv::emit_cfg_compute_module(function, 17U);
+    if (!emitted.success) {
+        for (const std::string& diagnostic : emitted.diagnostics) {
+            std::cerr << "executable CFG emission diagnostic: "
+                      << diagnostic << '\n';
+        }
+    }
+    RIFT_CHECK(emitted.success);
+    RIFT_CHECK(!emitted.words.empty());
+    RIFT_CHECK(emitted.words[1U] == 0x00010300U);
+
+    spvtools::SpirvTools vulkan11(SPV_ENV_VULKAN_1_1);
+    RIFT_CHECK(vulkan11.Validate(emitted.words.data(), emitted.words.size()));
+
+    bool has_function_call = false;
+    bool has_storage_variable = false;
+    for (std::size_t offset = 5U; offset < emitted.words.size();) {
+        const std::uint32_t header = emitted.words[offset];
+        const std::size_t word_count = static_cast<std::size_t>(header >> 16U);
+        const auto opcode = static_cast<SpvOp>(header & 0xffffU);
+        if (opcode == SpvOpFunctionCall) has_function_call = true;
+        if (opcode == SpvOpVariable && word_count == 4U &&
+            emitted.words[offset + 3U] ==
+                static_cast<std::uint32_t>(SpvStorageClassStorageBuffer)) {
+            has_storage_variable = true;
+        }
+        RIFT_CHECK(word_count > 0U);
+        RIFT_CHECK(word_count <= emitted.words.size() - offset);
+        offset += word_count;
+    }
+    RIFT_CHECK(has_function_call);
+    RIFT_CHECK(has_storage_variable);
+}
+
