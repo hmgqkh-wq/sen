@@ -57,22 +57,10 @@ def extract_report(report_path: Path, output_dir: Path) -> dict[str, Any]:
     if not isinstance(report, (dict, list)):
         raise ValueError("the report root must be a JSON object or array")
 
-    if output_dir.exists():
-        if not output_dir.is_dir():
-            raise FileExistsError(f"output path is not a directory: {output_dir}")
-        if any(output_dir.iterdir()):
-            raise FileExistsError(
-                f"output directory is not empty; refusing to overwrite: {output_dir}"
-            )
-    else:
-        output_dir.mkdir(parents=True, exist_ok=False)
-
-    records: list[dict[str, Any]] = []
-    exported_total = 0
-
-    for source_index, (pointer, representation) in enumerate(
-        _walk_representations(report)
-    ):
+    # Validate and decode every payload before touching the destination. A
+    # malformed later record must not leave a partial extraction directory.
+    decoded_records: list[tuple[str, dict[str, Any], bytes]] = []
+    for pointer, representation in _walk_representations(report):
         encoded = representation.get("data_base64", "")
         if not representation.get("data_exported", False) or not encoded:
             continue
@@ -97,7 +85,21 @@ def extract_report(report_path: Path, output_dir: Path) -> dict[str, Any]:
                     f"exported byte count mismatch at JSON pointer {pointer or '/'}: "
                     f"declared {declared_bytes}, decoded {len(payload)}"
                 )
+        decoded_records.append((pointer, representation, payload))
 
+    if output_dir.exists():
+        if not output_dir.is_dir():
+            raise FileExistsError(f"output path is not a directory: {output_dir}")
+        if any(output_dir.iterdir()):
+            raise FileExistsError(
+                f"output directory is not empty; refusing to overwrite: {output_dir}"
+            )
+    else:
+        output_dir.mkdir(parents=True, exist_ok=False)
+
+    records: list[dict[str, Any]] = []
+    exported_total = 0
+    for pointer, representation, payload in decoded_records:
         is_text = representation.get("is_text") is True
         extension = ".txt" if is_text else ".bin"
         filename = f"representation_{len(records):04d}{extension}"

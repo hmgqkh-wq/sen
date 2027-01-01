@@ -133,6 +133,30 @@ class ExtractPipelineRepresentationsTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 extract_report(source, root / "out")
 
+    def test_validation_failure_does_not_leave_partial_output(self) -> None:
+        report = {
+            "representations": [
+                {
+                    "data_encoding": "base64",
+                    "data_base64": base64.b64encode(b"valid").decode("ascii"),
+                    "data_exported": True,
+                    "data_exported_bytes": 5,
+                },
+                {
+                    "data_encoding": "base64",
+                    "data_base64": "%%%",
+                    "data_exported": True,
+                },
+            ]
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = self._write_report(root, report)
+            output = root / "out"
+            with self.assertRaises(ValueError):
+                extract_report(source, output)
+            self.assertFalse(output.exists())
+
     def test_refuses_to_overwrite_nonempty_output_directory(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
