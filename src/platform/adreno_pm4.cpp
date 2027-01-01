@@ -577,7 +577,9 @@ bool make_adreno840_compute_program_image_plan(
     output.allocation_bytes = allocation_bytes;
     output.instruction_units = shader_load.num_units;
     output.packet_stream = stream;
-    return validate_adreno840_compute_program_image_plan(output, chip_id);
+    // Builder owns construction; the independent validator rebuilds this plan
+    // and compares it, so calling the validator here would recurse indefinitely.
+    return true;
 }
 
 bool validate_adreno840_compute_program_image_plan(
