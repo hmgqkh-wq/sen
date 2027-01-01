@@ -40,3 +40,25 @@ Vulkan device creation are explicitly reported as false.
 ## Vulkan Compute + GPU Timing Probe v0.5.0
 
 The probe performs one unmeasured warm-up dispatch followed by a bounded batch of 64 fixed dispatches writing only to its own 4-byte buffer. When the selected queue exposes timestamp support, a Vulkan timestamp query reports GPU elapsed ticks and nanoseconds around the batch. This validates dispatch timing instrumentation and dispatch-batch overhead only; it is not an ALU-throughput, memory-bandwidth, game-FPS, or Turnip-specific benchmark.
+
+
+## RIFT-generated serial integer-chain benchmark v0.8.0
+
+The compiler probe now generates a 192-operation dependent u32 chain in RIFT IR
+(64 groups of multiply, add, xor), optimizes it, and emits a Vulkan 1.1 compute
+shader. The shader reads its initial value (17) from the app-owned 4-byte
+StorageBuffer, evaluates the chain, and writes the result back to that buffer.
+This dynamic input prevents the driver from reducing the entire chain to a
+compile-time constant.
+
+One warm-up dispatch is followed by 64 timestamped dispatches. A dependency
+barrier between dispatches makes each invocation consume the preceding output.
+The CPU oracle independently calculates the final value across all 65
+dispatches; readback must match before the report is marked verified.
+
+The benchmark reports source-IR integer operation counts, timestamp duration,
+shader-input upload/flush status, and dispatch count. Its timestamp scope includes
+the 64 dispatches, storage-buffer read/write operations, and inter-dispatch
+barriers. It is a single-invocation serial dependency-chain latency microbenchmark,
+not parallel ALU throughput, memory bandwidth, game FPS, or a claim of Adreno
+native-code generation. Vulkan still executes SPIR-V through the system driver.
