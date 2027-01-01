@@ -79,6 +79,7 @@ struct State final {
     bool instance_created{false};
     bool physical_selected{false};
     bool compute_queue_found{false};
+    bool timestamp_compute_and_graphics{false};
     bool timestamps_supported{false};
     bool timestamp_query_pool_created{false};
     bool timestamp_result_available{false};
@@ -186,9 +187,10 @@ bool choose_compute_device(State& s) {
             s.queue_family = i;
             s.timestamp_valid_bits = families[i].timestampValidBits;
             s.timestamp_period_ns = properties.limits.timestampPeriod;
+            s.timestamp_compute_and_graphics =
+                properties.limits.timestampComputeAndGraphics == VK_TRUE;
             s.timestamps_supported =
                 s.timestamp_valid_bits > 0U &&
-                properties.limits.timestampComputeAndGraphics == VK_TRUE &&
                 std::isfinite(s.timestamp_period_ns) &&
                 s.timestamp_period_ns > 0.0F;
             s.physical_selected = true;
@@ -659,6 +661,7 @@ std::string make_report(const State& s) {
       << ",\"dispatch\":[1,1,1]}"
       << ",\"benchmark\":{\"dispatch_count\":" << kBenchmarkDispatchCount
       << ",\"timestamps_supported\":" << b(s.timestamps_supported)
+      << ",\"timestamp_compute_and_graphics\":" << b(s.timestamp_compute_and_graphics)
       << ",\"timestamp_valid_bits\":" << s.timestamp_valid_bits
       << ",\"timestamp_period_ns\":" << s.timestamp_period_ns
       << ",\"query_pool_created\":" << b(s.timestamp_query_pool_created)
