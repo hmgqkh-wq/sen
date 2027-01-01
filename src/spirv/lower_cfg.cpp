@@ -77,6 +77,7 @@ struct BufferPointerOrigin final {
     std::uint32_t array_stride_bytes{0U};
     std::uint32_t array_length{0U};
     bool descriptor_non_writable{false};
+    bool descriptor_non_readable{false};
 };
 
 std::uint64_t member_offset_key(
@@ -380,9 +381,6 @@ CfgLoweringResult lower_scalar_cfg_function(
                         fail("BuiltIn decoration is missing its enumerant");
                         return SPV_ERROR_INVALID_DATA;
                     }
-                    // Store the raw BuiltIn value in the dedicated field-less
-                    // map only when this target is later classified.
-                    target_decorations.array_stride = target_decorations.array_stride;
                     builtin_decorations.insert_or_assign(target, value);
                     break;
                 case SpvDecorationDescriptorSet:
@@ -604,6 +602,7 @@ CfgLoweringResult lower_scalar_cfg_function(
                         origin.storage_class = storage_class;
                         origin.current_type = pointee_type;
                         origin.descriptor_non_writable = decorations->second.non_writable;
+                        origin.descriptor_non_readable = decorations->second.non_readable;
                         buffer_pointer_origins.insert_or_assign(
                             instruction.result_id, origin);
                     }
@@ -835,10 +834,7 @@ CfgLoweringResult lower_scalar_cfg_function(
                      operand < static_cast<std::size_t>(instruction.num_operands);
                      ++operand) {
                     ValueId index_id = 0U;
-                    if (!read_id_operand(instruction, operand, index_id) ||
-                        !materialize(index_id) ||
-                        !lowered_type_is(index_id, ValueType::u32)) {
-                        fail("buffer access-chain index must be a scalar u32 value");
+                    if (!read_id_operand(instruction, operand, index_id)) {
                         return SPV_ERROR_INVALID_DATA;
                     }
 
@@ -908,8 +904,9 @@ CfgLoweringResult lower_scalar_cfg_function(
                             }
                             origin.base_offset_bytes += element_offset;
                         } else {
-                            if (!lowered_types.contains(index_id)) {
-                                fail("dynamic buffer array index is not available in scalar SSA");
+                            if (!materialize(index_id) ||
+                                !lowered_type_is(index_id, ValueType::u32)) {
+                                fail("dynamic buffer array index must be a scalar u32 SSA value");
                                 return SPV_ERROR_INVALID_DATA;
                             }
                             origin.dynamic_index = index_id;
@@ -991,9 +988,8 @@ CfgLoweringResult lower_scalar_cfg_function(
                     }
                     const auto decorations =
                         id_decorations.find(pointer);
-                    if (decorations != id_decorations.end() &&
-                        decorations->second.non_readable) {
-                        fail("cannot lower an OpLoad from a NonReadable buffer pointer");
+                    if (buffer_origin->second.descriptor_non_readable) {
+                        fail("cannot lower an OpLoad from a NonReadable buffer descriptor");
                         return SPV_ERROR_INVALID_DATA;
                     }
                     if (result.function.parameters.size() >=
@@ -1390,12 +1386,24 @@ CfgLoweringResult lower_scalar_cfg_function(
         pending_constants.begin(), pending_constants.end());
 
     for (const BufferLoadInfo& load : result.buffer_loads) {
+        const auto value_type = lowered_types.find(load.result);
+        const auto dynamic_type = load.dynamic_index == kInvalidValue
+            ? lowered_types.end() : lowered_types.find(load.dynamic_index);
+        const bool invalid_dynamic =
+            load.dynamic_index == kInvalidValue
+                ? load.array_stride_bytes != 0U
+                : (load.array_stride_bytes == 0U ||
+                   dynamic_type == lowered_types.end() ||
+                   dynamic_type->second != ValueType::u32);
         if (load.parameter_index >= result.parameter_uniformity.size() ||
-            load.result == kInvalidValue || load.access_size_bytes != 4U ||
-            (load.dynamic_index == kInvalidValue &&
-             load.array_stride_bytes != 0U)) {
+            load.parameter_index >= result.function.parameters.size() ||
+            result.function.parameters[load.parameter_index] != ValueType::u32 ||
+            load.result == kInvalidValue ||
+            value_type == lowered_types.end() ||
+            value_type->second != ValueType::u32 ||
+            load.access_size_bytes != 4U || invalid_dynamic) {
             add_diagnostic(result, instruction_index,
-                           "buffer-load provenance is inconsistent with lowered SSA parameters");
+                           "buffer-load provenance is inconsistent with lowered SSA parameters or address values");
             result.function = GraphFunction{};
             result.parameter_uniformity.clear();
             result.buffer_loads.clear();

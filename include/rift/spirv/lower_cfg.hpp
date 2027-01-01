@@ -19,15 +19,15 @@ enum class BufferResourceClass : std::uint8_t {
 struct BufferLoadInfo final {
     // The SPIR-V result ID is represented as an opaque scalar SSA parameter
     // until RIFT has an executable descriptor-backed memory instruction.
-    ir::ValueId result{kInvalidValue};
+    ir::ValueId result{ir::kInvalidValue};
     std::uint32_t parameter_index{0U};
     std::uint32_t descriptor_set{0U};
     std::uint32_t binding{0U};
     BufferResourceClass resource_class{BufferResourceClass::storage_buffer};
     // Byte offset is base_offset_bytes + dynamic_index * array_stride_bytes.
-    // dynamic_index == kInvalidValue denotes a fully static offset.
+    // dynamic_index == ir::kInvalidValue denotes a fully static offset.
     std::uint64_t base_offset_bytes{0U};
-    ir::ValueId dynamic_index{kInvalidValue};
+    ir::ValueId dynamic_index{ir::kInvalidValue};
     std::uint32_t array_stride_bytes{0U};
     // Zero denotes a runtime-sized array or a scalar/member access.
     std::uint32_t array_length{0U};
