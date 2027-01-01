@@ -22,6 +22,8 @@ void test_spsc_ring_concurrent_transfer();
 void test_adreno_type7_header_encoding_and_parity();
 void test_adreno_type7_header_validator_rejects_bad_fields();
 void test_adreno_type7_cp_nop_emission();
+void test_adreno_type7_stream_validator_accepts_complete_packets();
+void test_adreno_type7_stream_validator_rejects_truncation_and_bad_headers();
 void test_kgsl_errno_classification();
 void test_kgsl_memory_range_validation();
 void test_kgsl_context_flag_composition();
@@ -129,6 +131,8 @@ int main() {
  RIFT_RUN(test_adreno_type7_header_encoding_and_parity);
  RIFT_RUN(test_adreno_type7_header_validator_rejects_bad_fields);
  RIFT_RUN(test_adreno_type7_cp_nop_emission);
+ RIFT_RUN(test_adreno_type7_stream_validator_accepts_complete_packets);
+ RIFT_RUN(test_adreno_type7_stream_validator_rejects_truncation_and_bad_headers);
  RIFT_RUN(test_kgsl_errno_classification);
  RIFT_RUN(test_kgsl_memory_range_validation);
  RIFT_RUN(test_kgsl_context_flag_composition);
