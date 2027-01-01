@@ -28,6 +28,15 @@ namespace rift::platform {
     std::span<std::uint32_t> destination,
     std::size_t& written_dwords) noexcept;
 
+// Emits CP_MEM_WRITE: a 64-bit GPU virtual address and one 32-bit value.
+// The caller must pass an allocation owned by the same KGSL client/context.
+[[nodiscard]] bool emit_adreno_type7_cp_mem_write(
+    std::span<std::uint32_t> destination,
+    std::size_t& written_dwords,
+    std::uint64_t gpu_address,
+    std::uint32_t value) noexcept;
+
 inline constexpr std::uint32_t kAdrenoCpNopOpcode = 0x10U;
+inline constexpr std::uint32_t kAdrenoCpMemWriteOpcode = 0x3DU;
 
 } // namespace rift::platform
