@@ -681,7 +681,7 @@ std::string make_report(const State& s) {
       << ",\"gpu_elapsed_ticks\":" << s.gpu_elapsed_ticks
       << ",\"gpu_elapsed_ns\":" << s.gpu_elapsed_ns
       << ",\"host_submit_wait_ns\":" << s.host_submit_wait_ns << "}"
-      << ",\"readback\":{\"mapped\": << b(s.mapped_ok)
+      << ",\"readback\":{\"mapped\":" << b(s.mapped_ok)
       << ",\"map_result\":" << static_cast<int>(s.map_result)
       << ",\"invalidate_attempted\":" << b(s.invalidate_attempted)
       << ",\"invalidate_result\":" << static_cast<int>(s.invalidate_result)
