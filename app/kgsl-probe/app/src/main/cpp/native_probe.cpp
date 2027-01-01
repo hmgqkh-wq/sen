@@ -86,63 +86,131 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
             : rift::platform::KgslContextResult{
                   rift::platform::KgslContextStatus::device_not_open, 0};
 
-    // First direct command-processor exercise: one Type-7 CP_NOP packet.
-    // It changes no GPU state or memory. A timestamp wait checks that KGSL
-    // accepted and retired this RIFT-owned indirect buffer. This is not a
-    // shader, draw, compute, or rendering workload.
-    std::array<std::uint32_t, 2U> nop_packet{};
+    // Submit a RIFT-built Gen8 Type-7 stream that first executes CP_NOP,
+    // then writes one sentinel value to a RIFT-owned output allocation using
+    // the same CP_MEM_WRITE packet form used by the OnePlus Gen8 kernel.
+    // This verifies command-processor memory write/readback, not shader work.
+    constexpr std::uint32_t kExpectedGpuWrite = 0xA840C0DEU;
+    constexpr std::uint32_t kInitialGpuWrite = 0x5A5AA5A5U;
+    std::array<std::uint32_t, 6U> command_stream{};
     std::size_t nop_packet_dwords = 0U;
+    std::size_t mem_write_packet_dwords = 0U;
+    std::size_t command_stream_dwords = 0U;
     const bool nop_packet_built =
-        rift::platform::emit_adreno_type7_cp_nop(nop_packet, nop_packet_dwords);
-    const bool nop_stream_validated = nop_packet_built &&
-        rift::platform::validate_adreno_type7_stream(
-            std::span<const std::uint32_t>{
-                nop_packet.data(), nop_packet_dwords});
+        rift::platform::emit_adreno_type7_cp_nop(
+            std::span<std::uint32_t>{command_stream.data(), 2U},
+            nop_packet_dwords);
     const bool nop_target_gate_passed =
         result.device_info_valid && info.chip_id == kAdreno840ChipId;
+
+    rift::platform::KgslBuffer runtime_output_buffer;
+    rift::platform::KgslMemoryResult runtime_output_alloc{};
+    rift::platform::KgslMemoryResult runtime_output_sync{};
+    rift::platform::KgslMemoryResult runtime_output_invalidate{};
+    bool runtime_output_mapped = false;
+    bool runtime_output_sync_attempted = false;
+    bool runtime_output_invalidate_attempted = false;
+    bool runtime_output_value_match = false;
+    std::uint32_t runtime_output_observed = 0U;
+
+    if (runtime_context_create && nop_target_gate_passed) {
+        runtime_output_alloc = runtime_device.allocate_buffer(
+            4096U, runtime_output_buffer, true,
+            rift::platform::KgslMemoryUsage::generic);
+        if (runtime_output_alloc) {
+            runtime_output_mapped = runtime_output_buffer.is_cpu_mapped() &&
+                runtime_output_buffer.mapped_bytes().size() >=
+                    sizeof(kInitialGpuWrite);
+            if (runtime_output_mapped) {
+                std::memcpy(
+                    runtime_output_buffer.mapped_bytes().data(),
+                    &kInitialGpuWrite,
+                    sizeof(kInitialGpuWrite));
+                runtime_output_sync_attempted = true;
+                runtime_output_sync = runtime_output_buffer.sync_to_gpu(
+                    0U, sizeof(kInitialGpuWrite));
+            }
+        }
+    }
+
+    const bool mem_write_packet_built =
+        nop_packet_built && runtime_output_sync &&
+        rift::platform::emit_adreno_type7_cp_mem_write(
+            std::span<std::uint32_t>{
+                command_stream.data() + nop_packet_dwords,
+                command_stream.size() - nop_packet_dwords},
+            mem_write_packet_dwords,
+            runtime_output_buffer.gpu_address(),
+            kExpectedGpuWrite);
+    if (mem_write_packet_built) {
+        command_stream_dwords = nop_packet_dwords + mem_write_packet_dwords;
+    }
+
+    const bool command_stream_validated = mem_write_packet_built &&
+        rift::platform::validate_adreno_type7_stream(
+            std::span<const std::uint32_t>{
+                command_stream.data(), command_stream_dwords});
+
     rift::platform::KgslBuffer runtime_command_buffer;
     rift::platform::KgslMemoryResult runtime_command_alloc{};
     rift::platform::KgslMemoryResult runtime_command_sync{};
     bool runtime_command_mapped = false;
     bool runtime_command_sync_attempted = false;
-    bool runtime_nop_submit_attempted = false;
-    bool runtime_nop_timestamp_retired = false;
-    rift::platform::KgslSubmissionResult runtime_nop_submit{};
-    rift::platform::KgslContextResult runtime_nop_wait{};
-    if (runtime_context_create && nop_stream_validated && nop_target_gate_passed) {
+    bool runtime_command_submit_attempted = false;
+    bool runtime_command_timestamp_retired = false;
+    rift::platform::KgslSubmissionResult runtime_command_submit{};
+    rift::platform::KgslContextResult runtime_command_wait{};
+
+    if (runtime_context_create && command_stream_validated &&
+        nop_target_gate_passed && runtime_output_mapped) {
         runtime_command_alloc = runtime_device.allocate_buffer(
             4096U, runtime_command_buffer, true,
             rift::platform::KgslMemoryUsage::command);
         if (runtime_command_alloc) {
             runtime_command_mapped = runtime_command_buffer.is_cpu_mapped() &&
                 runtime_command_buffer.mapped_bytes().size() >=
-                    nop_packet_dwords * sizeof(std::uint32_t);
+                    command_stream_dwords * sizeof(std::uint32_t);
             if (runtime_command_mapped) {
                 std::memcpy(
                     runtime_command_buffer.mapped_bytes().data(),
-                    nop_packet.data(),
-                    nop_packet_dwords * sizeof(std::uint32_t));
+                    command_stream.data(),
+                    command_stream_dwords * sizeof(std::uint32_t));
 
-                // Explicitly clean CPU-written command-buffer data before the
-                // kernel can expose it to the Adreno command processor.
                 runtime_command_sync_attempted = true;
                 runtime_command_sync = runtime_command_buffer.sync_to_gpu(
-                    0U, nop_packet_dwords * sizeof(std::uint32_t));
+                    0U, command_stream_dwords * sizeof(std::uint32_t));
                 if (runtime_command_sync) {
                     const rift::platform::KgslIndirectBuffer indirect{
                         &runtime_command_buffer, 0U,
-                        nop_packet_dwords * sizeof(std::uint32_t)};
-                    runtime_nop_submit_attempted = true;
-                    runtime_nop_submit = runtime_context.submit(
+                        command_stream_dwords * sizeof(std::uint32_t)};
+                    const std::array<const rift::platform::KgslBuffer*, 1U>
+                        memory_objects{&runtime_output_buffer};
+                    runtime_command_submit_attempted = true;
+                    runtime_command_submit = runtime_context.submit(
                         std::span<const rift::platform::KgslIndirectBuffer>{
                             &indirect, 1U},
-                        std::span<const rift::platform::KgslBuffer* const>{});
+                        std::span<const rift::platform::KgslBuffer* const>{
+                            memory_objects.data(), memory_objects.size()});
                 }
-                if (runtime_nop_submit) {
-                    runtime_nop_wait = runtime_context.wait_timestamp(
-                        runtime_nop_submit.timestamp, 5000U);
-                    runtime_nop_timestamp_retired =
-                        static_cast<bool>(runtime_nop_wait);
+                if (runtime_command_submit) {
+                    runtime_command_wait = runtime_context.wait_timestamp(
+                        runtime_command_submit.timestamp, 5000U);
+                    runtime_command_timestamp_retired =
+                        static_cast<bool>(runtime_command_wait);
+                    if (runtime_command_timestamp_retired) {
+                        runtime_output_invalidate_attempted = true;
+                        runtime_output_invalidate =
+                            runtime_output_buffer.sync_from_gpu(
+                                0U, sizeof(kExpectedGpuWrite));
+                        if (runtime_output_invalidate) {
+                            std::memcpy(
+                                &runtime_output_observed,
+                                runtime_output_buffer.mapped_bytes().data(),
+                                sizeof(runtime_output_observed));
+                            runtime_output_value_match =
+                                runtime_output_observed == kExpectedGpuWrite;
+                        }
+                    }
                 }
             }
         }
@@ -150,15 +218,15 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
 
     const rift::platform::KgslContextResult runtime_context_destroy =
         runtime_context_create
-            ? ((runtime_nop_submit && !runtime_nop_timestamp_retired)
-                ? runtime_nop_wait : runtime_context.destroy())
+            ? ((runtime_command_submit && !runtime_command_timestamp_retired)
+                ? runtime_command_wait : runtime_context.destroy())
             : rift::platform::KgslContextResult{
                   rift::platform::KgslContextStatus::not_created, 0};
 
     char report[6144]{};
     const int written = std::snprintf(
         report, sizeof(report),
-        "{\"schema\":\"rift-kgsl-feasibility-v7\","
+        "{\"schema\":\"rift-kgsl-feasibility-v8\","
         "\"device_hint\":\"Adreno 840 / OnePlus 15\","
         "\"kgsl\":{"
             "\"node\":\"/dev/kgsl-3d0\","
@@ -243,25 +311,38 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
             "\"context_create_errno\":%d,"
             "\"context_destroyed\":%s,"
             "\"context_destroy_errno\":%d,"
-            "\"nop_target_gate_passed\":%s,"
-            "\"nop_packet_built\":%s,"
-            "\"nop_stream_validated\":%s,"
-            "\"nop_packet_header\":\"0x%08x\","
-            "\"nop_packet_dwords\":%llu,"
+            "\"adreno840_target_gate_passed\":%s,"
+            "\"cp_nop_packet_built\":%s,"
+            "\"cp_mem_write_packet_built\":%s,"
+            "\"command_stream_validated\":%s,"
+            "\"command_stream_first_header\":\"0x%08x\","
+            "\"command_stream_dwords\":%llu,"
+            "\"gpu_output_buffer_allocated\":%s,"
+            "\"gpu_output_buffer_alloc_errno\":%d,"
+            "\"gpu_output_buffer_mapped\":%s,"
+            "\"gpu_output_sync_before_attempted\":%s,"
+            "\"gpu_output_sync_before_succeeded\":%s,"
+            "\"gpu_output_sync_before_errno\":%d,"
             "\"command_buffer_allocated\":%s,"
             "\"command_buffer_alloc_errno\":%d,"
             "\"command_buffer_mapped\":%s,"
             "\"command_buffer_sync_attempted\":%s,"
             "\"command_buffer_sync_succeeded\":%s,"
             "\"command_buffer_sync_errno\":%d,"
-            "\"nop_submit_attempted\":%s,"
-            "\"nop_submit_succeeded\":%s,"
-            "\"nop_submit_status\":%u,"
-            "\"nop_submit_errno\":%d,"
-            "\"nop_timestamp\":%u,"
-            "\"nop_submit_mechanism\":%u,"
-            "\"nop_timestamp_retired\":%s,"
-            "\"nop_wait_errno\":%d,"
+            "\"gpu_command_submit_attempted\":%s,"
+            "\"gpu_command_submit_succeeded\":%s,"
+            "\"gpu_command_submit_status\":%u,"
+            "\"gpu_command_submit_errno\":%d,"
+            "\"gpu_command_timestamp\":%u,"
+            "\"gpu_command_submit_mechanism\":%u,"
+            "\"gpu_command_timestamp_retired\":%s,"
+            "\"gpu_command_wait_errno\":%d,"
+            "\"gpu_output_sync_after_attempted\":%s,"
+            "\"gpu_output_sync_after_succeeded\":%s,"
+            "\"gpu_output_sync_after_errno\":%d,"
+            "\"gpu_output_expected_value\":\"0x%08x\","
+            "\"gpu_output_observed_value\":\"0x%08x\","
+            "\"gpu_output_value_matches\":%s,"
             "\"shader_or_draw_submitted\":false"
         "},"
         "\"vulkan_instance_created\":false,"
@@ -341,27 +422,40 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
         runtime_context_destroy.system_error,
         json_bool(nop_target_gate_passed),
         json_bool(nop_packet_built),
-        json_bool(nop_stream_validated),
-        static_cast<unsigned int>(nop_packet[0]),
-        static_cast<unsigned long long>(nop_packet_dwords),
+        json_bool(mem_write_packet_built),
+        json_bool(command_stream_validated),
+        static_cast<unsigned int>(command_stream[0]),
+        static_cast<unsigned long long>(command_stream_dwords),
+        json_bool(static_cast<bool>(runtime_output_alloc)),
+        runtime_output_alloc.system_error,
+        json_bool(runtime_output_mapped),
+        json_bool(runtime_output_sync_attempted),
+        json_bool(static_cast<bool>(runtime_output_sync)),
+        runtime_output_sync.system_error,
         json_bool(static_cast<bool>(runtime_command_alloc)),
         runtime_command_alloc.system_error,
         json_bool(runtime_command_mapped),
         json_bool(runtime_command_sync_attempted),
         json_bool(static_cast<bool>(runtime_command_sync)),
         runtime_command_sync.system_error,
-        json_bool(runtime_nop_submit_attempted),
-        json_bool(static_cast<bool>(runtime_nop_submit)),
-        static_cast<unsigned int>(runtime_nop_submit.status),
-        runtime_nop_submit.system_error,
-        static_cast<unsigned int>(runtime_nop_submit.timestamp),
-        static_cast<unsigned int>(runtime_nop_submit.mechanism),
-        json_bool(runtime_nop_timestamp_retired),
-        runtime_nop_wait.system_error);
+        json_bool(runtime_command_submit_attempted),
+        json_bool(static_cast<bool>(runtime_command_submit)),
+        static_cast<unsigned int>(runtime_command_submit.status),
+        runtime_command_submit.system_error,
+        static_cast<unsigned int>(runtime_command_submit.timestamp),
+        static_cast<unsigned int>(runtime_command_submit.mechanism),
+        json_bool(runtime_command_timestamp_retired),
+        runtime_command_wait.system_error,
+        json_bool(runtime_output_invalidate_attempted),
+        json_bool(static_cast<bool>(runtime_output_invalidate)),
+        runtime_output_invalidate.system_error,
+        static_cast<unsigned int>(kExpectedGpuWrite),
+        static_cast<unsigned int>(runtime_output_observed),
+        json_bool(runtime_output_value_match));
 
     if (written < 0 || static_cast<std::size_t>(written) >= sizeof(report)) {
         return env->NewStringUTF(
-            "{\"schema\":\"rift-kgsl-feasibility-v7\","
+            "{\"schema\":\"rift-kgsl-feasibility-v8\","
             "\"error\":\"report_format_failed\"}");
     }
     return env->NewStringUTF(report);
