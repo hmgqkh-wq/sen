@@ -565,8 +565,6 @@ CfgEmissionResult emit_cfg_module(const GraphFunction& function) {
         case Opcode::negate_f32:
             if (!operand_id(instruction.src0, src0)) return false;
             return emit(SpvOpFNegate, {output_type_id, output_id, src0});
-        case Opcode::dot_u8x4_unsigned_scalar:
-            return false;
         case Opcode::parameter_u32:
         case Opcode::parameter_bool:
         case Opcode::constant_u32:
