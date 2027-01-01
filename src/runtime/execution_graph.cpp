@@ -71,6 +71,12 @@ struct AccessRef final {
            mode == ResourceAccessMode::read_write;
 }
 
+[[nodiscard]] bool valid_scheduling_safety(
+    const SchedulingSafety safety) noexcept {
+    return safety == SchedulingSafety::conservative_order ||
+           safety == SchedulingSafety::complete_effects;
+}
+
 [[nodiscard]] bool reads(const ResourceAccessMode mode) noexcept {
     return mode == ResourceAccessMode::read ||
            mode == ResourceAccessMode::read_write;
@@ -144,6 +150,7 @@ GraphCompileResult compile_execution_graph(
     for (std::size_t index = 0U; index < node_count; ++index) {
         const ExecutionNode& node = graph.nodes[index];
         if (node.id == kInvalidExecutionNode || !valid_node_kind(node.kind) ||
+            !valid_scheduling_safety(node.scheduling_safety) ||
             !node_indices.emplace(node.id, index).second) {
             result.status = GraphCompileStatus::invalid_node;
             result.diagnostic =
@@ -223,6 +230,24 @@ GraphCompileResult compile_execution_graph(
                 return result;
             }
             if (!add_edge(found->second, index, dependency_explicit, false)) {
+                result.status = GraphCompileStatus::resource_limit_exceeded;
+                result.diagnostic =
+                    "execution graph exceeds the configured edge limit";
+                return result;
+            }
+        }
+    }
+
+    // A node with unmodeled effects is an ordering boundary. Chaining it
+    // to its immediate predecessor and successor prevents the scheduler from
+    // moving work across that boundary while still allowing safe regions
+    // before and after it to execute independently.
+    for (std::size_t index = 1U; index < node_count; ++index) {
+        const ExecutionNode& previous = graph.nodes[index - 1U];
+        const ExecutionNode& current = graph.nodes[index];
+        if (previous.scheduling_safety != SchedulingSafety::complete_effects ||
+            current.scheduling_safety != SchedulingSafety::complete_effects) {
+            if (!add_edge(index - 1U, index, dependency_implicit_order, false)) {
                 result.status = GraphCompileStatus::resource_limit_exceeded;
                 result.diagnostic =
                     "execution graph exceeds the configured edge limit";

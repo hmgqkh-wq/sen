@@ -89,3 +89,8 @@ Each logical resource is declared exactly once with a nonzero allocation size an
 Every access must reference a declared resource, fit entirely inside its allocation, and use a domain permitted by that memory model. Invalid declarations and out-of-range accesses fail closed before any schedule is returned. This distinguishes the execution agent from the resource's physical sharing contract; it avoids assuming that a host/device domain change always means a data copy.
 
 This remains a host-side planning primitive. It still does not record Vulkan barriers, queue-family ownership transfers, image-layout transitions, command buffers, or submissions. Those are required before it can be connected to the ICD runtime.
+
+
+### Conservative scheduling for unmodeled side effects
+
+A graph node defaults to `conservative_order`. Unless the frontend explicitly marks both adjacent nodes as `complete_effects`, the compiler adds an insertion-order edge between them. This prevents reordering across commands whose observable effects are not yet represented in the resource model, such as queries, timestamps, transform feedback, presentation state, or external synchronization. Parallel waves are therefore an opt-in optimization, not an assumption derived solely from disjoint memory ranges. The frontend may opt in only after it has captured every observable effect and dependency for the node.

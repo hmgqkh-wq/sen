@@ -16,7 +16,8 @@ ExecutionNode node(ExecutionNodeId id,
                    std::vector<ResourceAccess> resources = {},
                    std::vector<ExecutionNodeId> dependencies = {}) {
     return {id, ExecutionNodeKind::dispatch,
-            std::move(resources), std::move(dependencies)};
+            std::move(resources), std::move(dependencies),
+            SchedulingSafety::complete_effects};
 }
 
 void declare_resource(ExecutionGraph& graph, std::uint64_t id,
@@ -33,6 +34,38 @@ const ExecutionEdge* find_edge(const GraphCompileResult& result,
     }
     return nullptr;
 }
+}
+
+RIFT_TEST(test_execution_graph_defaults_to_conservative_ordering) {
+    ExecutionGraph conservative;
+    conservative.nodes.push_back(
+        {10U, ExecutionNodeKind::dispatch, {}, {}});
+    conservative.nodes.push_back(
+        {20U, ExecutionNodeKind::dispatch, {}, {}});
+    conservative.nodes.push_back(
+        {30U, ExecutionNodeKind::dispatch, {}, {}});
+
+    const GraphCompileResult ordered =
+        compile_execution_graph(conservative);
+    RIFT_CHECK(ordered.success);
+    RIFT_CHECK(ordered.edges.size() == 2U);
+    RIFT_CHECK(ordered.parallel_waves.size() == 3U);
+    const ExecutionEdge* first = find_edge(ordered, 10U, 20U);
+    const ExecutionEdge* second = find_edge(ordered, 20U, 30U);
+    RIFT_CHECK(first != nullptr && second != nullptr);
+    RIFT_CHECK((first->reasons & dependency_implicit_order) != 0U);
+    RIFT_CHECK((second->reasons & dependency_implicit_order) != 0U);
+
+    ExecutionGraph proven;
+    proven.nodes.push_back(node(10U));
+    proven.nodes.push_back(node(20U));
+    proven.nodes.push_back(node(30U));
+    const GraphCompileResult parallel =
+        compile_execution_graph(proven);
+    RIFT_CHECK(parallel.success);
+    RIFT_CHECK(parallel.edges.empty());
+    RIFT_CHECK(parallel.parallel_waves.size() == 1U);
+    RIFT_CHECK(parallel.parallel_waves.front().size() == 3U);
 }
 
 RIFT_TEST(test_execution_graph_builds_read_after_write_dependency) {
