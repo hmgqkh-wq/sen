@@ -30,6 +30,7 @@ enum class KgslSubmissionStatus : std::uint8_t {
     wrong_device,
     invalid_argument,
     unsupported_ioctl,
+    timeout,
     system_error
 };
 
@@ -121,6 +122,9 @@ public:
 
 private:
     void release_noexcept() noexcept;
+
+    // Bounds retained allocations when callers submit without waiting.
+    static constexpr std::size_t kMaximumPendingSubmissions = 128U;
 
     struct PendingSubmission final {
         std::uint32_t timestamp{0U};
