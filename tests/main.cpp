@@ -20,6 +20,8 @@ void test_optimizer_removes_dead_pure_instructions();
 void test_spsc_ring_preserves_order_and_reports_drops();
 void test_spsc_ring_concurrent_transfer();
 void test_kgsl_errno_classification();
+void test_kgsl_memory_range_validation();
+void test_host_kgsl_memory_reports_unsupported();
 void test_host_probe_does_not_claim_android_access();
 void test_typed_ir_valid_parameters_and_select();
 void test_typed_ir_rejects_mismatch_and_bad_bool();
@@ -117,6 +119,8 @@ int main() {
  RIFT_RUN(test_spsc_ring_preserves_order_and_reports_drops);
  RIFT_RUN(test_spsc_ring_concurrent_transfer);
  RIFT_RUN(test_kgsl_errno_classification);
+ RIFT_RUN(test_kgsl_memory_range_validation);
+ RIFT_RUN(test_host_kgsl_memory_reports_unsupported);
  RIFT_RUN(test_host_probe_does_not_claim_android_access);
  RIFT_RUN(test_typed_ir_valid_parameters_and_select);
  RIFT_RUN(test_typed_ir_rejects_mismatch_and_bad_bool);
