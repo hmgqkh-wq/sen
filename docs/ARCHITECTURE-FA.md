@@ -1,123 +1,103 @@
-# RIFT / A840 FORGE — Agent Instructions
+# معماری RIFT
 
-## Mission
+## اصل طراحی
+RIFT پیاده‌سازی مستقل و مرحله‌ای مسیر اجرای گرافیکی است:
+1. Vulkan Frontend: Instance/Device، dispatch و رابط Vulkan ICD.
+2. Shader Frontend: اعتبارسنجی SPIR-V، استخراج reflection و lowering به IR مستقل.
+3. RIFT IR و Compiler: semantics نوعی، memory/effect model، بهینه‌سازی‌های اثبات‌پذیر و code generation.
+4. Execution Graph: وابستگی منابع، همگام‌سازی و عمر اشیا.
+5. A840 Hardware Backend: حافظه، صف‌ها، command submission و قابلیت‌های اختیاری Tile/HPM.
+6. Android Host Integration: بسته‌بندی لانچر، بارگذاری و Telemetry.
 
-The long-term target is a substantial, repeatable improvement in graphics performance and stability on Qualcomm Adreno 840 while preserving rendering correctness. Do not reduce the project to diagnostics, logging, or toy compute demonstrations. Use probes to build the compiler and measurement foundations for real optimization work.
+## زبان‌ها
+- C++20 و Android NDK/Clang: هستهٔ Driver، Runtime، IR، مدیریت منابع و KGSL.
+- C-compatible ABI: مرز بارگذاری و UAPI.
+- Rust: ابزارهای آفلاین، اعتبارسنج بسته‌ها، تحلیل گزارش و تست‌های کمکی.
+- Slang: فقط برای Shader/Kernelهایی که خود RIFT می‌نویسد و به SPIR-V کامپایل می‌شوند.
+- SPIRV-Tools: Parser/Validator؛ semantics و optimizer مستقل در RIFT می‌مانند.
 
-A successful build, valid SPIR-V module, or correct output from a small compute shader is not itself a performance achievement. A performance claim requires repeatable on-device A/B evidence, a controlled workload, correctness checks, and an exact explanation of the measured interval.
+## IR و semantics فعلی
+IR از نوع SSA با نوع‌های u32، bool و f32 است. عملیات صحیح و Boolean شامل پارامتر و ثابت، جمع/تفریق/ضرب، AND/OR/XOR، مقایسه‌های unsigned، منطق Boolean و select هستند. subset شناور فعلی شامل FAdd/FSub/FMul/FNegate روی f32 است.
 
-## Architecture truth
+مقادیر bool باید در مرز پارامتر صفر یا یک باشند. عملیات u32 با wrap پیمانه‌ای 2^32 تعریف می‌شوند. بهینه‌ساز روی integer/Boolean شامل constant folding، algebraic simplification، CSE و DCE است. عملیات f32 به‌صورت raw IEEE-754 binary32 ذخیره و اجرا می‌شوند؛ فعلاً float folding، algebraic rewrite، reassociation، contraction و CSE روی عملیات float ممنوع است و فقط DCE انجام می‌شود.
 
-The currently demonstrated execution path is:
+## SPIR-V frontend فعلی
+- validate_module ماژول را با target environment برابر Vulkan 1.4 اعتبارسنجی و capabilities، entry points، interface IDs و workgroup size را reflect می‌کند.
+- lower_scalar_function یک تابع نام‌دار را انتخاب می‌کند و زیرمجموعهٔ pure scalar روی u32/bool/f32 را از یک basic block به IR پایین می‌آورد.
+- پشتیبانی: function parameters، constants، OpIAdd، OpISub، OpIMul، bitwise ops، OpIEqual، OpULessThan، boolean ops، OpSelect، OpFAdd، OpFSub، OpFMul، OpFNegate و terminatorهای ساده.
+- IDهای SPIR-V به‌عنوان IDهای SSA نگه‌داری می‌شوند. Constants به entry block منتقل می‌شوند تا dominance برای تمام استفاده‌ها برقرار باشد؛ incomingهای phi پس از parse کامل resolve می‌شوند تا تعریف‌های back-edge هم پوشش داده شوند.
+- IR خروجی با rift::ir::verify اعتبارسنجی می‌شود.
+- هر دستور پشتیبانی‌نشده با diagnostic رد می‌شود و خروجی ناقص برگردانده نمی‌شود.
+- ID bound هدر پیش از validator به سقف ایمنی سیاستی ۱٬۰۴۸٬۵۷۶ محدود است تا ماژول با IDهای پراکنده و بسیار بزرگ باعث تخصیص حافظهٔ نامتناسب نشود.
 
-`RIFT IR / GraphFunction → SPIR-V → Android Vulkan system driver → Adreno 840`
+**محدودیت عمدی:** signed/64-bit integer، float غیر از f32 scalar محدود، vector، pointer، memory, atomic, barrier, subgroup و CFG چندبخشی هنوز پشتیبانی نمی‌شوند. اضافه‌کردن این‌ها به‌ویژه memory/control flow نیازمند effect model و semantics دقیق است؛ CSE/DCE فعلی فقط برای دستورهای pure صحیح است.
 
-This is not yet a Turnip replacement, Vulkan ICD, native Adreno machine-code backend, proof that a game loads RIFT shaders, or proof of higher in-game FPS. Do not claim any of those capabilities without implementation and device evidence.
+## رفت‌وبرگشت SPIR-V
+`emit_cfg_module` همچنان برای round-trip ساختاری ماژول SPIR-V Vulkan 1.4 با entry بی‌اثر به‌کار می‌رود. مسیر جدید `emit_cfg_compute_module` محدودیت را یک گام جلو می‌برد: برای GraphFunction با یک پارامتر u32 و خروجی u32، یک wrapper اجرایی Vulkan 1.1/SPIR-V 1.3 می‌سازد که helper را با `OpFunctionCall` فراخوانی می‌کند و نتیجه را در StorageBuffer می‌نویسد. این مسیر روی Host با SPIRV-Tools اعتبارسنجی می‌شود و در APK آزمایشی به اجرای واقعی Vulkan متصل شده است؛ تأیید اجرای آن روی Adreno 840 هنوز نیازمند گزارش دستگاه است. این هنوز codegen ماشین A840 یا ICD مستقل نیست.
 
-The KGSL probe still performs the property, allocation, mapping, cache and context lifecycle checks, and its v8 path now attempts a chip-gated CP_NOP + CP_MEM_WRITE submission to a RIFT-owned buffer followed by timestamp wait and readback. This is a minimal command-processor memory-write smoke test, not shader/draw/compute execution; the current v8 path is not yet verified on-device.
+## مدل CFG و SSA چندبخشی
+`GraphFunction` شامل basic blockها، phi nodeها و terminatorهای branch/conditional-branch/switch/return است. `verify_cfg` predecessorها، reachability، تطابق دقیق ورودی‌های phi با predecessorها، یکتایی SSA ID، نوع operand و dominance را بررسی می‌کند؛ loop-carried phi هم در importer و evaluator پوشش تست دارد.
 
-The direct KGSL runtime now provides:
-- owned GPU allocations, optional CPU mappings, and explicit CPU/GPU cache synchronization using the KGSL UAPI;
-- a move-only Vulkan-typed context lifecycle using DRAWCTXT_CREATE/DESTROY;
-- bounded context/timestamp waits using DEVICE_WAITTIMESTAMP_CTXTID;
-- a typed KGSL_SUBMIT_COMMANDS adapter (preferred) with a KGSL_GPU_COMMAND legacy fallback; both validate context/buffer ownership and indirect-buffer ranges and return the submitted timestamp;
-- read-only KGSL properties for PFP/PM4 firmware revisions, optional GPMU revision/features, UCHE GMEM virtual address, highest bank bit and GPU address bitness;
-- optional offline shader-compiler reference capture using Vulkan KHR pipeline executable properties; internal representations are exported as base64 in the probe JSON within a 256 KiB per-report budget. This is never an RIFT runtime dependency and does not make the Qualcomm compiler part of the target backend.
-- an independent Type-7 encoder for CP_NOP and CP_MEM_WRITE, plus a structural stream validator; the Android probe submits CP_NOP followed by CP_MEM_WRITE to a RIFT-owned output buffer only when KGSL reports Adreno 840 chip ID 0x44050A31, then waits for its timestamp and verifies CPU readback. This is a command-processor memory-write smoke test, not a shader/draw/compute workload.
-- optional GPUMEM_GET_INFO verification after CPU mapping, with a compatibility fallback for kernels that lack that query.
+`optimize_cfg` ابتدا constant folding محافظه‌کارانهٔ u32/bool را از راه worklist وابستگی‌ها انجام می‌دهد و سپس `eliminate_dead_values` را اجرا می‌کند. F32 و phiها constant-fold نمی‌شوند و switch/control-flow ساده‌سازی نمی‌شود. `eliminate_dead_values` یک pass گرافی مستقل است: از شرط شاخه‌ها و مقادیر بازگشتی به عقب حرکت می‌کند، dependencies را دنبال می‌کند و incomingهای phi را روی predecessor edge مربوطه علامت می‌زند. پارامترهای تابع را برای حفظ signature نگه می‌دارد. pass قبل و بعد از تغییر verifier را اجرا و روی شکست، ورودی را بدون mutation نگه می‌دارد. این pass فقط به‌دلیل pure بودن تمام opcodeهای فعلی مجاز است؛ با اضافه‌شدن memory/effect باید effect model تعریف شود. optimizer خطی `Function` روی `GraphFunction` اجرا نمی‌شود.
 
-The submission adapter forwards RIFT-owned command buffers to the KGSL kernel. The OnePlus KGSL contract treats EPROTO as an accepted-but-context-faulted submission after assigning a timestamp and queueing the draw object; RIFT retains the referenced allocations and still waits on that timestamp. The report marks this state separately because execution/readback may be skipped. The PM4 generator is currently limited to Type-7 CP_NOP and CP_MEM_WRITE packets with structural header/stream validation; this is not a general graphics/compute packet generator or Adreno shader-ISA compiler. Before submission, it bulk-cleans the unique command/resource allocation IDs using GPUMEM_SYNC_CACHE_BULK; older kernels fall back to range-based per-buffer sync. The Android probe now builds a six-dword stream containing CP_NOP followed by CP_MEM_WRITE to a dedicated RIFT-owned output buffer, supplies that output buffer in the KGSL memory list, and records submission/timestamp retirement separately. The CPU-written command buffer is explicitly cache-cleaned before KGSL submission; the report records whether that sync succeeded. This establishes only a minimal command-processor write/readback path if the device report passes; it does not prove shader execution, draw/compute support, or native ISA codegen. Successful submissions retain shared buffer-allocation lifetimes inside the KGSL context until a wait for the corresponding or later timestamp completes. The in-flight queue is bounded at 128 submissions and applies backpressure by retiring the oldest timestamp before accepting more work. If the context destructor cannot confirm retirement, it quarantines the KGSL context ID, file descriptor and allocation leases until process exit; it does not issue DRAWCTXT_DESTROY or close the descriptor while GPU retirement is unknown. Explicit context destruction drains the latest pending timestamp first. CPU reads still require a completed timestamp followed by cache invalidation. Vulkan probes must use buffers and shaders owned by the RIFT app, not game-owned data.
+## قرارداد شناور f32
+فقط binary32 scalar وارد IR می‌شود و بیت‌های مقدار بدون reinterpretation عددی در Immediate ذخیره می‌شوند. `OpFAdd`، `OpFSub`، `OpFMul` و `OpFNegate` به opcodeهای مستقل نگاشت می‌شوند. تا زمان مدل‌کردن Float Controls، denormal، NaN، rounding و precision decorations، هیچ تبدیل جبری روی این دستورها مجاز نیست.
 
-## Engineering workflow
+## مسیر سخت‌افزار
+KGSL یک Backend هدف است، نه فرض قطعی. پروب فعلی علاوه بر خواندن propertyها، مسیر direct KGSL را جداگانه آزمایش می‌کند: تخصیص و mmap با GPUMEM_ALLOC_ID، بررسی آدرس با GPUMEM_GET_INFO، cache clean/invalidate، ساخت context نوع Vulkan، سپس در صورت تطبیق chip_id با Adreno 840 ساخت stream شش‌dword شامل CP_NOP و CP_MEM_WRITE. فرمان نوشتن فقط به بافر متعلق به خود پروب اشاره می‌کند؛ پس از submit، انتظار timestamp، invalidate و مقایسهٔ مقدار readback انجام می‌شود. این یک smoke test برای command processor و مسیر GPU-memory write/readback است، نه اجرای Shader، Draw، Dispatch یا workload بازی. کد پروب v9 هنوز روی گوشی اجرا و تأیید نشده است؛ CI فقط کامپایل و تست میزبان را اثبات می‌کند. قرارداد OnePlus KGSL یک نکتهٔ مهم دارد: EPROTO پس از تخصیص timestamp و قرارگرفتن draw object در صف به‌عنوان وضعیت پذیرفته‌شده اما context-faulted برمی‌گردد؛ Runtime منابع را نگه می‌دارد، timestamp را منتظر می‌ماند و این وضعیت را جداگانه در گزارش ثبت می‌کند. در این حالت ممکن است فرمان به‌دلیل fault قبلی اجرا نشود و readback باید ناموفق/نامنطبق گزارش شود، نه اینکه ارسال موفق GPU فرض شود. مسیر KGSL نیز Vulkan Instance/Device مستقل نمی‌سازد. هر ادعای اجرای سخت‌افزاری به گزارش همان نسخه روی دستگاه نیاز دارد.
 
-1. Inspect the active branch, recent commits, related code, tests, and workflows before editing.
-2. Preserve the active branch `RIFT-A840` unless a migration is explicitly requested.
-3. Use isolated branches/worktrees for parallel investigations. Never have agents concurrently edit or push overlapping changes to the same working tree.
-4. Add regression tests with semantic compiler changes. Invalid IR or unsupported SPIR-V must fail closed without partially emitted modules.
-5. Preserve C++20 and strict compiler warnings. Never weaken warnings, sanitizers, validators, or fuzzing just to obtain a green build.
-6. Run focused tests first, then full host tests/CTest/fuzzing, then Android ARM64 builds and APK assembly.
-7. Fix failures before delivery. Verify the final CI run, inspect artifact metadata, download the artifact, check archive integrity, inspect APK contents, and record SHA-256.
-8. Keep app versionCode/versionName and CI artifact labels synchronized. Never call an APK from an earlier commit the latest build.
-9. Prefer small reviewable commits; avoid no-op commits and unnecessary CI runs.
+## حافظه Tile/HPM
+قابل تخصیص بودن حافظهٔ داخلی باید از خود Runtime/Driver کشف شود. ظرفیت، alignment، extension و محدودهٔ اعتبار داده به‌صورت ثابت فرض نمی‌شود.
 
-## Measurement requirements
+## استقلال از Mesa
+کد RIFT به Mesa/Turnip لینک نمی‌شود و از سورس یا پچ آن کپی نشده است. مشخصات عمومی Vulkan، Android و KGSL مبنای پیاده‌سازی مستقل هستند.
 
-### Correctness first
-- Validate every emitted shader for its declared SPIR-V/Vulkan target.
-- Prefer runtime-varying inputs in app-owned buffers so the driver cannot fold the entire benchmark into constants.
-- Compare device readback with an independent CPU oracle, including unsigned wraparound and all warm-up/timed iterations.
-- Never read or modify game/application data.
+## Vulkan resource execution DAG
 
-### Keep benchmark classes separate
-Build distinct tests for:
-- serial dependency-chain latency;
-- parallel integer ALU throughput;
-- floating-point throughput and precision behavior;
-- storage-buffer/cache/memory-access patterns and bandwidth;
-- workgroup sizing, occupancy proxies, and dispatch scaling;
-- command recording/submission and synchronization overhead.
+The Vulkan runtime planner compiles graphics commands into a deterministic execution DAG. Explicit dependencies are combined with byte-range hazards: read-after-write, write-after-read and write-after-write. Read/read pairs and disjoint byte ranges remain independent. Host/GPU dependencies carry visibility metadata and request a transfer when neither side uses an importable shared-memory allocation. A stable Kahn traversal emits parallel waves; cyclic or malformed graphs fail closed.
 
-Do not label serial dependency-chain latency as parallel ALU throughput. Do not infer bandwidth from a tiny single-word buffer. Do not call CPU submit-to-fence wall time GPU time.
+The current implementation is a host-side planning primitive. It does not yet record Vulkan command buffers, allocate/import shared buffers, or execute waves. Resource IDs are opaque logical identities and must be assigned consistently by the future Vulkan resource frontend. The planner is scoped to the eventual RIFT ICD; it does not define an NPU API.
 
-For every GPU timestamp interval, specify exactly which dispatches, buffer accesses, memory dependencies, barriers, and query operations it includes. Keep warm-up outside timed intervals. Record timestamp period/valid bits and handle timestamp wraparound.
+## Strict CPU / translator boundary
 
-### Performance evidence
-- Warm up and repeat timed runs; report median and spread, and p95 only with sufficient samples.
-- Record device/build/driver identity and all workload parameters.
-- Treat thermals, clocks/power state, display refresh, game build/scene/path, and background activity as confounders.
-- Compare identical workloads on the same device and driver configuration.
-- Claim a gain only when it survives repeatable controlled A/B runs and correctness validation. If noisy, report inconclusive.
+RIFT is not an x86/x86-64-to-ARM dynamic binary translator and will not reproduce FEX, Box64, Cross86, Wine, Proton, or a native game CPU runtime. No game guest instruction stream is accepted or translated by the RIFT CPU backend. Existing platform translators remain responsible for game CPU execution and are not replaced or forked by this project.
 
-## Compiler and optimization principles
-
-- Preserve integer semantics, floating-point constraints, control-flow correctness, and memory ordering.
-- Model effects and dependencies before reordering, removing, or combining memory operations.
-- Prefer verifiable IR transforms and property/differential tests before architecture-specific lowering.
-- Make optimization decisions inspectable when useful, but do not ship logging-only work as a performance feature.
-- Explore autotuning only with correctness gates, bounded runtime, reproducibility, and rollback of invalid candidates.
-- Treat native Adreno code generation as a separate milestone requiring ISA/disassembly evidence and hardware validation. SPIR-V is not native A840 code.
-
-## Android/device constraints
-
-- Target: OnePlus 15 / Adreno 840, chip ID `0x44050a31`.
-- Assume no root and no Shizuku. Experiments must work as an ordinary app using bounded, app-owned allocations and supported Vulkan interfaces.
-- Do not require privileged driver replacement or hidden system permissions.
-- CI success proves compilation only. Device execution must be confirmed by an on-device report.
-
-## Validation entry points
-
-- Host sanitizer tests, CTest, and SPIR-V fuzzing: `.github/workflows/rift-ci.yml`.
-- Android ARM64 libraries and probe APK: `.github/workflows/rift-ci.yml`.
-- Dedicated probe APK build: `.github/workflows/rift-a840-android-probe.yml`.
-- Android native probe: `app/kgsl-probe/`.
-- Android library export: `scripts/build-android.sh`.
-- Pinned SPIRV-Tools/SPIR-V-Headers and target definitions: root `CMakeLists.txt`.
-
-When reporting completion, include the commit, CI run, artifact identity, validation performed, and remaining device-only checks. Be direct about blockers. Never promise background work.
-
-## Explicit non-goal: guest CPU translation
-
-Do not implement, prototype, or propose an RIFT x86/x86-64/ARM guest CPU translator or a parallel replacement for FEX, Box64, Cross86, or a host's native CPU translation. The RIFT CPU backend is only for RIFT-owned compiler/runtime/scheduler/cache/validation work. Existing host CPU execution remains untouched. Keep engineering effort on the independent graphics compiler, Vulkan ICD, Adreno backend, host-consumable resource graph and platform-specific packaging.
+The RIFT CPU backend is restricted to RIFT-owned host work: shader parsing/compilation, graph analysis, scheduling, cache management, workload preparation and validation. Graphics execution is handled through the RIFT Vulkan/GPU path. NPU support is outside the current product scope. Do not implement it unless a target host exposes a verified NPU dispatch contract that RIFT can actually consume. This boundary is a project invariant.
 
 
-## Host-consumable output is a hard acceptance gate
+## Host-consumable product contract
 
-Do not create a user-facing artifact, API, backend, layer, benchmark app, or package unless a named target host can actually consume it and there is a concrete integration/test path. Internal tests are allowed only when they validate a component on the direct path to a shipping host-consumable driver.
+RIFT ships a complete Vulkan ICD, not merely a Vulkan API layer. A layer alone does not satisfy the custom-driver package contracts used by the target hosts.
 
-The product target is a complete Vulkan ICD, not merely a Vulkan layer. A layer is not an acceptable substitute for the full-driver package contracts used by the selected driver managers.
+- Peanuts Native: Android ARM64/Bionic driver ZIP with root-level meta.json and the exact libraryName shared object. Acceptance requires the host Vulkan 1.3, memory-map, graphics self-test and per-game loading checks.
+- DroidDeck: distinct Android ARM64/Bionic and Linux ARM64/glibc builds, each with the appropriate WSI and metadata, indexed by the host manifest.json. An Android-only driver is not a DroidDeck release.
+- GameHub: no verified public arbitrary-driver ZIP-import contract. Do not advertise compatibility until the exact GameHub build loads the RIFT ICD through its real driver path and reports it active.
+- The probe APK is internal QA only, not a driver deliverable.
 
-- Peanuts Native requires an Android ARM64/Bionic custom-driver ZIP with root-level AdrenoTools-style meta.json and its libraryName ELF.
-- DroidDeck requires separate Android Bionic and Linux ARM64/glibc builds, platform-specific metadata/WSI and the bundle manifest.json. Do not claim DroidDeck support from the Android library alone.
-- GameHub has no verified public arbitrary ZIP-import contract. Do not claim compatibility until the exact GameHub version loads the RIFT shared library in its real driver path and reports the custom ICD active.
-- Probe APKs are internal QA only, never release products or driver packages.
-- Do not implement NPU/QNN/HTP support until one of the named hosts exposes a verified invocation/import path. No speculative accelerator framework.
-- CPU guest translation is explicitly out of scope; leave FEX/Box64/Cross86 and host-native paths untouched.
+CPU guest translation remains with the host (FEX/Box64/Cross86 or native build pipeline). NPU/QNN is deferred until a target host provides a real, testable integration surface.
 
-Every release gate must test package structure, ARM64 ELF type, correct Android Bionic versus Linux glibc dependencies, loader negotiation, vkCreateInstance, physical-device enumeration, required host extensions, and the target host graphics self-test before the artifact is called usable.
+
+### Resource allocation contract for the Vulkan execution graph
+
+Each logical resource is declared exactly once with a nonzero allocation size and a memory model:
+
+- `host_only`: accessed only by the host.
+- `device_only`: accessed only by the Vulkan device.
+- `imported_shared`: the host and Vulkan device use the same imported backing; cross-domain hazards require visibility synchronization but no copy.
+- `mirrored`: host and device have distinct backing stores; a cross-domain write/read or write/write hazard requires an explicit transfer as well as visibility synchronization.
+
+Every access must reference a declared resource, fit entirely inside its allocation, and use a domain permitted by that memory model. Invalid declarations and out-of-range accesses fail closed before any schedule is returned. This distinguishes the execution agent from the resource's physical sharing contract; it avoids assuming that a host/device domain change always means a data copy.
+
+This remains a host-side planning primitive. It still does not record Vulkan barriers, queue-family ownership transfers, image-layout transitions, command buffers, or submissions. Those are required before it can be connected to the ICD runtime.
+
+
+### Conservative scheduling for unmodeled side effects
+
+A graph node defaults to `conservative_order`. Unless the frontend explicitly marks both adjacent nodes as `complete_effects`, the compiler adds an insertion-order edge between them. This prevents reordering across commands whose observable effects are not yet represented in the resource model, such as queries, timestamps, transform feedback, presentation state, or external synchronization. Parallel waves are therefore an opt-in optimization, not an assumption derived solely from disjoint memory ranges. The frontend may opt in only after it has captured every observable effect and dependency for the node.
 
  
-## Android ICD proxy product gate
+## Android ICD proxy (initial host-loadable backend)
 
-The first host-consumable artifact is an Android ARM64 Vulkan ICD proxy for Peanuts Native's AdrenoTools ZIP contract, including the exact NDK libc++_shared.so dependency. It is not a standalone native Adreno machine-code driver: it loads the Qualcomm vendor ICD in the host's linker namespace and forwards Vulkan operations. The initial optimization may elide only consecutive identical vkCmdBindPipeline calls within the same tracked command buffer. State is reset on begin/reset/free/pool reset/pool destroy, invalidated after secondary-command execution, and invalidated when a referenced pipeline is destroyed. Unknown command buffers must always fall back to the original downstream function or fail ICD initialization; never silently drop a command.
+The Android product target is a loader-consumable Vulkan ICD shared library, packaged as a flat AdrenoTools ZIP containing libvulkan_rift.so, its matching libc++_shared.so dependency and meta.json. The initial proxy dynamically loads Qualcomm's existing Adreno vendor ICD from the Android vendor linker namespace, negotiates the downstream loader/ICD interface, forwards instance/device entry points, and tracks Vulkan command-buffer lifetime. Its first conservative optimization omits only a consecutive duplicate vkCmdBindPipeline with the same bind point and pipeline in one tracked command buffer. State is invalidated on command-buffer begin/reset/free, command-pool reset/destroy, secondary-command execution and pipeline destruction.
 
-Do not call this proxy a fully independent hardware backend. Package it only as a clearly described RIFT proxy ICD. Peanuts acceptance requires a successful driver load, Vulkan 1.3 readiness and Graphics self-test on-device. DroidDeck requires an Android Bionic part and a separate Linux glibc ICD before a combined manifest bundle is delivered. GameHub compatibility remains unverified until the exact host loads the library. Never claim host compatibility from an ELF build alone.
+This proxy does not contain a native Adreno instruction backend and does not replace Qualcomm's shader compiler. Its product value is a host-consumable RIFT dispatch/interception point that can grow into verified compiler/runtime optimizations while preserving the system driver's hardware interface. The Qualcomm vendor library path and successful forwarding must be verified on the target device; APK/CI success is not proof of a working ICD.
