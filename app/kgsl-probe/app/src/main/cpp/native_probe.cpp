@@ -326,7 +326,7 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
             "\"adreno840_target_gate_passed\":%s,"
             "\"cp_nop_packet_built\":%s,"
             "\"cp_mem_write_packet_built\":%s,"
-            ""cp_wait_mem_writes_packet_built":%s,"
+            "\"cp_wait_mem_writes_packet_built\":%s,"
             "\"command_stream_validated\":%s,"
             "\"command_stream_first_header\":\"0x%08x\","
             "\"command_stream_dwords\":%llu,"
