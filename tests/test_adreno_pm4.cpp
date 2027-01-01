@@ -15,7 +15,7 @@ RIFT_TEST(test_adreno_type7_header_encoding_and_parity) {
     RIFT_CHECK(validate_adreno_type7_header(header));
 
     RIFT_CHECK(make_adreno_type7_header(0U, 0U, header));
-    RIFT_CHECK(header == 0x70008000U);
+    RIFT_CHECK(header == 0x70808000U);
     RIFT_CHECK(validate_adreno_type7_header(header));
 
     RIFT_CHECK(!make_adreno_type7_header(0x80U, 1U, header));
