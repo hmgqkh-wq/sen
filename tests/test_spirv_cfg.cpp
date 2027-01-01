@@ -381,6 +381,39 @@ OpReturnValue %unknown_element
 OpFunctionEnd
 )";
 
+constexpr std::string_view kUniformBufferLoadModule = R"(
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %main "main" %ubo
+OpExecutionMode %main LocalSize 64 1 1
+OpName %main "main"
+OpName %read_ubo "read_ubo"
+OpDecorate %ubo DescriptorSet 3
+OpDecorate %ubo Binding 9
+OpDecorate %ubo NonWritable
+OpDecorate %ubo_block Block
+OpMemberDecorate %ubo_block 0 Offset 32
+%void = OpTypeVoid
+%u32 = OpTypeInt 32 0
+%ubo_block = OpTypeStruct %u32
+%ptr_uniform_block = OpTypePointer Uniform %ubo_block
+%ptr_uniform_u32 = OpTypePointer Uniform %u32
+%void_fn = OpTypeFunction %void
+%read_fn = OpTypeFunction %u32
+%zero = OpConstant %u32 0
+%ubo = OpVariable %ptr_uniform_block Uniform
+%main = OpFunction %void None %void_fn
+%main_entry = OpLabel
+OpReturn
+OpFunctionEnd
+%read_ubo = OpFunction %u32 None %read_fn
+%entry = OpLabel
+%member_ptr = OpAccessChain %ptr_uniform_u32 %ubo %zero
+%value = OpLoad %u32 %member_ptr
+OpReturnValue %value
+OpFunctionEnd
+)";
+
 constexpr std::string_view kF32Module = R"(
 OpCapability Shader
 OpMemoryModel Logical GLSL450
@@ -1361,4 +1394,40 @@ RIFT_TEST(test_spirv_cfg_extracts_storage_buffer_load_provenance) {
                rift::ir::Uniformity::unknown);
     RIFT_CHECK(unknown.buffer_loads[0U].address_uniformity ==
                rift::ir::Uniformity::unknown);
+}
+RIFT_TEST(test_spirv_cfg_extracts_uniform_buffer_load_provenance) {
+    const std::vector<std::uint32_t> words = assemble(kUniformBufferLoadModule);
+    RIFT_CHECK(!words.empty());
+
+    const auto lowered =
+        rift::spirv::lower_scalar_cfg_function(words, "read_ubo");
+    if (!lowered.success) {
+        for (const auto& diagnostic : lowered.diagnostics) {
+            std::cerr << "UniformBuffer CFG lowering diagnostic: "
+                      << diagnostic.message << '\n';
+        }
+    }
+    RIFT_CHECK(lowered.success);
+    RIFT_CHECK(lowered.function.parameters.size() == 1U);
+    RIFT_CHECK(lowered.parameter_uniformity.size() == 1U);
+    RIFT_CHECK(lowered.parameter_uniformity[0U] ==
+               rift::ir::Uniformity::unknown);
+    RIFT_CHECK(lowered.buffer_loads.size() == 1U);
+
+    const auto& load = lowered.buffer_loads.front();
+    RIFT_CHECK(load.parameter_index == 0U);
+    RIFT_CHECK(load.descriptor_set == 3U);
+    RIFT_CHECK(load.binding == 9U);
+    RIFT_CHECK(load.resource_class ==
+               rift::spirv::BufferResourceClass::uniform_buffer);
+    RIFT_CHECK(load.base_offset_bytes == 32U);
+    RIFT_CHECK(load.dynamic_index == rift::ir::kInvalidValue);
+    RIFT_CHECK(load.array_stride_bytes == 0U);
+    RIFT_CHECK(load.address_uniformity == rift::ir::Uniformity::uniform);
+    RIFT_CHECK(load.descriptor_non_writable);
+
+    const auto analysis = rift::ir::analyze_uniformity(
+        lowered.function, lowered.parameter_uniformity);
+    RIFT_CHECK(analysis.valid);
+    RIFT_CHECK(analysis.value_of(load.result) == rift::ir::Uniformity::unknown);
 }
