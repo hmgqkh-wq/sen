@@ -23,6 +23,7 @@ void test_adreno_type7_header_encoding_and_parity();
 void test_adreno_type7_header_validator_rejects_bad_fields();
 void test_adreno_type7_cp_nop_emission();
 void test_adreno_type7_cp_mem_write_packet();
+void test_adreno_type7_cp_wait_mem_writes_emission();
 void test_adreno_type7_cp_nop_mem_write_smoke_stream();
 void test_adreno_type7_stream_validator_accepts_complete_packets();
 void test_adreno_type7_stream_validator_rejects_truncation_and_bad_headers();
@@ -137,6 +138,7 @@ int main() {
  RIFT_RUN(test_adreno_type7_header_validator_rejects_bad_fields);
  RIFT_RUN(test_adreno_type7_cp_nop_emission);
  RIFT_RUN(test_adreno_type7_cp_mem_write_packet);
+ RIFT_RUN(test_adreno_type7_cp_wait_mem_writes_emission);
  RIFT_RUN(test_adreno_type7_cp_nop_mem_write_smoke_stream);
  RIFT_RUN(test_adreno_type7_stream_validator_accepts_complete_packets);
  RIFT_RUN(test_adreno_type7_stream_validator_rejects_truncation_and_bad_headers);
