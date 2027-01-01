@@ -861,7 +861,7 @@ std::string make_report(const State& s) {
       << s.compiler_measured_integer_ops
       << ",\"single_invocation_per_dispatch\":true"
       << ",\"one_storage_read_and_write_per_dispatch\":true"
-      << ",\"timing_includes_inter_dispatch_barriers\":true}
+      << ",\"timing_includes_inter_dispatch_barriers\":true}"
       << ",\"rift_compiler\":{\"requested\":" << b(s.compiler_requested)
       << ",\"optimized\":" << b(s.compiler_optimized)
       << ",\"emitted\":" << b(s.compiler_emitted)
