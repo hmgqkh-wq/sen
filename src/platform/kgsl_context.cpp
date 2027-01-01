@@ -22,6 +22,8 @@ constexpr std::uint32_t kKgslContextNoGmemAlloc = 0x00000002U;
 constexpr std::uint32_t kKgslContextPreamble = 0x00000010U;
 constexpr std::uint32_t kKgslContextTypeVk = 5U;
 constexpr std::uint32_t kKgslContextTypeShift = 20U;
+constexpr std::size_t kKgslMaximumCommandBuffers = 64U;
+constexpr std::size_t kKgslMaximumMemoryObjects = 4096U;
 
 #if defined(__ANDROID__)
 
@@ -68,16 +70,13 @@ static_assert(sizeof(KgslDrawContextDestroy) == 4U);
 static_assert(sizeof(KgslDeviceWaitTimestampContext) == 12U);
 static_assert(sizeof(KgslCommandObject) == 32U);
 static_assert(offsetof(KgslCommandObject, id) == 28U);
-static_assert(sizeof(KgslGpuCommand) == 56U);
-static_assert(offsetof(KgslGpuCommand, timestamp) == 52U);
+static_assert(sizeof(KgslGpuCommand) == 64U);
+static_assert(offsetof(KgslGpuCommand, timestamp) == 60U);
 static_assert(sizeof(void*) == 8U);
 
 constexpr std::uint32_t kKgslMaximumWaitMs = 120000U;
 constexpr std::uint32_t kKgslCmdlistIb = 0x00000001U;
 constexpr std::uint32_t kKgslObjlistMemobj = 0x00000008U;
-constexpr std::size_t kKgslMaximumCommandBuffers = 64U;
-constexpr std::size_t kKgslMaximumMemoryObjects = 4096U;
-
 constexpr unsigned long kIoctlDrawContextCreate =
     static_cast<unsigned long>(_IOWR(0x09, 0x13, KgslDrawContextCreate));
 constexpr unsigned long kIoctlDrawContextDestroy =
