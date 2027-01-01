@@ -20,19 +20,25 @@ constexpr std::uint64_t kDestinationShift = 32U;
 constexpr std::uint64_t kSource1Shift = 16U;
 
 constexpr std::uint64_t kSource0ReservedMask =
-    std::uint64_t{0xffU} << 8U;
+    std::uint64_t{0xFB00U};          // GPR multisrc reserved bits; LAST at bit 10 is allowed
 constexpr std::uint64_t kSource1ReservedMask =
-    std::uint64_t{0xffU} << 24U;
+    std::uint64_t{0xFB00U} << 16U;
+constexpr std::uint64_t kSource0RegisterMode =
+    std::uint64_t{1U} << 43U;        // SRC1_R
+constexpr std::uint64_t kSource1RegisterMode =
+    std::uint64_t{1U} << 51U;        // SRC2_R
+constexpr std::uint64_t kSource0LastUse =
+    std::uint64_t{1U} << 10U;        // multisrc-gpr.LAST
+constexpr std::uint64_t kSource1LastUse =
+    std::uint64_t{1U} << 26U;        // multisrc-gpr.LAST in SRC2
 constexpr std::uint64_t kInstructionControlMask =
     (std::uint64_t{0x3U} << 40U) |  // repeat
     (std::uint64_t{1U} << 42U) |    // saturation
-    (std::uint64_t{1U} << 43U) |    // source0 R mode
     (std::uint64_t{1U} << 44U) |    // SS
     (std::uint64_t{1U} << 45U) |    // UL
     (std::uint64_t{1U} << 46U) |    // destination conversion
     (std::uint64_t{1U} << 47U) |    // EI
     (std::uint64_t{0x7U} << 48U) |  // condition
-    (std::uint64_t{1U} << 51U) |    // source1 R mode
     (std::uint64_t{0x3U} << 59U);   // JP / SY
 
 bool valid_opcode(const A840Cat2Opcode opcode) noexcept {
@@ -138,14 +144,18 @@ std::optional<std::uint64_t> encode_a840_cat2(
         return std::nullopt;
     }
 
-    // GPR indices occupy the low byte of each 16-bit multisrc field. The
-    // upper source bytes are restricted to zero (no abs/neg/half modifiers).
-    std::uint64_t word = kCat2Category | kFullPrecision;
+    // A GPR multisrc sets SRC1_R/SRC2_R and stores the register component in
+    // bits 0..7 of each 16-bit operand. LAST is the only supported source hint;
+    // all modifier, constant, relative and half-source encodings remain absent.
+    std::uint64_t word = kCat2Category | kFullPrecision |
+        kSource0RegisterMode | kSource1RegisterMode;
     word |= static_cast<std::uint64_t>(instruction.destination)
             << kDestinationShift;
     word |= static_cast<std::uint64_t>(instruction.source0);
     word |= static_cast<std::uint64_t>(instruction.source1)
             << kSource1Shift;
+    if (instruction.source0_last_use) word |= kSource0LastUse;
+    if (instruction.source1_last_use) word |= kSource1LastUse;
     word |= static_cast<std::uint64_t>(instruction.opcode)
             << kOpcodeShift;
     return word;
@@ -156,7 +166,9 @@ std::optional<A840DecodedCat2Instruction> decode_a840_cat2(
     if (((word >> 61U) & 0x7U) != 0b010U ||
         (word & (kSource0ReservedMask | kSource1ReservedMask |
                  kInstructionControlMask)) != 0U ||
-        (word & kFullPrecision) == 0U) {
+        (word & kFullPrecision) == 0U ||
+        (word & kSource0RegisterMode) == 0U ||
+        (word & kSource1RegisterMode) == 0U) {
         return std::nullopt;
     }
 
@@ -170,7 +182,9 @@ std::optional<A840DecodedCat2Instruction> decode_a840_cat2(
         opcode,
         static_cast<std::uint8_t>((word >> kDestinationShift) & 0xffU),
         static_cast<std::uint8_t>(word & 0xffU),
-        static_cast<std::uint8_t>((word >> kSource1Shift) & 0xffU)};
+        static_cast<std::uint8_t>((word >> kSource1Shift) & 0xffU),
+        (word & kSource0LastUse) != 0U,
+        (word & kSource1LastUse) != 0U};
 }
 
 A840MachineLoweringResult lower_a840_machine_ir(
@@ -382,11 +396,27 @@ A840ScalarCompileResult compile_a840_scalar_alu_candidate(
             return result;
         }
 
+        const auto source0_interval = intervals.find(machine.source0);
+        const auto source1_interval = intervals.find(machine.source1);
+        if (source0_interval == intervals.end() ||
+            source1_interval == intervals.end()) {
+            add_diagnostic(result, machine.source_instruction_index,
+                           "source value has no verified live interval");
+            result.instruction_words.clear();
+            result.assignments.clear();
+            return result;
+        }
+        const bool source0_last_use =
+            source0_interval->second.end == machine.source_instruction_index;
+        const bool source1_last_use =
+            source1_interval->second.end == machine.source_instruction_index;
         const auto word = encode_a840_cat2({
             machine.opcode,
             destination->physical_register,
             source0->physical_register,
-            source1->physical_register});
+            source1->physical_register,
+            source0_last_use,
+            source1_last_use});
         if (!word.has_value()) {
             add_diagnostic(result, machine.source_instruction_index,
                            "Cat2 encoder rejected a machine instruction");

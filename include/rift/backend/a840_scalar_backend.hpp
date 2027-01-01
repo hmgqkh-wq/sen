@@ -28,6 +28,8 @@ struct A840Cat2Instruction final {
     std::uint8_t destination{0U};
     std::uint8_t source0{0U};
     std::uint8_t source1{0U};
+    bool source0_last_use{false};
+    bool source1_last_use{false};
 };
 
 struct A840DecodedCat2Instruction final {
@@ -35,6 +37,8 @@ struct A840DecodedCat2Instruction final {
     std::uint8_t destination{0U};
     std::uint8_t source0{0U};
     std::uint8_t source1{0U};
+    bool source0_last_use{false};
+    bool source1_last_use{false};
 };
 
 struct A840MachineInstruction final {

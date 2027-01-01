@@ -36,6 +36,8 @@ RIFT_TEST(test_a840_cat2_encoder_and_decoder_round_trip_strict_gpr_fields) {
     const std::uint64_t expected =
         (std::uint64_t{0b010U} << 61U) |
         (std::uint64_t{1U} << 52U) |
+        (std::uint64_t{1U} << 51U) |
+        (std::uint64_t{1U} << 43U) |
         (std::uint64_t{0x10U} << 53U) |
         (std::uint64_t{3U} << 32U) |
         (std::uint64_t{2U} << 16U) |
@@ -48,6 +50,8 @@ RIFT_TEST(test_a840_cat2_encoder_and_decoder_round_trip_strict_gpr_fields) {
     RIFT_CHECK(decoded->destination == 3U);
     RIFT_CHECK(decoded->source0 == 1U);
     RIFT_CHECK(decoded->source1 == 2U);
+    RIFT_CHECK(!decoded->source0_last_use);
+    RIFT_CHECK(!decoded->source1_last_use);
 
     RIFT_CHECK(!decode_a840_cat2(0U).has_value());
     RIFT_CHECK(!decode_a840_cat2(*encoded | (std::uint64_t{1U} << 42U)).has_value());
@@ -213,3 +217,64 @@ RIFT_TEST(test_a840_scalar_candidate_fails_closed_for_unsupported_ops) {
     RIFT_CHECK(result.assignments.empty());
 }
 
+
+
+RIFT_TEST(test_a840_cat2_add_u_matches_observed_a8xx_gen8_golden_vector) {
+    using namespace rift::backend;
+
+    // Observed in an Adreno 830 / A8XX Gen8 compute capture:
+    // add.u r0.x, r48.x, (last)r0.x
+    // The vector is a Gen8 ISA reference, not an Adreno 840 device proof.
+    const A840Cat2Instruction instruction{
+        A840Cat2Opcode::add_u, 0x00U, 0xC0U, 0x00U, false, true};
+    const auto encoded = encode_a840_cat2(instruction);
+    RIFT_CHECK(encoded.has_value());
+    RIFT_CHECK(*encoded == 0x42181800040000C0ULL);
+
+    const auto decoded = decode_a840_cat2(*encoded);
+    RIFT_CHECK(decoded.has_value());
+    RIFT_CHECK(decoded->opcode == A840Cat2Opcode::add_u);
+    RIFT_CHECK(decoded->destination == 0U);
+    RIFT_CHECK(decoded->source0 == 0xC0U);
+    RIFT_CHECK(decoded->source1 == 0U);
+    RIFT_CHECK(!decoded->source0_last_use);
+    RIFT_CHECK(decoded->source1_last_use);
+}
+
+RIFT_TEST(test_a840_cat2_rejects_non_gpr_and_missing_register_mode_fields) {
+    using namespace rift::backend;
+
+    const A840Cat2Instruction instruction{
+        A840Cat2Opcode::add_u, 0U, 0xC0U, 0U, false, true};
+    const auto encoded = encode_a840_cat2(instruction);
+    RIFT_CHECK(encoded.has_value());
+
+    RIFT_CHECK(!decode_a840_cat2(*encoded & ~(std::uint64_t{1U} << 43U)));
+    RIFT_CHECK(!decode_a840_cat2(*encoded & ~(std::uint64_t{1U} << 51U)));
+    RIFT_CHECK(!decode_a840_cat2(*encoded | (std::uint64_t{1U} << 8U)));
+    RIFT_CHECK(!decode_a840_cat2(*encoded | (std::uint64_t{1U} << 27U)));
+    RIFT_CHECK(!decode_a840_cat2(*encoded | (std::uint64_t{1U} << 14U)));
+    RIFT_CHECK(!decode_a840_cat2(*encoded | (std::uint64_t{1U} << 30U)));
+}
+
+RIFT_TEST(test_a840_cat2_emits_last_use_only_at_final_source_consumption) {
+    using namespace rift::backend;
+    using rift::ir::ValueType;
+
+    auto function = make_add_xor_function();
+    const A840ScalarCompileResult compiled =
+        compile_a840_scalar_alu_candidate(function, {platform::kAdreno840ChipId, 8U});
+    RIFT_CHECK(compiled.success);
+    RIFT_CHECK(compiled.instruction_words.size() == 2U);
+
+    // In add-then-xor, the input values are consumed by add and are not used
+    // again; the temporary add result is consumed by xor. All those source
+    // reads are final uses, while the XOR result itself remains the return.
+    for (const std::uint64_t word : compiled.instruction_words) {
+        const auto decoded = decode_a840_cat2(word);
+        RIFT_CHECK(decoded.has_value());
+        RIFT_CHECK(decoded->source0_last_use);
+        RIFT_CHECK(decoded->source1_last_use);
+    }
+    (void)ValueType::u32;
+}

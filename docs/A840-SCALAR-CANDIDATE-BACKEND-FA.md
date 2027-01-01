@@ -66,3 +66,28 @@ scalar importer موجود lower می‌کند و تنها در صورت موف�
 اجرا می‌کند و نتیجهٔ add/xor را با oracle محاسباتی مقایسه می‌کند. این آزمون
 خطاهای نگاشت SSA به رجیستر و ترتیب تولید کلمات را می‌گیرد، اما جای آزمون روی
 سخت‌افزار Adreno 840 را نمی‌گیرد.
+
+
+## اصلاح encoder Cat2 با golden vector مستقل A8XX Gen8
+
+بازبینی عمیق‌تر نشان داد نسخهٔ قبلی encoder فقط word format را از round-trip
+داخلی عبور می‌داد و دو فیلد ضروری GPR source را تنظیم نمی‌کرد. نسخهٔ جدید:
+- `SRC1_R` و `SRC2_R` را برای هر دو منبع GPR فعال می‌کند.
+- `FULL=1` را برای operandهای ۳۲بیتی نگه می‌دارد.
+- دو فیلد ۱۶بیتی multisrc را با رجیستر GPR در bits 0..7 و `LAST` در bit 10
+  مدل می‌کند؛ modifier، constant، relative و half-source همچنان رد می‌شوند.
+- `LAST` را از live interval هر ورودی محاسبه می‌کند و تنها در آخرین مصرف همان
+  مقدار قرار می‌دهد.
+- decoder اکنون نبودن هرکدام از فیلدهای register-mode یا presence فیلدهای
+  modifier/encodingهای خارج از زیرمجموعه را fail-closed رد می‌کند.
+
+Golden vector تازه:
+`add.u r0.x, r48.x, (last)r0.x` → `0x42181800040000c0`.
+این word در capture واقعی Adreno 830 از خانوادهٔ A8XX Gen8 ثبت شده و با قالب
+Cat2 در metadata عمومی IR3 سازگار است. این یک تأیید مستقل از round-trip داخلی
+است، ولی **مدرک اجرای Adreno 840 نیست**؛ backend همچنان candidate-only است و
+هیچ word از این encoder به KGSL ارسال نمی‌شود.
+
+مراجع دادهٔ encoding و golden vector:
+- https://github.com/marchaesen/vcxsrv/blob/d0a1eaf7ee15fcdf4f683388a88fec49078e6408/mesalib/src/freedreno/isa/ir3-cat2.xml
+- https://github.com/scarletnx/xspe/blob/fdff32904459b60b08aa5b5bdfcd2a3731e0fcaa/tests/isa/adreno/compute.lisp

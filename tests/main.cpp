@@ -20,6 +20,10 @@ void test_optimizer_removes_dead_pure_instructions();
 void test_spsc_ring_preserves_order_and_reports_drops();
 void test_spsc_ring_concurrent_transfer();
 void test_a840_cat2_encoder_and_decoder_round_trip_strict_gpr_fields();
+
+void test_a840_cat2_add_u_matches_observed_a8xx_gen8_golden_vector();
+void test_a840_cat2_rejects_non_gpr_and_missing_register_mode_fields();
+void test_a840_cat2_emits_last_use_only_at_final_source_consumption();
 void test_a840_machine_lowering_maps_supported_scalar_ir_only();
 void test_a840_scalar_candidate_compiler_allocates_gprs_and_emits_cat2_words();
 void test_a840_scalar_candidate_rejects_unknown_architecture_and_spilling();
@@ -228,6 +232,10 @@ int main() {
  RIFT_RUN(test_spsc_ring_preserves_order_and_reports_drops);
  RIFT_RUN(test_spsc_ring_concurrent_transfer);
  RIFT_RUN(test_a840_cat2_encoder_and_decoder_round_trip_strict_gpr_fields);
+
+ RIFT_RUN(test_a840_cat2_add_u_matches_observed_a8xx_gen8_golden_vector);
+ RIFT_RUN(test_a840_cat2_rejects_non_gpr_and_missing_register_mode_fields);
+ RIFT_RUN(test_a840_cat2_emits_last_use_only_at_final_source_consumption);
  RIFT_RUN(test_a840_machine_lowering_maps_supported_scalar_ir_only);
  RIFT_RUN(test_a840_scalar_candidate_compiler_allocates_gprs_and_emits_cat2_words);
  RIFT_RUN(test_a840_scalar_candidate_rejects_unknown_architecture_and_spilling);
