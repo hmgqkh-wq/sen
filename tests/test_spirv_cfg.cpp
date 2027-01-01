@@ -721,5 +721,33 @@ RIFT_TEST(test_spirv_cfg_emits_executable_vulkan11_compute_wrapper) {
     }
     RIFT_CHECK(has_function_call);
     RIFT_CHECK(has_storage_variable);
+
+    const auto dynamic_emitted =
+        rift::spirv::emit_cfg_compute_module(function, 17U, true);
+    if (!dynamic_emitted.success) {
+        for (const std::string& diagnostic : dynamic_emitted.diagnostics) {
+            std::cerr << "dynamic-input CFG emission diagnostic: "
+                      << diagnostic << '\\n';
+        }
+    }
+    RIFT_CHECK(dynamic_emitted.success);
+    RIFT_CHECK(!dynamic_emitted.words.empty());
+    RIFT_CHECK(vulkan11.Validate(
+        dynamic_emitted.words.data(), dynamic_emitted.words.size()));
+
+    bool has_storage_load = false;
+    bool has_function_call_dynamic = false;
+    for (std::size_t offset = 5U; offset < dynamic_emitted.words.size();) {
+        const std::uint32_t header = dynamic_emitted.words[offset];
+        const std::size_t word_count = static_cast<std::size_t>(header >> 16U);
+        const std::uint32_t opcode = header & 0xffffU;
+        if (opcode == 61U) has_storage_load = true; // OpLoad
+        if (opcode == 57U) has_function_call_dynamic = true; // OpFunctionCall
+        RIFT_CHECK(word_count > 0U);
+        RIFT_CHECK(word_count <= dynamic_emitted.words.size() - offset);
+        offset += word_count;
+    }
+    RIFT_CHECK(has_storage_load);
+    RIFT_CHECK(has_function_call_dynamic);
 }
 
