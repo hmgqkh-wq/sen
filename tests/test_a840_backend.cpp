@@ -89,7 +89,7 @@ RIFT_TEST(test_a840_scalar_candidate_compiler_allocates_gprs_and_emits_cat2_word
     RIFT_CHECK(first->opcode == A840Cat2Opcode::add_u);
     RIFT_CHECK(second->opcode == A840Cat2Opcode::xor_b);
 
-    const auto register_of = [&result](const ir::ValueId value) {
+    const auto register_of = [&result](const rift::ir::ValueId value) {
         for (const auto& item : result.assignments)
             if (item.value == value) return item.physical_register;
         return std::uint8_t{0xffU};
@@ -112,11 +112,11 @@ RIFT_TEST(test_a840_scalar_candidate_rejects_unknown_architecture_and_spilling) 
     RIFT_CHECK(wrong_chip.instruction_words.empty());
 
     const auto no_registers = compile_a840_scalar_alu_candidate(
-        function, {kAdreno840ChipId, 0U});
+        function, {rift::platform::kAdreno840ChipId, 0U});
     RIFT_CHECK(!no_registers.success);
 
     const auto too_few_registers = compile_a840_scalar_alu_candidate(
-        function, {kAdreno840ChipId, 2U});
+        function, {rift::platform::kAdreno840ChipId, 2U});
     RIFT_CHECK(!too_few_registers.success);
     RIFT_CHECK(too_few_registers.instruction_words.empty());
     RIFT_CHECK(too_few_registers.assignments.empty());
