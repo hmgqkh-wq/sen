@@ -98,7 +98,9 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
         result.device_info_valid && info.chip_id == kAdreno840ChipId;
     rift::platform::KgslBuffer runtime_command_buffer;
     rift::platform::KgslMemoryResult runtime_command_alloc{};
+    rift::platform::KgslMemoryResult runtime_command_sync{};
     bool runtime_command_mapped = false;
+    bool runtime_command_sync_attempted = false;
     bool runtime_nop_submit_attempted = false;
     bool runtime_nop_timestamp_retired = false;
     rift::platform::KgslSubmissionResult runtime_nop_submit{};
@@ -116,14 +118,22 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
                     runtime_command_buffer.mapped_bytes().data(),
                     nop_packet.data(),
                     nop_packet_dwords * sizeof(std::uint32_t));
-                const rift::platform::KgslIndirectBuffer indirect{
-                    &runtime_command_buffer, 0U,
-                    nop_packet_dwords * sizeof(std::uint32_t)};
-                runtime_nop_submit_attempted = true;
-                runtime_nop_submit = runtime_context.submit(
-                    std::span<const rift::platform::KgslIndirectBuffer>{
-                        &indirect, 1U},
-                    std::span<const rift::platform::KgslBuffer* const>{});
+
+                // Explicitly clean CPU-written command-buffer data before the
+                // kernel can expose it to the Adreno command processor.
+                runtime_command_sync_attempted = true;
+                runtime_command_sync = runtime_command_buffer.sync_to_gpu(
+                    0U, nop_packet_dwords * sizeof(std::uint32_t));
+                if (runtime_command_sync) {
+                    const rift::platform::KgslIndirectBuffer indirect{
+                        &runtime_command_buffer, 0U,
+                        nop_packet_dwords * sizeof(std::uint32_t)};
+                    runtime_nop_submit_attempted = true;
+                    runtime_nop_submit = runtime_context.submit(
+                        std::span<const rift::platform::KgslIndirectBuffer>{
+                            &indirect, 1U},
+                        std::span<const rift::platform::KgslBuffer* const>{});
+                }
                 if (runtime_nop_submit) {
                     runtime_nop_wait = runtime_context.wait_timestamp(
                         runtime_nop_submit.timestamp, 5000U);
@@ -144,7 +154,7 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
     char report[6144]{};
     const int written = std::snprintf(
         report, sizeof(report),
-        "{\"schema\":\"rift-kgsl-feasibility-v5\","
+        "{\"schema\":\"rift-kgsl-feasibility-v6\","
         "\"device_hint\":\"Adreno 840 / OnePlus 15\","
         "\"kgsl\":{"
             "\"node\":\"/dev/kgsl-3d0\","
@@ -236,6 +246,9 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
             "\"command_buffer_allocated\":%s,"
             "\"command_buffer_alloc_errno\":%d,"
             "\"command_buffer_mapped\":%s,"
+            "\"command_buffer_sync_attempted\":%s,"
+            "\"command_buffer_sync_succeeded\":%s,"
+            "\"command_buffer_sync_errno\":%d,"
             "\"nop_submit_attempted\":%s,"
             "\"nop_submit_succeeded\":%s,"
             "\"nop_submit_status\":%u,"
@@ -328,6 +341,9 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
         json_bool(static_cast<bool>(runtime_command_alloc)),
         runtime_command_alloc.system_error,
         json_bool(runtime_command_mapped),
+        json_bool(runtime_command_sync_attempted),
+        json_bool(static_cast<bool>(runtime_command_sync)),
+        runtime_command_sync.system_error,
         json_bool(runtime_nop_submit_attempted),
         json_bool(static_cast<bool>(runtime_nop_submit)),
         static_cast<unsigned int>(runtime_nop_submit.status),
@@ -339,7 +355,7 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
 
     if (written < 0 || static_cast<std::size_t>(written) >= sizeof(report)) {
         return env->NewStringUTF(
-            "{\"schema\":\"rift-kgsl-feasibility-v5\","
+            "{\"schema\":\"rift-kgsl-feasibility-v6\","
             "\"error\":\"report_format_failed\"}");
     }
     return env->NewStringUTF(report);
