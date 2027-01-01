@@ -256,8 +256,8 @@ continue normally.
 
 ## RIFT v0.17.0 — packed unsigned 4x8 integer dot-product probe
 
-A separate Android action builds a RIFT GraphFunction with 64 chained
-`dot_u8x4_unsigned` operations and emits SPIR-V `OpUDotKHR` using the packed
+A separate Android action builds a RIFT GraphFunction with 64 independent
+`dot_u8x4_unsigned` operations and a balanced reduction and emits SPIR-V `OpUDotKHR` using the packed
 4x8-bit format. The feature is enabled only through the reported
 `shaderIntegerDotProduct` support, and the benchmark is skipped with an
 explicit status when packed unsigned acceleration is not advertised.
@@ -283,3 +283,16 @@ tree combines their results, exposing instruction-level parallelism instead
 of serializing every dot operation into one dependency chain. Its report
 counts UDOT operations separately from reduction adds and derives UDOT/s from
 the timestamp sample; it does not call that rate native instruction throughput.
+
+
+## RIFT v0.18.0 — correct the packed-dot CPU verification oracle
+
+The v0.17 packed-dot shader performs one parallel fan-out of 64 independent
+`OpUDotKHR` operations per invocation and combines them with 63 reduction
+adds. The previous CPU oracle accidentally repeated this entire fan-out 64
+times per dispatch, modeling a serial chain that the shader did not execute.
+The oracle now evaluates exactly one fan-out/reduction per dispatch, matching
+the emitted GraphFunction. The JSON report labels this verification model
+explicitly. Shader generation, buffers, dispatch count, barriers, and timestamp
+windows are unchanged. This correction fixes validation semantics; it is not
+a GPU performance optimization.
