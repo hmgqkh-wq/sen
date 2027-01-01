@@ -1,0 +1,84 @@
+# RIFT / A840 FORGE — Agent Instructions
+
+## Mission
+
+The long-term target is a substantial, repeatable improvement in graphics performance and stability on Qualcomm Adreno 840 while preserving rendering correctness. Do not reduce the project to diagnostics, logging, or toy compute demonstrations. Use probes to build the compiler and measurement foundations for real optimization work.
+
+A successful build, valid SPIR-V module, or correct output from a small compute shader is not itself a performance achievement. A performance claim requires repeatable on-device A/B evidence, a controlled workload, correctness checks, and an exact explanation of the measured interval.
+
+## Architecture truth
+
+The currently demonstrated execution path is:
+
+`RIFT IR / GraphFunction → SPIR-V → Android Vulkan system driver → Adreno 840`
+
+This is not yet a Turnip replacement, Vulkan ICD, native Adreno machine-code backend, proof that a game loads RIFT shaders, or proof of higher in-game FPS. Do not claim any of those capabilities without implementation and device evidence.
+
+The KGSL probe checks limited device properties and resource lifecycles; it does not submit GPU commands through KGSL. Vulkan probes must use buffers and shaders owned by the RIFT app, not game-owned data.
+
+## Engineering workflow
+
+1. Inspect the active branch, recent commits, related code, tests, and workflows before editing.
+2. Preserve the active branch `RIFT-A840` unless a migration is explicitly requested.
+3. Use isolated branches/worktrees for parallel investigations. Never have agents concurrently edit or push overlapping changes to the same working tree.
+4. Add regression tests with semantic compiler changes. Invalid IR or unsupported SPIR-V must fail closed without partially emitted modules.
+5. Preserve C++20 and strict compiler warnings. Never weaken warnings, sanitizers, validators, or fuzzing just to obtain a green build.
+6. Run focused tests first, then full host tests/CTest/fuzzing, then Android ARM64 builds and APK assembly.
+7. Fix failures before delivery. Verify the final CI run, inspect artifact metadata, download the artifact, check archive integrity, inspect APK contents, and record SHA-256.
+8. Keep app versionCode/versionName and CI artifact labels synchronized. Never call an APK from an earlier commit the latest build.
+9. Prefer small reviewable commits; avoid no-op commits and unnecessary CI runs.
+
+## Measurement requirements
+
+### Correctness first
+- Validate every emitted shader for its declared SPIR-V/Vulkan target.
+- Prefer runtime-varying inputs in app-owned buffers so the driver cannot fold the entire benchmark into constants.
+- Compare device readback with an independent CPU oracle, including unsigned wraparound and all warm-up/timed iterations.
+- Never read or modify game/application data.
+
+### Keep benchmark classes separate
+Build distinct tests for:
+- serial dependency-chain latency;
+- parallel integer ALU throughput;
+- floating-point throughput and precision behavior;
+- storage-buffer/cache/memory-access patterns and bandwidth;
+- workgroup sizing, occupancy proxies, and dispatch scaling;
+- command recording/submission and synchronization overhead.
+
+Do not label serial dependency-chain latency as parallel ALU throughput. Do not infer bandwidth from a tiny single-word buffer. Do not call CPU submit-to-fence wall time GPU time.
+
+For every GPU timestamp interval, specify exactly which dispatches, buffer accesses, memory dependencies, barriers, and query operations it includes. Keep warm-up outside timed intervals. Record timestamp period/valid bits and handle timestamp wraparound.
+
+### Performance evidence
+- Warm up and repeat timed runs; report median and spread, and p95 only with sufficient samples.
+- Record device/build/driver identity and all workload parameters.
+- Treat thermals, clocks/power state, display refresh, game build/scene/path, and background activity as confounders.
+- Compare identical workloads on the same device and driver configuration.
+- Claim a gain only when it survives repeatable controlled A/B runs and correctness validation. If noisy, report inconclusive.
+
+## Compiler and optimization principles
+
+- Preserve integer semantics, floating-point constraints, control-flow correctness, and memory ordering.
+- Model effects and dependencies before reordering, removing, or combining memory operations.
+- Prefer verifiable IR transforms and property/differential tests before architecture-specific lowering.
+- Make optimization decisions inspectable when useful, but do not ship logging-only work as a performance feature.
+- Explore autotuning only with correctness gates, bounded runtime, reproducibility, and rollback of invalid candidates.
+- Treat native Adreno code generation as a separate milestone requiring ISA/disassembly evidence and hardware validation. SPIR-V is not native A840 code.
+
+## Android/device constraints
+
+- Target: OnePlus 15 / Adreno 840, chip ID `0x44050a31`.
+- Assume no root and no Shizuku. Experiments must work as an ordinary app using bounded, app-owned allocations and supported Vulkan interfaces.
+- Do not require privileged driver replacement or hidden system permissions.
+- CI success proves compilation only. Device execution must be confirmed by an on-device report.
+
+## Validation entry points
+
+- Host sanitizer tests, CTest, and SPIR-V fuzzing: `.github/workflows/rift-ci.yml`.
+- Android ARM64 libraries and probe APK: `.github/workflows/rift-ci.yml`.
+- Dedicated probe APK build: `.github/workflows/rift-a840-android-probe.yml`.
+- Android native probe: `app/kgsl-probe/`.
+- Android library export: `scripts/build-android.sh`.
+- Pinned SPIRV-Tools/SPIR-V-Headers and target definitions: root `CMakeLists.txt`.
+
+When reporting completion, include the commit, CI run, artifact identity, validation performed, and remaining device-only checks. Be direct about blockers. Never promise background work.
