@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "name": "RIFT A840 Vulkan ICD Proxy",
+  "description": "Independent RIFT Vulkan ICD proxy for Adreno 840. The initial backend forwards Vulkan execution to the Qualcomm system ICD; RIFT applies conservative command-buffer state optimization.",
+  "author": "RIFT A840 Project",
+  "packageVersion": "0.1.0",
+  "vendor": "Qualcomm",
+  "driverVersion": "0.1.0",
+  "minApi": 28,
+  "libraryName": "libvulkan_rift.so"
+}

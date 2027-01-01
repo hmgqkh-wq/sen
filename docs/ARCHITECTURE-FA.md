@@ -94,3 +94,10 @@ This remains a host-side planning primitive. It still does not record Vulkan bar
 ### Conservative scheduling for unmodeled side effects
 
 A graph node defaults to `conservative_order`. Unless the frontend explicitly marks both adjacent nodes as `complete_effects`, the compiler adds an insertion-order edge between them. This prevents reordering across commands whose observable effects are not yet represented in the resource model, such as queries, timestamps, transform feedback, presentation state, or external synchronization. Parallel waves are therefore an opt-in optimization, not an assumption derived solely from disjoint memory ranges. The frontend may opt in only after it has captured every observable effect and dependency for the node.
+
+ 
+## Android ICD proxy (initial host-loadable backend)
+
+The Android product target is a loader-consumable Vulkan ICD shared library, packaged as a flat AdrenoTools ZIP containing libvulkan_rift.so and meta.json. The initial proxy dynamically loads Qualcomm's existing Adreno vendor ICD from the Android vendor linker namespace, negotiates the downstream loader/ICD interface, forwards instance/device entry points, and tracks Vulkan command-buffer lifetime. Its first conservative optimization omits only a consecutive duplicate vkCmdBindPipeline with the same bind point and pipeline in one tracked command buffer. State is invalidated on command-buffer begin/reset/free, command-pool reset/destroy, secondary-command execution and pipeline destruction.
+
+This proxy does not contain a native Adreno instruction backend and does not replace Qualcomm's shader compiler. Its product value is a host-consumable RIFT dispatch/interception point that can grow into verified compiler/runtime optimizations while preserving the system driver's hardware interface. The Qualcomm vendor library path and successful forwarding must be verified on the target device; APK/CI success is not proof of a working ICD.
