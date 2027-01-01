@@ -14,7 +14,9 @@ The currently demonstrated execution path is:
 
 This is not yet a Turnip replacement, Vulkan ICD, native Adreno machine-code backend, proof that a game loads RIFT shaders, or proof of higher in-game FPS. Do not claim any of those capabilities without implementation and device evidence.
 
-The KGSL probe checks limited device properties and resource lifecycles; it does not submit GPU commands through KGSL. Vulkan probes must use buffers and shaders owned by the RIFT app, not game-owned data.
+The KGSL probe checks limited device properties and resource lifecycles; it does not submit GPU commands through KGSL.
+
+The direct KGSL runtime memory layer provides owned GPU allocations, optional CPU mappings, and explicit CPU/GPU cache synchronization using the KGSL UAPI. It still does not submit command buffers or execute shaders. Buffers must remain alive until all GPU work referencing them has retired; queue/timeline ownership must be implemented before use by an asynchronous command scheduler. Vulkan probes must use buffers and shaders owned by the RIFT app, not game-owned data.
 
 ## Engineering workflow
 
