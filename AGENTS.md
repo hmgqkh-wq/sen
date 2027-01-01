@@ -20,7 +20,7 @@ The direct KGSL runtime now provides:
 - owned GPU allocations, optional CPU mappings, and explicit CPU/GPU cache synchronization using the KGSL UAPI;
 - a move-only Vulkan-typed context lifecycle using DRAWCTXT_CREATE/DESTROY;
 - bounded context/timestamp waits using DEVICE_WAITTIMESTAMP_CTXTID;
-- a typed KGSL_SUBMIT_COMMANDS adapter (preferred) with a KGSL_GPU_COMMAND legacy fallback; both validate context/buffer ownership and indirect-buffer ranges and return the submitted timestamp;
+- a typed KGSL_SUBMIT_COMMANDS adapter (preferred) with a KGSL_GPU_COMMAND legacy fallback; both validate context/buffer ownership and indirect-buffer ranges and return the submitted timestamp. Submission descriptor counts are bounded by the OnePlus kernel's KGSL_MAX_NUMIBS=2000, counting executable IBs and memory-list descriptors together for the modern ioctl;
 - read-only KGSL properties for PFP/PM4 firmware revisions, optional GPMU revision/features, UCHE GMEM virtual address, highest bank bit and GPU address bitness;
 - optional offline shader-compiler reference capture using Vulkan KHR pipeline executable properties; internal representations are exported as base64 in the probe JSON within a 256 KiB per-report budget. This is never an RIFT runtime dependency and does not make the Qualcomm compiler part of the target backend.
 - an independent Type-7 encoder for CP_NOP and CP_MEM_WRITE, plus a structural stream validator; the Android probe submits CP_NOP followed by CP_MEM_WRITE to a RIFT-owned output buffer only when KGSL reports Adreno 840 chip ID 0x44050A31, then waits for its timestamp and verifies CPU readback. This is a command-processor memory-write smoke test, not a shader/draw/compute workload.

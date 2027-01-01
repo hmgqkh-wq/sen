@@ -25,7 +25,8 @@ constexpr std::uint32_t kKgslContextPreamble = 0x00000010U;
 constexpr std::uint32_t kKgslContextTypeVk = 5U;
 constexpr std::uint32_t kKgslContextTypeShift = 20U;
 constexpr std::size_t kKgslMaximumCommandBuffers = 64U;
-constexpr std::size_t kKgslMaximumMemoryObjects = 4096U;
+constexpr std::size_t kKgslMaximumMemoryObjects = 2000U;
+constexpr std::size_t kKgslMaximumCommandDescriptors = 2000U;
 
 #if defined(__ANDROID__)
 
@@ -147,6 +148,23 @@ bool valid_kgsl_command_range(
            (size_bytes & 3U) == 0U &&
            offset_bytes <= allocation_size &&
            size_bytes <= allocation_size - offset_bytes;
+}
+
+bool valid_kgsl_submission_counts(
+    const std::size_t command_buffer_count,
+    const std::size_t memory_object_count) noexcept {
+    if (command_buffer_count == 0U ||
+        command_buffer_count > kKgslMaximumCommandBuffers ||
+        memory_object_count > kKgslMaximumMemoryObjects ||
+        command_buffer_count > kKgslMaximumCommandDescriptors) {
+        return false;
+    }
+
+    // OnePlus KGSL_MAX_NUMIBS is 2000. In KGSL_SUBMIT_COMMANDS, both
+    // executable IB descriptors and KGSL_IBDESC_MEMLIST entries are
+    // traversed through the single cmdlist/numcmds pair.
+    return memory_object_count <=
+        kKgslMaximumCommandDescriptors - command_buffer_count;
 }
 
 bool kgsl_timestamp_has_reached(
@@ -285,9 +303,8 @@ KgslSubmissionResult KgslContext::submit(
     if (!valid()) {
         return {KgslSubmissionStatus::context_not_created, 0, 0U};
     }
-    if (command_buffers.empty() ||
-        command_buffers.size() > kKgslMaximumCommandBuffers ||
-        memory_objects.size() > kKgslMaximumMemoryObjects) {
+    if (!valid_kgsl_submission_counts(
+            command_buffers.size(), memory_objects.size())) {
         return {KgslSubmissionStatus::invalid_argument, 0, 0U};
     }
 

@@ -54,6 +54,9 @@ struct KgslSubmissionResult final {
     std::size_t allocation_size,
     std::size_t offset_bytes,
     std::size_t size_bytes) noexcept;
+[[nodiscard]] bool valid_kgsl_submission_counts(
+    std::size_t command_buffer_count,
+    std::size_t memory_object_count) noexcept;
 [[nodiscard]] bool kgsl_timestamp_has_reached(
     std::uint32_t completed_timestamp,
     std::uint32_t target_timestamp) noexcept;

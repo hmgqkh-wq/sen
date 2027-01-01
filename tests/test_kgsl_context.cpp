@@ -111,3 +111,18 @@ RIFT_TEST(test_kgsl_rejected_submission_is_not_accepted) {
 
     RIFT_CHECK(!static_cast<bool>(result));
 }
+
+
+RIFT_TEST(test_kgsl_submission_descriptor_count_limits) {
+    using rift::platform::valid_kgsl_submission_counts;
+
+    RIFT_CHECK(valid_kgsl_submission_counts(1U, 0U));
+    RIFT_CHECK(valid_kgsl_submission_counts(64U, 1936U));
+    RIFT_CHECK(valid_kgsl_submission_counts(1U, 1999U));
+    RIFT_CHECK(!valid_kgsl_submission_counts(64U, 1937U));
+    RIFT_CHECK(!valid_kgsl_submission_counts(1U, 2000U));
+    RIFT_CHECK(!valid_kgsl_submission_counts(65U, 0U));
+    RIFT_CHECK(!valid_kgsl_submission_counts(0U, 1U));
+    RIFT_CHECK(!valid_kgsl_submission_counts(
+        std::numeric_limits<std::size_t>::max(), 1U));
+}

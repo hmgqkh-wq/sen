@@ -30,6 +30,7 @@ void test_kgsl_memory_range_validation();
 void test_kgsl_context_flag_composition();
 void test_host_kgsl_context_is_platform_gated();
 void test_kgsl_command_range_validation();
+void test_kgsl_submission_descriptor_count_limits();
 void test_kgsl_timestamp_sequence_comparison();
 void test_host_kgsl_submit_requires_a_live_context();
 void test_kgsl_context_faulted_submission_remains_accepted();
@@ -142,6 +143,7 @@ int main() {
  RIFT_RUN(test_kgsl_context_flag_composition);
  RIFT_RUN(test_host_kgsl_context_is_platform_gated);
  RIFT_RUN(test_kgsl_command_range_validation);
+ RIFT_RUN(test_kgsl_submission_descriptor_count_limits);
  RIFT_RUN(test_kgsl_timestamp_sequence_comparison);
  RIFT_RUN(test_host_kgsl_submit_requires_a_live_context);
  RIFT_RUN(test_kgsl_context_faulted_submission_remains_accepted);
