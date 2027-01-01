@@ -62,12 +62,12 @@ public:
     // Flushes CPU writes before GPU access. It does not submit or wait for work.
     [[nodiscard]] KgslMemoryResult sync_to_gpu(
         std::size_t offset,
-        std::size_t length) noexcept;
+        std::size_t length) const noexcept;
 
     // Invalidates CPU cache lines after the caller has waited for GPU completion.
     [[nodiscard]] KgslMemoryResult sync_from_gpu(
         std::size_t offset,
-        std::size_t length) noexcept;
+        std::size_t length) const noexcept;
 
     void reset() noexcept;
 
