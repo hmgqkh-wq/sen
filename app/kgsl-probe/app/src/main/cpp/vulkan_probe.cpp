@@ -444,8 +444,7 @@ bool prepare_rift_compiler_shader(State& s) {
     s.compiler_workgroup_size = 1U;
     s.compiler_group_count = 1U;
     s.buffer_bytes = kBufferBytes;
-    s.compiler_operation_count = chain_repetitions *
-        (packed_dot_product ? 1U : 3U);
+    s.compiler_operation_count = chain_repetitions * 3U;
     s.compiler_measured_integer_ops =
         static_cast<std::uint64_t>(s.compiler_operation_count) *
         static_cast<std::uint64_t>(kBenchmarkDispatchCount);
