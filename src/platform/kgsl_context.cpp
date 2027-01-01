@@ -434,15 +434,21 @@ KgslSubmissionResult KgslContext::submit(
         return {KgslSubmissionStatus::system_error, ENOMEM, 0U};
     }
 
-    if (::ioctl(descriptor_, kIoctlSubmitCommands, &modern) == 0) {
+    const int modern_result =
+        ::ioctl(descriptor_, kIoctlSubmitCommands, &modern);
+    const int modern_error = modern_result < 0 ? errno : 0;
+    if (modern_result == 0 || modern_error == EPROTO) {
+        const bool context_faulted = modern_error == EPROTO;
         pending_submissions_.push_back({
             modern.timestamp, std::move(retained_resources)});
         return {
-            KgslSubmissionStatus::success, 0, modern.timestamp,
+            context_faulted ? KgslSubmissionStatus::context_faulted
+                            : KgslSubmissionStatus::success,
+            modern_error,
+            modern.timestamp,
             KgslSubmissionMechanism::submit_commands};
     }
 
-    const int modern_error = errno;
     if (modern_error != ENOTTY && modern_error != ENOSYS &&
         modern_error != EOPNOTSUPP) {
         return {KgslSubmissionStatus::system_error, modern_error, 0U};
@@ -489,8 +495,9 @@ KgslSubmissionResult KgslContext::submit(
     legacy.context_id = id_;
     legacy.timestamp = 0U;
 
-    if (::ioctl(descriptor_, kIoctlGpuCommand, &legacy) < 0) {
-        const int legacy_error = errno;
+    const int legacy_result = ::ioctl(descriptor_, kIoctlGpuCommand, &legacy);
+    const int legacy_error = legacy_result < 0 ? errno : 0;
+    if (legacy_result < 0 && legacy_error != EPROTO) {
         if (legacy_error == ENOTTY || legacy_error == ENOSYS ||
             legacy_error == EOPNOTSUPP) {
             return {KgslSubmissionStatus::unsupported_ioctl, legacy_error, 0U};
@@ -498,10 +505,14 @@ KgslSubmissionResult KgslContext::submit(
         return {KgslSubmissionStatus::system_error, legacy_error, 0U};
     }
 
+    const bool context_faulted = legacy_error == EPROTO;
     pending_submissions_.push_back({
         legacy.timestamp, std::move(retained_resources)});
     return {
-        KgslSubmissionStatus::success, 0, legacy.timestamp,
+        context_faulted ? KgslSubmissionStatus::context_faulted
+                        : KgslSubmissionStatus::success,
+        legacy_error,
+        legacy.timestamp,
         KgslSubmissionMechanism::gpu_command_legacy};
 #else
     (void)command_buffers;
