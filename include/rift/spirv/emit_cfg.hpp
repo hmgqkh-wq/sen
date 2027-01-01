@@ -28,4 +28,12 @@ struct CfgEmissionResult final {
     std::uint32_t input_value,
     bool input_from_storage_buffer = false);
 
+
+ // Emits a RIFT-generated compute shader that processes one u32 per global
+ // invocation from a runtime StorageBuffer array. Each invocation reads and
+ // writes only its own element. local_size_x controls the SPIR-V workgroup size.
+ [[nodiscard]] CfgEmissionResult emit_cfg_compute_array_module(
+     const ir::GraphFunction& function,
+     std::uint32_t local_size_x = 64U);
+
 } // namespace rift::spirv

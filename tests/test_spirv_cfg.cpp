@@ -892,3 +892,40 @@ RIFT_TEST(test_spirv_cfg_emits_executable_vulkan11_compute_wrapper) {
     RIFT_CHECK(has_function_call_dynamic);
 }
 
+
+
+RIFT_TEST(test_emit_cfg_compute_array_module_supports_global_invocation_id) {
+    using rift::ir::BasicBlock;
+    using rift::ir::GraphFunction;
+    using rift::ir::Opcode;
+    using rift::ir::Terminator;
+    using rift::ir::TerminatorKind;
+    using rift::ir::ValueType;
+    using rift::ir::kInvalidBlock;
+    using rift::ir::kInvalidValue;
+
+    BasicBlock entry{
+        1U, {},
+        {{1U, Opcode::parameter_u32, kInvalidValue, kInvalidValue, 0U},
+         {2U, Opcode::constant_u32, kInvalidValue, kInvalidValue, 1664525U},
+         {3U, Opcode::multiply_u32, 1U, 2U, 0U},
+         {4U, Opcode::constant_u32, kInvalidValue, kInvalidValue, 1013904223U},
+         {5U, Opcode::add_u32, 3U, 4U, 0U}},
+        Terminator{TerminatorKind::return_value, kInvalidBlock,
+                   kInvalidBlock, kInvalidBlock, kInvalidValue, 5U},
+        kInvalidBlock, kInvalidBlock};
+    GraphFunction function{
+        "parallel_invocation_test", {ValueType::u32}, false,
+        ValueType::u32, {std::move(entry)}};
+
+    const auto emitted =
+        rift::spirv::emit_cfg_compute_array_module(function, 64U);
+    RIFT_CHECK(emitted.success);
+    RIFT_CHECK(emitted.diagnostics.empty());
+    RIFT_CHECK(!emitted.words.empty());
+
+    const auto invalid_size =
+        rift::spirv::emit_cfg_compute_array_module(function, 0U);
+    RIFT_CHECK(!invalid_size.success);
+    RIFT_CHECK(!invalid_size.diagnostics.empty());
+}

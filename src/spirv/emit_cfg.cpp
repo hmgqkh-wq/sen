@@ -966,4 +966,359 @@ CfgEmissionResult emit_cfg_compute_module(
     return result;
 }
 
+
+CfgEmissionResult emit_cfg_compute_array_module(
+    const GraphFunction& function,
+    const std::uint32_t local_size_x) {
+    CfgEmissionResult result;
+    if (local_size_x == 0U || local_size_x > 1024U) {
+        result.diagnostics.emplace_back(
+            "compute array wrapper local_size_x must be in [1, 1024]");
+        return result;
+    }
+
+    result = emit_cfg_compute_module(function, 0U, true);
+    if (!result.success || result.words.size() < 5U) return result;
+
+    std::uint32_t u32_type_id = 0U;
+    std::uint32_t block_type_id = 0U;
+    std::uint32_t buffer_variable_id = 0U;
+    std::uint32_t member_index_id = 0U;
+    std::uint32_t output_pointer_type_id = 0U;
+    std::uint32_t output_pointer_id = 0U;
+    std::uint32_t entry_point_id = 0U;
+    std::size_t first_type_offset = 0U;
+    std::size_t block_type_offset = 0U;
+    std::size_t first_function_offset = 0U;
+    std::size_t output_access_offset = 0U;
+
+    for (std::size_t offset = 5U; offset < result.words.size();) {
+        const std::uint32_t count = result.words[offset] >> 16U;
+        const auto opcode =
+            static_cast<SpvOp>(result.words[offset] & 0xffffU);
+        if (count == 0U ||
+            static_cast<std::size_t>(count) > result.words.size() - offset) {
+            result.diagnostics.emplace_back(
+                "malformed instruction while extending compute wrapper");
+            result.words.clear();
+            result.success = false;
+            return result;
+        }
+        if (first_type_offset == 0U &&
+            (opcode == SpvOpTypeVoid || opcode == SpvOpTypeInt ||
+             opcode == SpvOpTypeBool || opcode == SpvOpTypeFloat ||
+             opcode == SpvOpTypeFunction)) {
+            first_type_offset = offset;
+        }
+        if (opcode == SpvOpTypeInt && count == 4U &&
+            result.words[offset + 2U] == 32U &&
+            result.words[offset + 3U] == 0U) {
+            u32_type_id = result.words[offset + 1U];
+        }
+        if (opcode == SpvOpTypeStruct && count == 3U &&
+            result.words[offset + 2U] == u32_type_id) {
+            block_type_id = result.words[offset + 1U];
+            block_type_offset = offset;
+        }
+        if (opcode == SpvOpVariable && count == 4U &&
+            result.words[offset + 3U] ==
+                static_cast<std::uint32_t>(SpvStorageClassStorageBuffer)) {
+            buffer_variable_id = result.words[offset + 2U];
+        }
+        if (opcode == SpvOpEntryPoint && count >= 4U) {
+            entry_point_id = result.words[offset + 2U];
+        }
+        if (opcode == SpvOpFunction && first_function_offset == 0U) {
+            first_function_offset = offset;
+        }
+        if (opcode == SpvOpAccessChain && count == 4U &&
+            result.words[offset + 3U] == buffer_variable_id &&
+            buffer_variable_id != 0U) {
+            output_pointer_type_id = result.words[offset + 1U];
+            output_pointer_id = result.words[offset + 2U];
+            member_index_id = result.words[offset + 4U - 1U];
+            output_access_offset = offset;
+        }
+        offset += static_cast<std::size_t>(count);
+    }
+
+    // The global variable and access chain can appear after their declarations
+    // in the instruction stream, so resolve the access chain in a second pass.
+    if (u32_type_id == 0U || block_type_id == 0U ||
+        block_type_offset == 0U || buffer_variable_id == 0U ||
+        entry_point_id == 0U || first_type_offset == 0U ||
+        first_function_offset == 0U || output_access_offset == 0U ||
+        output_pointer_type_id == 0U || output_pointer_id == 0U) {
+        result.diagnostics.emplace_back(
+            "could not locate scalar storage wrapper declarations");
+        result.words.clear();
+        result.success = false;
+        return result;
+    }
+
+    std::uint32_t next_id = result.words[3U];
+    const auto allocate = [&next_id](std::uint32_t& id) {
+        if (next_id == 0U ||
+            next_id >= std::numeric_limits<std::uint32_t>::max()) {
+            return false;
+        }
+        id = next_id++;
+        return true;
+    };
+    std::uint32_t runtime_array_type_id = 0U;
+    std::uint32_t vector_type_id = 0U;
+    std::uint32_t input_vector_pointer_type_id = 0U;
+    std::uint32_t input_u32_pointer_type_id = 0U;
+    std::uint32_t global_id_variable_id = 0U;
+    std::uint32_t global_x_pointer_id = 0U;
+    std::uint32_t global_x_value_id = 0U;
+    if (!allocate(runtime_array_type_id) ||
+        !allocate(vector_type_id) ||
+        !allocate(input_vector_pointer_type_id) ||
+        !allocate(input_u32_pointer_type_id) ||
+        !allocate(global_id_variable_id) ||
+        !allocate(global_x_pointer_id) ||
+        !allocate(global_x_value_id)) {
+        result.diagnostics.emplace_back(
+            "SPIR-V ID space exhausted while building invocation-indexed wrapper");
+        result.words.clear();
+        result.success = false;
+        return result;
+    }
+
+    const auto make_instruction = [](
+        const SpvOp opcode, const std::vector<std::uint32_t>& operands) {
+        std::vector<std::uint32_t> words;
+        const std::size_t count = operands.size() + 1U;
+        if (count > static_cast<std::size_t>(kMaxInstructionWordCount)) {
+            return words;
+        }
+        words.reserve(count);
+        words.push_back(
+            (static_cast<std::uint32_t>(count) << 16U) |
+            static_cast<std::uint32_t>(opcode));
+        words.insert(words.end(), operands.begin(), operands.end());
+        return words;
+    };
+
+    std::vector<std::uint32_t> annotations;
+    const auto append_annotation = [&](
+        const SpvOp opcode, const std::vector<std::uint32_t>& operands) {
+        const auto words = make_instruction(opcode, operands);
+        if (words.empty()) return false;
+        annotations.insert(annotations.end(), words.begin(), words.end());
+        return true;
+    };
+    if (!append_annotation(
+            SpvOpDecorate,
+            {runtime_array_type_id,
+             static_cast<std::uint32_t>(SpvDecorationArrayStride), 4U}) ||
+        !append_annotation(
+            SpvOpDecorate,
+            {global_id_variable_id,
+             static_cast<std::uint32_t>(SpvDecorationBuiltIn),
+             static_cast<std::uint32_t>(SpvBuiltInGlobalInvocationId)})) {
+        result.diagnostics.emplace_back(
+            "failed to encode invocation-indexed decorations");
+        result.words.clear();
+        result.success = false;
+        return result;
+    }
+
+    std::vector<std::uint32_t> types;
+    const auto append_type = [&](
+        const SpvOp opcode, const std::vector<std::uint32_t>& operands) {
+        const auto words = make_instruction(opcode, operands);
+        if (words.empty()) return false;
+        types.insert(types.end(), words.begin(), words.end());
+        return true;
+    };
+    if (!append_type(SpvOpTypeRuntimeArray,
+                     {runtime_array_type_id, u32_type_id}) ||
+        !append_type(SpvOpTypeVector,
+                     {vector_type_id, u32_type_id, 3U}) ||
+        !append_type(SpvOpTypePointer,
+                     {input_vector_pointer_type_id,
+                      static_cast<std::uint32_t>(SpvStorageClassInput),
+                      vector_type_id}) ||
+        !append_type(SpvOpTypePointer,
+                     {input_u32_pointer_type_id,
+                      static_cast<std::uint32_t>(SpvStorageClassInput),
+                      u32_type_id})) {
+        result.diagnostics.emplace_back(
+            "failed to encode invocation-indexed types");
+        result.words.clear();
+        result.success = false;
+        return result;
+    }
+
+    const auto global_id_variable = make_instruction(
+        SpvOpVariable,
+        {input_vector_pointer_type_id, global_id_variable_id,
+         static_cast<std::uint32_t>(SpvStorageClassInput)});
+    const auto global_x_access = make_instruction(
+        SpvOpAccessChain,
+        {input_u32_pointer_type_id, global_x_pointer_id,
+         global_id_variable_id, member_index_id});
+    const auto global_x_load = make_instruction(
+        SpvOpLoad,
+        {u32_type_id, global_x_value_id, global_x_pointer_id});
+    if (global_id_variable.empty() || global_x_access.empty() ||
+        global_x_load.empty()) {
+        result.diagnostics.emplace_back(
+            "failed to encode GlobalInvocationId access");
+        result.words.clear();
+        result.success = false;
+        return result;
+    }
+
+    std::vector<std::uint32_t> rebuilt;
+    rebuilt.reserve(result.words.size() + annotations.size() + types.size() +
+                    global_id_variable.size() + global_x_access.size() +
+                    global_x_load.size() + 8U);
+    rebuilt.insert(rebuilt.end(), result.words.begin(),
+                   result.words.begin() + 5);
+
+    bool annotations_added = false;
+    bool types_added = false;
+    bool input_variable_added = false;
+    bool entry_point_extended = false;
+    bool input_index_added = false;
+    for (std::size_t offset = 5U; offset < result.words.size();) {
+        const std::uint32_t count = result.words[offset] >> 16U;
+        const auto opcode =
+            static_cast<SpvOp>(result.words[offset] & 0xffffU);
+        const std::size_t word_count = static_cast<std::size_t>(count);
+
+        if (!annotations_added && offset == first_type_offset) {
+            rebuilt.insert(rebuilt.end(), annotations.begin(), annotations.end());
+            annotations_added = true;
+        }
+        if (!types_added && offset == block_type_offset) {
+            rebuilt.insert(rebuilt.end(), types.begin(), types.end());
+            types_added = true;
+        }
+        if (opcode == SpvOpEntryPoint &&
+            result.words[offset + 2U] == entry_point_id) {
+            std::vector<std::uint32_t> entry(
+                result.words.begin() + static_cast<std::ptrdiff_t>(offset),
+                result.words.begin() +
+                    static_cast<std::ptrdiff_t>(offset + word_count));
+            bool string_ended = false;
+            for (std::size_t index = 3U; index < entry.size(); ++index) {
+                const std::uint32_t word = entry[index];
+                if ((word & 0xff000000U) == 0U ||
+                    (word & 0x00ff0000U) == 0U ||
+                    (word & 0x0000ff00U) == 0U ||
+                    (word & 0x000000ffU) == 0U) {
+                    // A zero byte terminates the packed entry-point name.
+                    entry.insert(entry.begin() +
+                                     static_cast<std::ptrdiff_t>(index + 1U),
+                                 global_id_variable_id);
+                    string_ended = true;
+                    break;
+                }
+            }
+            if (!string_ended) {
+                result.diagnostics.emplace_back(
+                    "could not locate entry-point string terminator");
+                result.words.clear();
+                result.success = false;
+                return result;
+            }
+            entry[0] =
+                (static_cast<std::uint32_t>(entry.size() - 1U) << 16U) |
+                static_cast<std::uint32_t>(SpvOpEntryPoint);
+            rebuilt.insert(rebuilt.end(), entry.begin(), entry.end());
+            entry_point_extended = true;
+            offset += word_count;
+            continue;
+        }
+        if (opcode == SpvOpExecutionMode &&
+            result.words[offset + 1U] == entry_point_id &&
+            result.words[offset + 2U] ==
+                static_cast<std::uint32_t>(SpvExecutionModeLocalSize) &&
+            word_count >= 6U) {
+            rebuilt.insert(
+                rebuilt.end(),
+                result.words.begin() + static_cast<std::ptrdiff_t>(offset),
+                result.words.begin() + static_cast<std::ptrdiff_t>(offset + word_count));
+            rebuilt[rebuilt.size() - word_count + 3U] = local_size_x;
+            offset += word_count;
+            continue;
+        }
+        if (opcode == SpvOpTypeStruct &&
+            result.words[offset + 1U] == block_type_id) {
+            rebuilt.push_back(result.words[offset]);
+            rebuilt.push_back(block_type_id);
+            rebuilt.push_back(runtime_array_type_id);
+            offset += word_count;
+            continue;
+        }
+        if (opcode == SpvOpFunction && !input_variable_added) {
+            rebuilt.insert(
+                rebuilt.end(), global_id_variable.begin(), global_id_variable.end());
+            input_variable_added = true;
+        }
+        if (opcode == SpvOpAccessChain &&
+            result.words[offset + 2U] == output_pointer_id &&
+            !input_index_added) {
+            rebuilt.insert(rebuilt.end(), global_x_access.begin(), global_x_access.end());
+            rebuilt.insert(rebuilt.end(), global_x_load.begin(), global_x_load.end());
+            input_index_added = true;
+            // Expand the StorageBuffer access chain from struct-member indexing
+            // to struct-member plus runtime-array indexing.
+            rebuilt.push_back(
+                (5U << 16U) | static_cast<std::uint32_t>(SpvOpAccessChain));
+            rebuilt.push_back(output_pointer_type_id);
+            rebuilt.push_back(output_pointer_id);
+            rebuilt.push_back(buffer_variable_id);
+            rebuilt.push_back(member_index_id);
+            rebuilt.push_back(global_x_value_id);
+            offset += word_count;
+            continue;
+        }
+
+        rebuilt.insert(
+            rebuilt.end(),
+            result.words.begin() + static_cast<std::ptrdiff_t>(offset),
+            result.words.begin() +
+                static_cast<std::ptrdiff_t>(offset + word_count));
+        offset += word_count;
+    }
+
+    if (!annotations_added || !types_added || !input_variable_added ||
+        !entry_point_extended || !input_index_added) {
+        result.diagnostics.emplace_back(
+            "could not finish invocation-indexed compute wrapper");
+        result.words.clear();
+        result.success = false;
+        return result;
+    }
+
+    rebuilt[3U] = next_id;
+    spvtools::SpirvTools tools(SPV_ENV_VULKAN_1_1);
+    tools.SetMessageConsumer(
+        [&result](const spv_message_level_t, const char*,
+                  const spv_position_t& position, const char* message) {
+            result.diagnostics.push_back(
+                "Vulkan 1.1 invocation-indexed SPIR-V validation at word " +
+                std::to_string(position.index) + ": " +
+                (message == nullptr ? "unknown diagnostic" : message));
+        });
+    if (!tools.Validate(rebuilt)) {
+        if (result.diagnostics.empty()) {
+            result.diagnostics.emplace_back(
+                "SPIRV-Tools rejected invocation-indexed compute module");
+        }
+        result.words.clear();
+        result.success = false;
+        return result;
+    }
+    result.words = std::move(rebuilt);
+    result.success = true;
+    return result;
+}
+
+
 } // namespace rift::spirv
