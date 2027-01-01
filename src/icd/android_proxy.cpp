@@ -16,7 +16,7 @@
 
 namespace {
 constexpr char kTag[] = "RIFT-ICD";
-constexpr std::uint32_t kMaxLoaderInterfaceVersion = 4U;
+constexpr std::uint32_t kMaxLoaderInterfaceVersion = 5U;
 using PfnIcdNegotiate = VkResult (VKAPI_PTR *)(std::uint32_t*);
 using PfnIcdGetInstanceProcAddr =
     PFN_vkVoidFunction (VKAPI_PTR *)(VkInstance, const char*);
@@ -35,9 +35,7 @@ struct VendorIcd final {
 VendorIcd g_vendor;
 std::once_flag g_vendor_once;
 
-struct InstanceState final { PfnIcdGetInstanceProcAddr gipa{nullptr}; };
 struct DeviceState final {
-    VkInstance instance{VK_NULL_HANDLE};
     PFN_vkGetDeviceProcAddr gdpa{nullptr};
 };
 struct CommandBufferState final {
@@ -48,9 +46,9 @@ struct CommandBufferState final {
 };
 
 std::mutex g_state_mutex;
-std::unordered_map<VkInstance, InstanceState> g_instances;
 std::unordered_map<VkPhysicalDevice, VkInstance> g_physical_devices;
 std::unordered_map<VkDevice, DeviceState> g_devices;
+std::unordered_map<void*, VkDevice> g_dispatch_devices;
 std::unordered_map<VkCommandBuffer, std::shared_ptr<CommandBufferState>>
     g_command_buffers;
 
@@ -96,17 +94,27 @@ bool load_vendor_icd() noexcept {
 
         auto negotiate = reinterpret_cast<PfnIcdNegotiate>(
             dlsym(library, "vk_icdNegotiateLoaderICDInterfaceVersion"));
-        std::uint32_t downstream_version = 1U;
-        if (negotiate != nullptr) {
-            downstream_version = kMaxLoaderInterfaceVersion;
-            const VkResult result = negotiate(&downstream_version);
-            if (result != VK_SUCCESS || downstream_version < 1U) {
-                __android_log_print(ANDROID_LOG_ERROR, kTag,
-                                    "vendor ICD negotiation failed at %s: %d",
-                                    path, result);
-                (void)dlclose(library);
-                continue;
-            }
+        if (negotiate == nullptr) {
+            negotiate = reinterpret_cast<PfnIcdNegotiate>(
+                gipa(VK_NULL_HANDLE,
+                     "vk_icdNegotiateLoaderICDInterfaceVersion"));
+        }
+        if (negotiate == nullptr) {
+            __android_log_print(ANDROID_LOG_ERROR, kTag,
+                                "%s does not expose ICD interface negotiation",
+                                path);
+            (void)dlclose(library);
+            continue;
+        }
+        std::uint32_t downstream_version = kMaxLoaderInterfaceVersion;
+        const VkResult negotiation_result = negotiate(&downstream_version);
+        if (negotiation_result != VK_SUCCESS ||
+            downstream_version < kMaxLoaderInterfaceVersion) {
+            __android_log_print(ANDROID_LOG_ERROR, kTag,
+                                "vendor ICD at %s cannot provide loader interface v5 (result=%d, version=%u)",
+                                path, negotiation_result, downstream_version);
+            (void)dlclose(library);
+            continue;
         }
 
         g_vendor.library = library;
@@ -114,6 +122,11 @@ bool load_vendor_icd() noexcept {
         g_vendor.physical_gpa =
             reinterpret_cast<PfnIcdGetPhysicalDeviceProcAddr>(
                 dlsym(library, "vk_icdGetPhysicalDeviceProcAddr"));
+        if (g_vendor.physical_gpa == nullptr) {
+            g_vendor.physical_gpa =
+                reinterpret_cast<PfnIcdGetPhysicalDeviceProcAddr>(
+                    gipa(VK_NULL_HANDLE, "vk_icdGetPhysicalDeviceProcAddr"));
+        }
         g_vendor.interface_version =
             std::min(downstream_version, kMaxLoaderInterfaceVersion);
         g_vendor.ready = true;
@@ -146,22 +159,20 @@ PFN_vkVoidFunction device_function(VkDevice device, const char* name) noexcept {
     if (!get_device_state(device, state) || state.gdpa == nullptr) return nullptr;
     return state.gdpa(device, name);
 }
-PFN_vkVoidFunction any_device_function(const char* name) noexcept {
-    DeviceState state;
-    VkDevice device = VK_NULL_HANDLE;
-    {
-        std::lock_guard<std::mutex> lock(g_state_mutex);
-        if (g_devices.empty()) return nullptr;
-        device = g_devices.begin()->first;
-        state = g_devices.begin()->second;
-    }
-    return state.gdpa == nullptr ? nullptr : state.gdpa(device, name);
-}
 std::shared_ptr<CommandBufferState> get_command_state(
     VkCommandBuffer command_buffer) noexcept {
     std::lock_guard<std::mutex> lock(g_state_mutex);
     const auto it = g_command_buffers.find(command_buffer);
     return it == g_command_buffers.end() ? nullptr : it->second;
+}
+void clear_pool_state(VkDevice device, VkCommandPool pool) noexcept {
+    std::lock_guard<std::mutex> lock(g_state_mutex);
+    for (const auto& entry : g_command_buffers) {
+        if (entry.second->device != device || entry.second->pool != pool)
+            continue;
+        std::lock_guard<std::mutex> state_lock(entry.second->mutex);
+        entry.second->pipelines.clear();
+    }
 }
 void erase_pool(VkDevice device, VkCommandPool pool) noexcept {
     std::lock_guard<std::mutex> lock(g_state_mutex);
@@ -173,16 +184,18 @@ void erase_pool(VkDevice device, VkCommandPool pool) noexcept {
     }
 }
 void erase_device(VkDevice device) noexcept {
+    const void* dispatch_key = device_dispatch_key(device);
     std::lock_guard<std::mutex> lock(g_state_mutex);
     for (auto it = g_command_buffers.begin(); it != g_command_buffers.end();) {
         if (it->second->device == device) it = g_command_buffers.erase(it);
         else ++it;
     }
+    if (dispatch_key != nullptr)
+        g_dispatch_devices.erase(const_cast<void*>(dispatch_key));
     g_devices.erase(device);
 }
 void erase_instance(VkInstance instance) noexcept {
     std::lock_guard<std::mutex> lock(g_state_mutex);
-    g_instances.erase(instance);
     for (auto it = g_physical_devices.begin(); it != g_physical_devices.end();) {
         if (it->second == instance) it = g_physical_devices.erase(it);
         else ++it;
@@ -213,8 +226,7 @@ VKAPI_ATTR VkResult VKAPI_CALL rift_create_instance(
     const VkResult result = fn(info, allocator, instance);
     if (result == VK_SUCCESS && instance != nullptr &&
         *instance != VK_NULL_HANDLE) {
-        std::lock_guard<std::mutex> lock(g_state_mutex);
-        g_instances.insert_or_assign(*instance, InstanceState{g_vendor.gipa});
+        (void)instance;
     }
     return result;
 }
@@ -286,7 +298,7 @@ VKAPI_ATTR VkResult VKAPI_CALL rift_create_device(
     const VkResult result = create(physical, info, allocator, device);
     if (result == VK_SUCCESS && device != nullptr && *device != VK_NULL_HANDLE) {
         std::lock_guard<std::mutex> lock(g_state_mutex);
-        g_devices.insert_or_assign(*device, DeviceState{instance, gdpa});
+        g_devices.insert_or_assign(*device, DeviceState{gdpa});
     }
     return result;
 }
@@ -304,19 +316,52 @@ VKAPI_ATTR void VKAPI_CALL rift_destroy_device(
 VKAPI_ATTR VkResult VKAPI_CALL rift_allocate_command_buffers(
     VkDevice device, const VkCommandBufferAllocateInfo* info,
     VkCommandBuffer* buffers) {
+    const void* dispatch_key = device_dispatch_key(device);
+    if (dispatch_key == nullptr) {
+        log_error("loader did not initialize VkDevice dispatch data before command-buffer allocation");
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
     auto fn = reinterpret_cast<PFN_vkAllocateCommandBuffers>(
         device_function(device, "vkAllocateCommandBuffers"));
-    if (fn == nullptr) return VK_ERROR_INITIALIZATION_FAILED;
-    const VkResult result = fn(device, info, buffers);
-    if (result == VK_SUCCESS && info != nullptr && buffers != nullptr) {
+    auto free_fn = reinterpret_cast<PFN_vkFreeCommandBuffers>(
+        device_function(device, "vkFreeCommandBuffers"));
+    if (fn == nullptr || free_fn == nullptr)
+        return VK_ERROR_INITIALIZATION_FAILED;
+    {
         std::lock_guard<std::mutex> lock(g_state_mutex);
+        g_dispatch_devices.insert_or_assign(
+            const_cast<void*>(dispatch_key), device);
+    }
+    const VkResult result = fn(device, info, buffers);
+    if (result != VK_SUCCESS || info == nullptr || buffers == nullptr)
+        return result;
+
+    bool tracking_failed = false;
+    try {
         for (std::uint32_t i = 0U; i < info->commandBufferCount; ++i) {
-            if (buffers[i] == VK_NULL_HANDLE) continue;
+            if (buffers[i] == VK_NULL_HANDLE) {
+                tracking_failed = true;
+                break;
+            }
             auto state = std::make_shared<CommandBufferState>();
             state->device = device;
             state->pool = info->commandPool;
+            std::lock_guard<std::mutex> lock(g_state_mutex);
             g_command_buffers.insert_or_assign(buffers[i], std::move(state));
         }
+    } catch (...) {
+        tracking_failed = true;
+    }
+    if (tracking_failed) {
+        {
+            std::lock_guard<std::mutex> lock(g_state_mutex);
+            for (std::uint32_t i = 0U; i < info->commandBufferCount; ++i)
+                if (buffers[i] != VK_NULL_HANDLE)
+                    g_command_buffers.erase(buffers[i]);
+        }
+        free_fn(device, info->commandPool, info->commandBufferCount, buffers);
+        log_error("command-buffer tracking allocation failed; downstream buffers were rolled back");
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
     }
     return result;
 }
@@ -336,8 +381,11 @@ VKAPI_ATTR VkResult VKAPI_CALL rift_begin_command_buffer(
     auto fn = reinterpret_cast<PFN_vkBeginCommandBuffer>(
         state != nullptr
             ? device_function(state->device, "vkBeginCommandBuffer")
-            : any_device_function("vkBeginCommandBuffer"));
-    if (fn == nullptr) return VK_ERROR_INITIALIZATION_FAILED;
+            : command_buffer_function(command_buffer, "vkBeginCommandBuffer"));
+    if (fn == nullptr) {
+        log_error("untracked command buffer cannot be safely routed to vkBeginCommandBuffer");
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
     if (state != nullptr) {
         std::lock_guard<std::mutex> lock(state->mutex);
         state->pipelines.clear();
@@ -350,8 +398,11 @@ VKAPI_ATTR VkResult VKAPI_CALL rift_reset_command_buffer(
     auto fn = reinterpret_cast<PFN_vkResetCommandBuffer>(
         state != nullptr
             ? device_function(state->device, "vkResetCommandBuffer")
-            : any_device_function("vkResetCommandBuffer"));
-    if (fn == nullptr) return VK_ERROR_INITIALIZATION_FAILED;
+            : command_buffer_function(command_buffer, "vkResetCommandBuffer"));
+    if (fn == nullptr) {
+        log_error("untracked command buffer cannot be safely routed to vkResetCommandBuffer");
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
     const VkResult result = fn(command_buffer, flags);
     if (result == VK_SUCCESS && state != nullptr) {
         std::lock_guard<std::mutex> lock(state->mutex);
@@ -365,7 +416,7 @@ VKAPI_ATTR VkResult VKAPI_CALL rift_reset_command_pool(
         device_function(device, "vkResetCommandPool"));
     if (fn == nullptr) return VK_ERROR_INITIALIZATION_FAILED;
     const VkResult result = fn(device, pool, flags);
-    if (result == VK_SUCCESS) erase_pool(device, pool);
+    if (result == VK_SUCCESS) clear_pool_state(device, pool);
     return result;
 }
 VKAPI_ATTR void VKAPI_CALL rift_destroy_command_pool(
@@ -382,8 +433,11 @@ VKAPI_ATTR void VKAPI_CALL rift_cmd_execute_commands(
     auto fn = reinterpret_cast<PFN_vkCmdExecuteCommands>(
         state != nullptr
             ? device_function(state->device, "vkCmdExecuteCommands")
-            : any_device_function("vkCmdExecuteCommands"));
-    if (fn == nullptr) return;
+            : command_buffer_function(command_buffer, "vkCmdExecuteCommands"));
+    if (fn == nullptr) {
+        log_error("untracked command buffer cannot be safely routed to vkCmdExecuteCommands");
+        return;
+    }
     fn(command_buffer, count, secondary);
     if (state != nullptr) {
         std::lock_guard<std::mutex> lock(state->mutex);
@@ -397,8 +451,11 @@ VKAPI_ATTR void VKAPI_CALL rift_cmd_bind_pipeline(
     auto fn = reinterpret_cast<PFN_vkCmdBindPipeline>(
         state != nullptr
             ? device_function(state->device, "vkCmdBindPipeline")
-            : any_device_function("vkCmdBindPipeline"));
-    if (fn == nullptr) return;
+            : command_buffer_function(command_buffer, "vkCmdBindPipeline"));
+    if (fn == nullptr) {
+        log_error("untracked command buffer cannot be safely routed to vkCmdBindPipeline");
+        return;
+    }
 
     if (state == nullptr) {
         fn(command_buffer, bind_point, pipeline);
@@ -480,6 +537,14 @@ PFN_vkVoidFunction device_wrapper(const char* name) noexcept {
 }
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL rift_gdpa(
     VkDevice device, const char* name) {
+    DeviceState state;
+    if (get_device_state(device, state)) {
+        void* dispatch_key = device_dispatch_key(device);
+        if (dispatch_key != nullptr) {
+            std::lock_guard<std::mutex> lock(g_state_mutex);
+            g_dispatch_devices.insert_or_assign(dispatch_key, device);
+        }
+    }
     const auto wrapper = device_wrapper(name);
     if (wrapper != nullptr) return wrapper;
     return device_function(device, name);
@@ -500,7 +565,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vk_icdNegotiateLoaderICDInterfaceVersion(
     if (version == nullptr || !ensure_vendor()) return VK_ERROR_INCOMPATIBLE_DRIVER;
     const std::uint32_t supported = std::min(
         {*version, kMaxLoaderInterfaceVersion, g_vendor.interface_version});
-    if (supported < 1U) return VK_ERROR_INCOMPATIBLE_DRIVER;
+    if (supported < 5U) return VK_ERROR_INCOMPATIBLE_DRIVER;
     *version = supported;
     return VK_SUCCESS;
 }
