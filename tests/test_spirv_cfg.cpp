@@ -1181,7 +1181,8 @@ RIFT_TEST(test_emit_cfg_compute_array_module_separates_storage_read_and_write) {
     RIFT_CHECK(input_pointer != output_pointer);
     RIFT_CHECK(loaded_pointer == input_pointer);
     RIFT_CHECK(stored_pointer == output_pointer);
-}\nRIFT_TEST(test_spirv_cfg_lowers_compute_builtin_components_with_uniformity_seeds) {
+}
+RIFT_TEST(test_spirv_cfg_lowers_compute_builtin_components_with_uniformity_seeds) {
     const std::vector<std::uint32_t> words = assemble(kBuiltinInputModule);
     RIFT_CHECK(!words.empty());
 
@@ -1190,7 +1191,7 @@ RIFT_TEST(test_emit_cfg_compute_array_module_separates_storage_read_and_write) {
     if (!lowered.success) {
         for (const auto& diagnostic : lowered.diagnostics) {
             std::cerr << "BuiltIn CFG lowering diagnostic: "
-                      << diagnostic.message << '\\n';
+                      << diagnostic.message << '\n';
         }
     }
     RIFT_CHECK(lowered.success);

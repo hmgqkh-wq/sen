@@ -1006,6 +1006,8 @@ CfgLoweringResult lower_scalar_cfg_function(
         add_diagnostic(result, instruction_index,
                        "named CFG function was not found or was not completely lowered");
         result.function = GraphFunction{};
+
+        result.parameter_uniformity.clear();
         return result;
     }
 
@@ -1027,6 +1029,8 @@ CfgLoweringResult lower_scalar_cfg_function(
     }
     if (target_failed) {
         result.function = GraphFunction{};
+
+        result.parameter_uniformity.clear();
         return result;
     }
 
@@ -1035,6 +1039,8 @@ CfgLoweringResult lower_scalar_cfg_function(
         add_diagnostic(result, instruction_index,
                        "entry parameter placement is inconsistent");
         result.function = GraphFunction{};
+
+        result.parameter_uniformity.clear();
         return result;
     }
     entry.instructions.erase(
@@ -1069,6 +1075,8 @@ CfgLoweringResult lower_scalar_cfg_function(
                     diagnostic.message);
         }
         result.function = GraphFunction{};
+
+        result.parameter_uniformity.clear();
         return result;
     }
 
