@@ -3,6 +3,7 @@
 #include "rift/spirv/lower_cfg.hpp"
 #include "rift/spirv/emit_cfg.hpp"
 #include "rift/spirv/compile_cfg.hpp"
+#include "rift/spirv/memory_dependencies.hpp"
 #include "rift/ir/cfg_passes.hpp"
 #include "rift/ir/uniformity.hpp"
 
@@ -44,6 +45,18 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
                 rift::spirv::lower_scalar_cfg_function(words, function_name);
             if (!lowered.success) {
                 return;
+            }
+
+            const auto memory_plan =
+                rift::spirv::analyze_memory_dependencies(lowered);
+            if (!memory_plan.valid) {
+                std::fprintf(stderr,
+                             "memory dependence analysis rejected a successfully lowered CFG\n");
+                for (const auto& diagnostic : memory_plan.diagnostics) {
+                    std::fprintf(stderr, "  block=%u: %s\n",
+                                 diagnostic.block, diagnostic.message.c_str());
+                }
+                std::abort();
             }
 
             rift::ir::CfgOptimizationStats stats;
