@@ -209,6 +209,7 @@ KgslContext& KgslContext::operator=(KgslContext&& other) noexcept {
     id_ = std::exchange(other.id_, 0U);
     flags_ = std::exchange(other.flags_, 0U);
     pending_submissions_ = std::move(other.pending_submissions_);
+    quarantine_reserve_ = std::move(other.quarantine_reserve_);
     return *this;
 }
 
@@ -221,6 +222,16 @@ KgslContextResult KgslContext::create(
 #if defined(__ANDROID__)
     if (!device.is_open() || device.descriptor_ < 0) {
         return {KgslContextStatus::device_not_open, 0};
+    }
+
+    // Reserve emergency ownership before creating the kernel context. A
+    // successful context can then quarantine in-flight resources during
+    // destruction without allocating while memory is exhausted.
+    std::unique_ptr<QuarantinedContext> quarantine_reserve;
+    try {
+        quarantine_reserve = std::make_unique<QuarantinedContext>();
+    } catch (const std::bad_alloc&) {
+        return system_error(ENOMEM);
     }
 
     const int owned_descriptor = ::dup(device.descriptor_);
@@ -241,6 +252,7 @@ KgslContextResult KgslContext::create(
     owner_token_ = device.owner_token_;
     id_ = request.drawctxt_id;
     flags_ = requested_flags;
+    quarantine_reserve_ = std::move(quarantine_reserve);
     return {KgslContextStatus::success, 0};
 #else
     (void)device;
@@ -564,6 +576,7 @@ KgslContextResult KgslContext::destroy() noexcept {
     owner_token_ = 0U;
     id_ = 0U;
     flags_ = 0U;
+    quarantine_reserve_.reset();
     return {KgslContextStatus::success, 0};
 }
 
@@ -583,18 +596,16 @@ void KgslContext::release_noexcept() noexcept {
         // A destructor cannot report a timeout. Preserve the context itself,
         // its fd, and every referenced allocation; destroying the KGSL context
         // while retirement is unknown could invalidate still-running work.
-        struct QuarantinedContext final {
-            int descriptor{-1};
-            std::uint32_t context_id{0U};
-            std::vector<PendingSubmission> submissions;
-        };
+        if (quarantine_reserve_ != nullptr) {
+            // This node was allocated before context creation. Moving the
+            // vector transfers its backing storage without allocating here.
+            quarantine_reserve_->descriptor = descriptor_;
+            quarantine_reserve_->context_id = id_;
+            quarantine_reserve_->submissions = std::move(pending_submissions_);
 
-        auto* const quarantine = new (std::nothrow) QuarantinedContext{
-            descriptor_, id_, std::move(pending_submissions_)};
-        if (quarantine != nullptr) {
             // Deliberately process-lifetime: the OS reclaims these handles at
             // process exit, after the GPU client's address space is torn down.
-            (void)quarantine;
+            (void)quarantine_reserve_.release();
             descriptor_ = -1;
             owner_token_ = 0U;
             id_ = 0U;
@@ -602,26 +613,34 @@ void KgslContext::release_noexcept() noexcept {
             return;
         }
 
-        // Allocation failure fallback. Keep the KGSL context fd open and do
-        // not issue DRAWCTXT_DESTROY. Independently retain each resource lease
-        // where possible; this path is only reached under allocator failure.
-        for (PendingSubmission& submission : pending_submissions_) {
-            for (std::shared_ptr<void>& resource : submission.resources) {
-                if (resource == nullptr) {
-                    continue;
+        // Defensive fallback: all contexts created by this class carry a
+        // preallocated quarantine node. Preserve ownership if that invariant
+        // is ever violated rather than destroying potentially in-flight work.
+        struct EmergencyQuarantine final {
+            int descriptor{-1};
+            std::uint32_t context_id{0U};
+            std::vector<PendingSubmission> submissions;
+        };
+        auto* const emergency = new (std::nothrow) EmergencyQuarantine{
+            descriptor_, id_, std::move(pending_submissions_)};
+        if (emergency == nullptr) {
+            for (PendingSubmission& submission : pending_submissions_) {
+                for (std::shared_ptr<void>& resource : submission.resources) {
+                    if (resource == nullptr) {
+                        continue;
+                    }
+                    auto* const retained =
+                        new (std::nothrow) std::shared_ptr<void>(
+                            std::move(resource));
+                    (void)retained;
                 }
-                auto* const retained =
-                    new (std::nothrow) std::shared_ptr<void>(
-                        std::move(resource));
-                (void)retained;
             }
         }
-        // Intentionally leak the context fd/id until process exit too.
         descriptor_ = -1;
         owner_token_ = 0U;
         id_ = 0U;
         flags_ = 0U;
-        return;
+        return;        return;
     }
 
     KgslDrawContextDestroy request{id_};
