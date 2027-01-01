@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <memory>
+#include <vector>
 
 namespace rift::platform {
 
@@ -46,6 +48,9 @@ struct KgslSubmissionResult final {
     std::size_t allocation_size,
     std::size_t offset_bytes,
     std::size_t size_bytes) noexcept;
+[[nodiscard]] bool kgsl_timestamp_has_reached(
+    std::uint32_t completed_timestamp,
+    std::uint32_t target_timestamp) noexcept;
 
 enum class KgslContextStatus : std::uint8_t {
     success,
@@ -104,8 +109,8 @@ public:
     // Submit already-built indirect command buffers. The implementation uses
     // KGSL_SUBMIT_COMMANDS first and falls back to KGSL_GPU_COMMAND only when
     // the preferred ioctl is absent. Every referenced allocation must be listed
-    // in memory_objects. Sync CPU writes before submission and retain buffers
-    // until the returned timestamp has retired.
+    // in memory_objects. Sync CPU writes before submission. The context retains
+    // allocation lifetimes until wait_timestamp retires the returned timestamp.
     [[nodiscard]] KgslSubmissionResult submit(
         std::span<const KgslIndirectBuffer> command_buffers,
         std::span<const KgslBuffer* const> memory_objects);
@@ -116,10 +121,16 @@ public:
 private:
     void release_noexcept() noexcept;
 
+    struct PendingSubmission final {
+        std::uint32_t timestamp{0U};
+        std::vector<std::shared_ptr<void>> resources;
+    };
+
     int descriptor_{-1};
     std::uint64_t owner_token_{0U};
     std::uint32_t id_{0U};
     std::uint32_t flags_{0U};
+    std::vector<PendingSubmission> pending_submissions_;
 };
 
 } // namespace rift::platform
