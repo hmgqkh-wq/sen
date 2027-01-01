@@ -30,15 +30,19 @@ offsetها بر حسب واحد dword هستند.
 | SP_CS_INSTR_SIZE | 0x0A9BC | 32 |
 | SP_CS_PVT_MEM_STACK_OFFSET | 0x0A9BD | 32 |
 | SP_CS_CONST_CONFIG | 0x0A9CD | 32 |
-| SP_CS_NDRANGE_0..7 | 0x0A9D4..0x0A9DF | 32 each |
+| SP_CS_NDRANGE_0..6 | 0x0A9D4..0x0A9DA | 32 each |
+| SP_CS_WGE_CNTL | 0x0A9DB | 32 |
+| SP_CS_KERNEL_GROUP_X/Y/Z | 0x0A9DC..0x0A9DE | 32 each |
+| SP_CS_NDRANGE_7 | 0x0A9DF | 32 |
 | SP_CS_UAV_BASE | 0x0A9F8 | 64 |
 | SP_CS_USIZE | 0x0AA00 | 32 |
 | SP_MODE_CNTL | 0x0AB00 | 32 |
 | SP_UPDATE_CNTL | 0x0AB1F | 32 |
 
-همچنین metadata این منبع، `SP_CS_WGE_CNTL` را در 0x0A9DB و
-`SP_CS_KERNEL_GROUP_X/Y/Z` را در 0x0A9DC..0x0A9DE قرار می‌دهد؛ این offsetها
-در بازهٔ NDRange بالا هستند و در allow-list به‌صورت context compute حفظ شده‌اند.
+ترتیب دقیق این است: `SP_CS_NDRANGE_0..6` در 0x0A9D4..0x0A9DA، سپس
+`SP_CS_WGE_CNTL` در 0x0A9DB، `SP_CS_KERNEL_GROUP_X/Y/Z` در
+0x0A9DC..0x0A9DE و در پایان `SP_CS_NDRANGE_7` در 0x0A9DF. این تفکیک
+در allow-list و builder هندسه نیز به‌صورت offsetهای مجزا حفظ شده است.
 
 ## Type-4 packet support
 
