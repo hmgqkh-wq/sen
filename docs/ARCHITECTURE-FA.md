@@ -51,3 +51,11 @@ KGSL یک Backend هدف است، نه فرض قطعی. Probe v3 بازکردن 
 
 ## استقلال از Mesa
 کد RIFT به Mesa/Turnip لینک نمی‌شود و از سورس یا پچ آن کپی نشده است. مشخصات عمومی Vulkan، Android و KGSL مبنای پیاده‌سازی مستقل هستند.
+
+## Heterogeneous compute fabric (initial contract)
+
+RIFT now defines a backend-neutral execution contract for CPU, Vulkan GPU and optional Qualcomm Hexagon/HTP providers. Work is routed by workload compatibility, exact feature requirements, resource sizes and an estimated end-to-end cost including launch, transfer, execution and synchronization. The NPU is not a graphics rasterizer, and graphics work is never silently redirected to it. QNN/QAIRT is a possible provider implementation, not a dependency of the RIFT core.
+
+Providers must report actual capabilities and estimate costs for the request's concrete memory domains. The router rejects malformed resource handles, incompatible precision/features, unavailable providers, invalid estimates and candidates that miss a hard deadline. Submission is single-shot: a provider error is not automatically retried on another accelerator because the first provider may have partially accepted work.
+
+This is a host-tested execution-fabric contract, not yet a QNN backend, shared-memory importer, Vulkan ICD or proof that the target phone exposes an application-accessible Hexagon runtime. A device provider is marked available only after runtime discovery, permissions, buffer interoperability, execution and correctness checks pass on-device.

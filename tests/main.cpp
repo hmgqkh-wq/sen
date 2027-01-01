@@ -1,4 +1,10 @@
 #include "test_support.hpp"
+void test_compute_fabric_routes_tensor_work_to_npu();
+void test_compute_fabric_counts_transfer_and_deadline();
+void test_compute_fabric_never_routes_rasterization_to_npu();
+void test_compute_fabric_rejects_bad_resource_and_does_not_submit();
+void test_compute_fabric_does_not_retry_ambiguous_submit_failure();
+void test_compute_fabric_rejects_ticketless_success();
 void test_ir_accepts_valid_ssa();
 void test_ir_rejects_use_before_definition();
 void test_ir_rejects_duplicate_definition();
@@ -58,6 +64,12 @@ void test_spirv_cfg_switch_distinct_literals_share_one_phi_predecessor();
 void test_spirv_cfg_emission_rejects_invalid_graph();
 
 int main() {
+ RIFT_RUN(test_compute_fabric_routes_tensor_work_to_npu);
+ RIFT_RUN(test_compute_fabric_counts_transfer_and_deadline);
+ RIFT_RUN(test_compute_fabric_never_routes_rasterization_to_npu);
+ RIFT_RUN(test_compute_fabric_rejects_bad_resource_and_does_not_submit);
+ RIFT_RUN(test_compute_fabric_does_not_retry_ambiguous_submit_failure);
+ RIFT_RUN(test_compute_fabric_rejects_ticketless_success);
  RIFT_RUN(test_spirv_cfg_lowers_diamond_and_typed_phi);
  RIFT_RUN(test_spirv_cfg_lowers_loop_carried_phi_and_merges);
  RIFT_RUN(test_spirv_cfg_rejects_unsupported_opcode_without_partial_graph);
