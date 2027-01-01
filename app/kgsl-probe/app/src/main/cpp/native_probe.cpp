@@ -144,7 +144,7 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
     char report[6144]{};
     const int written = std::snprintf(
         report, sizeof(report),
-        "{\"schema\":\"rift-kgsl-feasibility-v4\","
+        "{\"schema\":\"rift-kgsl-feasibility-v5\","
         "\"device_hint\":\"Adreno 840 / OnePlus 15\","
         "\"kgsl\":{"
             "\"node\":\"/dev/kgsl-3d0\","
@@ -229,8 +229,12 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
             "\"context_create_errno\":%d,"
             "\"context_destroyed\":%s,"
             "\"context_destroy_errno\":%d,"
+            "\"nop_target_gate_passed\":%s,"
             "\"nop_packet_built\":%s,"
+            "\"nop_packet_header\":\"0x%08x\","
+            "\"nop_packet_dwords\":%llu,"
             "\"command_buffer_allocated\":%s,"
+            "\"command_buffer_alloc_errno\":%d,"
             "\"command_buffer_mapped\":%s,"
             "\"nop_submit_attempted\":%s,"
             "\"nop_submit_succeeded\":%s,"
@@ -335,7 +339,7 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
 
     if (written < 0 || static_cast<std::size_t>(written) >= sizeof(report)) {
         return env->NewStringUTF(
-            "{\"schema\":\"rift-kgsl-feasibility-v4\","
+            "{\"schema\":\"rift-kgsl-feasibility-v5\","
             "\"error\":\"report_format_failed\"}");
     }
     return env->NewStringUTF(report);
