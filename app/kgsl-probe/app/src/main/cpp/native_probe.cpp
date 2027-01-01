@@ -5,6 +5,8 @@
 #include <cstdio>
 
 #include "rift/platform/kgsl_probe.hpp"
+#include "rift/platform/kgsl_memory.hpp"
+#include "rift/platform/kgsl_context.hpp"
 
 namespace {
 
