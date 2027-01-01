@@ -203,3 +203,74 @@ RIFT_TEST(test_uniformity_propagates_float_operations_without_rewriting_them) {
     RIFT_CHECK(result.value_of(4U) == Uniformity::divergent);
 }
 
+RIFT_TEST(test_uniformity_rejects_non_postdominating_merge_hint) {
+    BasicBlock entry{
+        1U, {},
+        {{1U, Opcode::parameter_bool, kInvalidValue, kInvalidValue, 0U}},
+        {TerminatorKind::conditional_branch, kInvalidBlock, 2U, 3U, 1U},
+        4U, kInvalidBlock};
+    BasicBlock merge_path{
+        2U, {},
+        {{2U, Opcode::constant_u32, kInvalidValue, kInvalidValue, 7U}},
+        {TerminatorKind::branch, 4U}, kInvalidBlock, kInvalidBlock};
+    BasicBlock early_exit{
+        3U, {},
+        {{3U, Opcode::constant_u32, kInvalidValue, kInvalidValue, 9U}},
+        {TerminatorKind::return_value, kInvalidBlock, kInvalidBlock,
+         kInvalidBlock, kInvalidValue, 3U}, kInvalidBlock, kInvalidBlock};
+    BasicBlock claimed_merge{
+        4U,
+        {{4U, ValueType::u32, {{2U, 2U}}}},
+        {},
+        {TerminatorKind::return_value, kInvalidBlock, kInvalidBlock,
+         kInvalidBlock, kInvalidValue, 4U}, kInvalidBlock, kInvalidBlock};
+    GraphFunction function{
+        "non_postdominating_merge", {ValueType::boolean}, false,
+        ValueType::u32,
+        {std::move(entry), std::move(merge_path), std::move(early_exit),
+         std::move(claimed_merge)}};
+    RIFT_CHECK(rift::ir::verify_cfg(function).empty());
+
+    const auto result = rift::ir::analyze_uniformity(
+        function, {Uniformity::divergent});
+    RIFT_CHECK(result.valid);
+    RIFT_CHECK(result.control_of(2U) == Uniformity::divergent);
+    RIFT_CHECK(result.control_of(3U) == Uniformity::divergent);
+    RIFT_CHECK(result.control_of(4U) == Uniformity::divergent);
+    RIFT_CHECK(result.reconvergence_of(4U) == Uniformity::unknown);
+}
+
+RIFT_TEST(test_uniformity_does_not_claim_reconvergence_across_nonterminating_cycle) {
+    BasicBlock entry{
+        1U, {},
+        {{1U, Opcode::parameter_bool, kInvalidValue, kInvalidValue, 0U}},
+        {TerminatorKind::conditional_branch, kInvalidBlock, 2U, 3U, 1U},
+        4U, kInvalidBlock};
+    BasicBlock cycle{
+        2U, {},
+        {},
+        {TerminatorKind::branch, 2U}, kInvalidBlock, kInvalidBlock};
+    BasicBlock path_to_merge{
+        3U, {},
+        {{2U, Opcode::constant_u32, kInvalidValue, kInvalidValue, 8U}},
+        {TerminatorKind::branch, 4U}, kInvalidBlock, kInvalidBlock};
+    BasicBlock merge{
+        4U, {},
+        {{3U, Opcode::constant_u32, kInvalidValue, kInvalidValue, 4U}},
+        {TerminatorKind::return_value, kInvalidBlock, kInvalidBlock,
+         kInvalidBlock, kInvalidValue, 3U}, kInvalidBlock, kInvalidBlock};
+    GraphFunction function{
+        "merge_after_infinite_loop", {ValueType::boolean}, false,
+        ValueType::u32,
+        {std::move(entry), std::move(cycle), std::move(path_to_merge),
+         std::move(merge)}};
+    RIFT_CHECK(rift::ir::verify_cfg(function).empty());
+
+    const auto result = rift::ir::analyze_uniformity(
+        function, {Uniformity::divergent});
+    RIFT_CHECK(result.valid);
+    RIFT_CHECK(result.control_of(2U) == Uniformity::divergent);
+    RIFT_CHECK(result.control_of(3U) == Uniformity::divergent);
+    RIFT_CHECK(result.control_of(4U) == Uniformity::divergent);
+    RIFT_CHECK(result.reconvergence_of(4U) == Uniformity::unknown);
+}

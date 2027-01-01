@@ -90,6 +90,8 @@ void test_uniformity_select_with_equivalent_arms_ignores_condition();
 void test_uniformity_handles_switch_selector_and_merge();
 void test_uniformity_rejects_bad_cfg_and_parameter_seed_count();
 void test_uniformity_propagates_float_operations_without_rewriting_them();
+void test_uniformity_rejects_non_postdominating_merge_hint();
+void test_uniformity_does_not_claim_reconvergence_across_nonterminating_cycle();
 
 
 void test_spirv_cfg_lowers_diamond_and_typed_phi();
@@ -152,6 +154,8 @@ int main() {
  RIFT_RUN(test_uniformity_handles_switch_selector_and_merge);
  RIFT_RUN(test_uniformity_rejects_bad_cfg_and_parameter_seed_count);
  RIFT_RUN(test_uniformity_propagates_float_operations_without_rewriting_them);
+ RIFT_RUN(test_uniformity_rejects_non_postdominating_merge_hint);
+ RIFT_RUN(test_uniformity_does_not_claim_reconvergence_across_nonterminating_cycle);
  RIFT_RUN(test_ir_accepts_valid_ssa);
  RIFT_RUN(test_ir_rejects_use_before_definition);
  RIFT_RUN(test_ir_rejects_duplicate_definition);

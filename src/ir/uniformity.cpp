@@ -103,6 +103,62 @@ struct ControlState final {
     std::vector<Uniformity> reconvergence;
 };
 
+// A structured merge is usable only if every path from every branch successor
+// reaches it. An exit or a cycle that avoids the merge disproves reconvergence.
+// This is deliberately stricter than ordinary finite-path post-dominance.
+bool has_path_avoiding_merge(
+    const std::size_t start,
+    const std::size_t merge,
+    const std::vector<std::vector<std::size_t>>& successors) {
+    if (start == merge) return false;
+
+    struct Frame final {
+        std::size_t block{0U};
+        std::size_t next_successor{0U};
+    };
+    const std::size_t count = successors.size();
+    std::vector<std::uint8_t> color(count, 0U);
+    std::vector<bool> avoids_merge(count, false);
+    std::vector<Frame> stack;
+    stack.push_back({start, 0U});
+    color[start] = 1U;
+
+    while (!stack.empty()) {
+        Frame& frame = stack.back();
+        const auto& edges = successors[frame.block];
+
+        if (frame.next_successor >= edges.size()) {
+            if (edges.empty()) avoids_merge[frame.block] = true;
+            color[frame.block] = 2U;
+            stack.pop_back();
+            if (stack.empty()) return avoids_merge[start];
+            continue;
+        }
+
+        const std::size_t next = edges[frame.next_successor++];
+        if (next == merge) continue;
+        if (color[next] == 1U) return true;
+        if (color[next] == 2U) {
+            if (avoids_merge[next]) avoids_merge[frame.block] = true;
+            continue;
+        }
+        color[next] = 1U;
+        stack.push_back({next, 0U});
+    }
+    return avoids_merge[start];
+}
+
+bool is_verified_merge(
+    const std::size_t source,
+    const std::size_t merge,
+    const std::vector<std::vector<std::size_t>>& successors) {
+    for (const std::size_t successor : successors[source]) {
+        if (has_path_avoiding_merge(successor, merge, successors))
+            return false;
+    }
+    return true;
+}
+
 ControlState analyze_control_flow(
     const GraphFunction& function,
     const std::unordered_map<BlockId, std::size_t>& block_indices,
@@ -128,12 +184,18 @@ ControlState analyze_control_flow(
         if (branch_uniformity == Uniformity::uniform) continue;
 
         const auto merge = block_indices.find(block.merge_block);
-        const bool has_merge = block.merge_block != kInvalidBlock &&
-                               merge != block_indices.end();
-        const std::size_t merge_index = has_merge ? merge->second : count;
+        const bool merge_exists = block.merge_block != kInvalidBlock &&
+                                  merge != block_indices.end();
+        const std::size_t candidate_merge = merge_exists ? merge->second : count;
+        const bool has_merge = merge_exists &&
+            is_verified_merge(source, candidate_merge, successors);
+        const std::size_t merge_index = has_merge ? candidate_merge : count;
         if (has_merge) {
             control.reconvergence[merge_index] = join_uniformity(
                 control.reconvergence[merge_index], branch_uniformity);
+        } else if (merge_exists) {
+            control.reconvergence[candidate_merge] = join_uniformity(
+                control.reconvergence[candidate_merge], Uniformity::unknown);
         }
 
         std::deque<std::size_t> pending;
