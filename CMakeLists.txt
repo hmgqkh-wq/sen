@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(RIFT_A840 VERSION 0.2.0 LANGUAGES CXX)
+project(RIFT_A840 VERSION 0.4.0 LANGUAGES CXX)
 
 include(FetchContent)
 
@@ -53,7 +53,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
   -Wshadow -Wconversion -Wsign-conversion)
 endif()
 
-add_library(rift_spirv STATIC src/spirv/module.cpp src/spirv/lower.cpp src/spirv/lower_cfg.cpp src/spirv/emit_cfg.cpp src/spirv/compile_cfg.cpp)
+add_library(rift_spirv STATIC src/spirv/module.cpp src/spirv/optimizer.cpp src/spirv/lower.cpp src/spirv/lower_cfg.cpp src/spirv/emit_cfg.cpp src/spirv/compile_cfg.cpp)
 add_library(RIFT::Spirv ALIAS rift_spirv)
 target_include_directories(rift_spirv PUBLIC
  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
@@ -88,6 +88,7 @@ if(RIFT_BUILD_TESTS AND NOT ANDROID)
   tests/test_ring_buffer.cpp
   tests/test_kgsl_probe.cpp
   tests/test_spirv.cpp
+  tests/test_spirv_optimizer.cpp
   tests/test_vulkan_probe_shader.cpp
   tests/test_spirv_lower.cpp
   tests/test_spirv_cfg.cpp
@@ -131,6 +132,7 @@ if(RIFT_BUILD_FUZZERS AND NOT ANDROID)
  # production build; only the dedicated fuzz binary links these instrumented copies.
  add_library(rift_spirv_fuzz STATIC
   src/spirv/module.cpp
+  src/spirv/optimizer.cpp
   src/spirv/lower.cpp
   src/spirv/lower_cfg.cpp
   src/spirv/emit_cfg.cpp
@@ -158,16 +160,16 @@ if(RIFT_BUILD_FUZZERS AND NOT ANDROID)
  target_link_options(rift-fuzz-spirv PRIVATE -fsanitize=fuzzer,address,undefined)
 endif()
 
-option(RIFT_BUILD_ANDROID_ICD "Build the host-loadable Android RIFT Vulkan ICD proxy" OFF)
-if(ANDROID AND RIFT_BUILD_ANDROID_ICD)
- add_library(rift_android_icd SHARED src/icd/android_proxy.cpp)
- target_include_directories(rift_android_icd PRIVATE include)
- target_compile_features(rift_android_icd PRIVATE cxx_std_20)
- target_compile_options(rift_android_icd PRIVATE -Wall -Wextra -Wpedantic -Werror
+option(RIFT_BUILD_ANDROID_HAL "Build the host-loadable Android RIFT Vulkan HAL proxy" OFF)
+if(ANDROID AND RIFT_BUILD_ANDROID_HAL)
+ add_library(rift_android_hal SHARED src/icd/android_proxy.cpp)
+ target_include_directories(rift_android_hal PRIVATE include)
+ target_compile_features(rift_android_hal PRIVATE cxx_std_20)
+ target_compile_options(rift_android_hal PRIVATE -Wall -Wextra -Wpedantic -Werror
   -Wshadow -Wconversion -Wsign-conversion)
- target_link_libraries(rift_android_icd PRIVATE ${CMAKE_DL_LIBS} log)
- set_target_properties(rift_android_icd PROPERTIES
-  OUTPUT_NAME "vulkan_rift"
+ target_link_libraries(rift_android_hal PRIVATE ${CMAKE_DL_LIBS} log RIFT::Spirv)
+ set_target_properties(rift_android_hal PROPERTIES
+  PREFIX "" OUTPUT_NAME "vulkan.rift"
   CXX_VISIBILITY_PRESET hidden
   VISIBILITY_INLINES_HIDDEN YES
   CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)

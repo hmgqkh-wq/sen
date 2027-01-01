@@ -10,9 +10,9 @@ A successful build, valid SPIR-V module, or correct output from a small compute 
 
 The currently demonstrated execution path is:
 
-`RIFT IR / GraphFunction → SPIR-V → Android Vulkan system driver → Adreno 840`
+`Peanuts Native → RIFT Android Vulkan HAL → RIFT SPIR-V module pass at vkCreateShaderModule → Qualcomm vendor Vulkan HAL → Adreno 840`
 
-This is not yet a Turnip replacement, Vulkan ICD, native Adreno machine-code backend, proof that a game loads RIFT shaders, or proof of higher in-game FPS. Do not claim any of those capabilities without implementation and device evidence.
+The HAL proxy currently intercepts vkGetInstanceProcAddr / vkGetDeviceProcAddr routing for vkCreateShaderModule. It applies a validated scalar 32-bit integer constant-folding pass and forwards the resulting SPIR-V to Qualcomm; unsupported or rejected modules fall back to the original bytes. This is not yet a Turnip replacement, independent native Adreno machine-code backend, proof of higher in-game FPS, or evidence that the pass improves runtime performance. Do not claim any of those capabilities without implementation and device evidence.
 
 The KGSL probe checks limited device properties and resource lifecycles; it does not submit GPU commands through KGSL. Vulkan probes must use buffers and shaders owned by the RIFT app, not game-owned data.
 
@@ -92,7 +92,7 @@ Do not implement, prototype, or propose an RIFT x86/x86-64/ARM guest CPU transla
 
 Do not create a user-facing artifact, API, backend, layer, benchmark app, or package unless a named target host can actually consume it and there is a concrete integration/test path. Internal tests are allowed only when they validate a component on the direct path to a shipping host-consumable driver.
 
-The product target is a complete Vulkan ICD, not merely a Vulkan layer. A layer is not an acceptable substitute for the full-driver package contracts used by the selected driver managers.
+The product target is a complete host-consumable Vulkan driver, not merely a Vulkan layer. Android uses the Vulkan HAL module ABI (`HMI`, `hwvulkan_module_t`, `hwvulkan_device_t`); generic `vk_icd*` exports alone are not an Android driver. A Linux/desktop ICD is a separate platform target.
 
 - Peanuts Native requires an Android ARM64/Bionic custom-driver ZIP with root-level AdrenoTools-style meta.json and its libraryName ELF.
 - DroidDeck requires separate Android Bionic and Linux ARM64/glibc builds, platform-specific metadata/WSI and the bundle manifest.json. Do not claim DroidDeck support from the Android library alone.
@@ -104,8 +104,17 @@ The product target is a complete Vulkan ICD, not merely a Vulkan layer. A layer 
 Every release gate must test package structure, ARM64 ELF type, correct Android Bionic versus Linux glibc dependencies, loader negotiation, vkCreateInstance, physical-device enumeration, required host extensions, and the target host graphics self-test before the artifact is called usable.
 
  
-## Android ICD proxy product gate
+## Android Vulkan HAL proxy product gate
 
-The first host-consumable artifact is an Android ARM64 Vulkan ICD proxy for Peanuts Native's AdrenoTools ZIP contract, including the exact NDK libc++_shared.so dependency. It is not a standalone native Adreno machine-code driver: it loads the Qualcomm vendor ICD in the host's linker namespace and forwards Vulkan operations. The initial optimization may elide only consecutive identical vkCmdBindPipeline calls within the same tracked command buffer. State is reset on begin/reset/free/pool reset/pool destroy, invalidated after secondary-command execution, and invalidated when a referenced pipeline is destroyed. Unknown command buffers must always fall back to the original downstream function or fail ICD initialization; never silently drop a command.
+The first host-consumable artifact is an Android ARM64 Vulkan HAL proxy for Peanuts Native's AdrenoTools ZIP contract, including the exact NDK libc++_shared.so dependency. It is not a standalone native Adreno machine-code driver: it implements Android's `HMI` / `hwvulkan_device_t` ABI and directly opens the Qualcomm vendor Vulkan HAL from the private AdrenoTools driver namespace using property-derived vendor paths. It deliberately does not call `hw_get_module("vulkan")` from inside the custom-driver hook, which could resolve back to RIFT and recurse. It rejects an `HMI` pointer that resolves to itself. The HAL still delegates device creation and extension enumeration to Qualcomm. Vulkan commands pass through except for a narrow vkCreateShaderModule interception that applies the validated RIFT integer-folding, logical-shift and bitwise-NOT pass. Any optimizer failure or vendor rejection falls back to the original SPIR-V. No command-buffer rewriting or command elision is active. Do not add broader interception until it has correct dispatch semantics and differential/device tests.
+
+## RIFT SPIR-V shader interception stage (v0.4.0)
+
+- The HAL intercepts vkCreateShaderModule whether the command pointer is queried through vkGetInstanceProcAddr or vkGetDeviceProcAddr.
+- The first runtime pass folds only constant scalar 32-bit OpIAdd, OpISub, OpIMul, OpBitwiseOr, OpBitwiseXor, OpBitwiseAnd, OpShiftRightLogical, OpShiftLeftLogical, and OpNot operations. Shift amounts outside the 32-bit lane are never folded. It preserves original result IDs, unsupported instructions, specialization constants, floating-point operations, vectors, memory operations, and control flow.
+- The pass validates both input and output as Vulkan 1.4 SPIR-V. Shader modules larger than the configured interception cap or malformed/unsupported input are passed through unchanged.
+- If the vendor driver rejects transformed SPIR-V, RIFT retries the original module. The original Vulkan create-info and its pNext chain are preserved.
+- This is a compiler integration milestone, not a performance claim. Qualcomm still performs final driver compilation and GPU execution. Benchmark shader-creation CPU cost, pipeline-creation latency, runtime GPU time, cache behavior, and visual equivalence independently before claiming any gain.
+- Peanuts Native must run Readiness and Graphics self-test again on the v0.4.0 package. The v0.2.0 PASS proves the proxy loader path only, not this new interception path.
 
 Do not call this proxy a fully independent hardware backend. Package it only as a clearly described RIFT proxy ICD. Peanuts acceptance requires a successful driver load, Vulkan 1.3 readiness and Graphics self-test on-device. DroidDeck requires an Android Bionic part and a separate Linux glibc ICD before a combined manifest bundle is delivered. GameHub compatibility remains unverified until the exact host loads the library. Never claim host compatibility from an ELF build alone.
