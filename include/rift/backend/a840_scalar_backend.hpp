@@ -30,6 +30,7 @@ struct A840Cat2Instruction final {
     std::uint8_t source1{0U};
     bool source0_last_use{false};
     bool source1_last_use{false};
+    bool sync{false};
 };
 
 struct A840DecodedCat2Instruction final {
@@ -39,6 +40,7 @@ struct A840DecodedCat2Instruction final {
     std::uint8_t source1{0U};
     bool source0_last_use{false};
     bool source1_last_use{false};
+    bool sync{false};
 };
 
 struct A840MachineInstruction final {
@@ -73,8 +75,9 @@ struct A840RegisterAssignment final {
 };
 
 struct A840ScalarCompileOptions final {
-    // The target must be an identified Adreno 840 device. The GPR budget is
-    // supplied by the caller and is not inferred from reg_size_vec4.
+    // The target must be an identified Adreno 840 device. The budget counts
+    // scalar 32-bit GPR components, is capped before the shared/special register
+    // region, and is not inferred from reg_size_vec4.
     std::uint32_t chip_id{platform::kAdreno840ChipId};
     std::uint32_t physical_gpr_count{0U};
 };

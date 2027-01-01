@@ -31,10 +31,12 @@ constexpr std::uint64_t kSource0LastUse =
     std::uint64_t{1U} << 10U;        // multisrc-gpr.LAST
 constexpr std::uint64_t kSource1LastUse =
     std::uint64_t{1U} << 26U;        // multisrc-gpr.LAST in SRC2
+constexpr std::uint64_t kCat2Sync =
+    std::uint64_t{1U} << 44U;        // SS: synchronize shared-register dependencies
+constexpr std::uint32_t kMaxAllocatableGprComponents = 192U;
 constexpr std::uint64_t kInstructionControlMask =
     (std::uint64_t{0x3U} << 40U) |  // repeat
     (std::uint64_t{1U} << 42U) |    // saturation
-    (std::uint64_t{1U} << 44U) |    // SS
     (std::uint64_t{1U} << 45U) |    // UL
     (std::uint64_t{1U} << 46U) |    // destination conversion
     (std::uint64_t{1U} << 47U) |    // EI
@@ -156,6 +158,7 @@ std::optional<std::uint64_t> encode_a840_cat2(
             << kSource1Shift;
     if (instruction.source0_last_use) word |= kSource0LastUse;
     if (instruction.source1_last_use) word |= kSource1LastUse;
+    if (instruction.sync) word |= kCat2Sync;
     word |= static_cast<std::uint64_t>(instruction.opcode)
             << kOpcodeShift;
     return word;
@@ -184,7 +187,8 @@ std::optional<A840DecodedCat2Instruction> decode_a840_cat2(
         static_cast<std::uint8_t>(word & 0xffU),
         static_cast<std::uint8_t>((word >> kSource1Shift) & 0xffU),
         (word & kSource0LastUse) != 0U,
-        (word & kSource1LastUse) != 0U};
+        (word & kSource1LastUse) != 0U,
+        (word & kCat2Sync) != 0U};
 }
 
 A840MachineLoweringResult lower_a840_machine_ir(
@@ -270,9 +274,9 @@ A840ScalarCompileResult compile_a840_scalar_alu_candidate(
         return result;
     }
     if (options.physical_gpr_count == 0U ||
-        options.physical_gpr_count > 256U) {
+        options.physical_gpr_count > kMaxAllocatableGprComponents) {
         add_diagnostic(result, 0U,
-                       "physical GPR budget must be in the range [1, 256]");
+                       "physical GPR component budget must be in the range [1, 192]; the shared and special region is reserved");
         return result;
     }
 

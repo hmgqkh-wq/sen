@@ -194,6 +194,11 @@ RIFT_TEST(test_a840_scalar_candidate_rejects_unknown_architecture_and_spilling) 
     RIFT_CHECK(!too_few_registers.success);
     RIFT_CHECK(too_few_registers.instruction_words.empty());
     RIFT_CHECK(too_few_registers.assignments.empty());
+
+    const auto overlaps_shared_window = compile_a840_scalar_alu_candidate(
+        function, {rift::platform::kAdreno840ChipId, 193U});
+    RIFT_CHECK(!overlaps_shared_window.success);
+    RIFT_CHECK(overlaps_shared_window.instruction_words.empty());
 }
 
 RIFT_TEST(test_a840_scalar_candidate_fails_closed_for_unsupported_ops) {
@@ -226,7 +231,7 @@ RIFT_TEST(test_a840_cat2_add_u_matches_observed_a8xx_gen8_golden_vector) {
     // add.u r0.x, r48.x, (last)r0.x
     // The vector is a Gen8 ISA reference, not an Adreno 840 device proof.
     const A840Cat2Instruction instruction{
-        A840Cat2Opcode::add_u, 0x00U, 0xC0U, 0x00U, false, true};
+        A840Cat2Opcode::add_u, 0x00U, 0xC0U, 0x00U, false, true, true};
     const auto encoded = encode_a840_cat2(instruction);
     RIFT_CHECK(encoded.has_value());
     RIFT_CHECK(*encoded == 0x42181800040000C0ULL);
@@ -239,6 +244,7 @@ RIFT_TEST(test_a840_cat2_add_u_matches_observed_a8xx_gen8_golden_vector) {
     RIFT_CHECK(decoded->source1 == 0U);
     RIFT_CHECK(!decoded->source0_last_use);
     RIFT_CHECK(decoded->source1_last_use);
+    RIFT_CHECK(decoded->sync);
 }
 
 RIFT_TEST(test_a840_cat2_rejects_non_gpr_and_missing_register_mode_fields) {
@@ -255,6 +261,8 @@ RIFT_TEST(test_a840_cat2_rejects_non_gpr_and_missing_register_mode_fields) {
     RIFT_CHECK(!decode_a840_cat2(*encoded | (std::uint64_t{1U} << 27U)));
     RIFT_CHECK(!decode_a840_cat2(*encoded | (std::uint64_t{1U} << 14U)));
     RIFT_CHECK(!decode_a840_cat2(*encoded | (std::uint64_t{1U} << 30U)));
+    RIFT_CHECK(decode_a840_cat2(*encoded | (std::uint64_t{1U} << 44U)).has_value());
+    RIFT_CHECK(!decode_a840_cat2(*encoded | (std::uint64_t{1U} << 45U)));
 }
 
 RIFT_TEST(test_a840_cat2_emits_last_use_only_at_final_source_consumption) {

@@ -91,3 +91,18 @@ Cat2 در metadata عمومی IR3 سازگار است. این یک تأیید م
 مراجع دادهٔ encoding و golden vector:
 - https://github.com/marchaesen/vcxsrv/blob/d0a1eaf7ee15fcdf4f683388a88fec49078e6408/mesalib/src/freedreno/isa/ir3-cat2.xml
 - https://github.com/scarletnx/xspe/blob/fdff32904459b60b08aa5b5bdfcd2a3731e0fcaa/tests/isa/adreno/compute.lisp
+
+
+## همگام‌سازی shared register و محدودهٔ allocator
+
+بردار golden مربوط به A830 علاوه بر دو بیت GPR-source و `LAST`، بیت
+`SS` (bit 44) را نیز دارد؛ این دستور از `r48.x`، فضای shared register
+workgroup، می‌خواند. API encoder اکنون `sync` را صریحاً مدل می‌کند و decoder
+آن را می‌خواند؛ modifierهای دیگر همچنان fail-closed رد می‌شوند.
+
+برای مسیر عمومی scalar candidate، allocator فقط ۱۹۲ مؤلفهٔ scalar نخست را
+می‌پذیرد و به پنجرهٔ shared registerها و رجیسترهای special وارد نمی‌شود.
+دسترسی به shared/system values بعداً باید با shader ABI و synchronization
+مستقل تعریف شود؛ این compiler کاندید نباید آن‌ها را به‌عنوان GPR آزاد تخصیص دهد.
+بردار A830 با `SS=1` صرفاً golden encoding است، نه مجوز استفاده از shared
+register در ABI فعلی RIFT.
