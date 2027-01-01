@@ -112,6 +112,7 @@ static_assert(offsetof(KgslGpuMemSyncCacheBulk, reserved) == 16U);
 static_assert(sizeof(void*) == 8U);
 
 constexpr std::uint32_t kKgslMaximumWaitMs = 120000U;
+constexpr std::uint32_t kKgslDestructorWaitMs = 3000U;
 constexpr std::uint32_t kKgslCmdlistIb = 0x00000001U;
 constexpr std::uint32_t kKgslObjlistMemobj = 0x00000008U;
 constexpr std::uint32_t kKgslCmdbatchMemlist = 0x00000001U;
@@ -518,7 +519,7 @@ KgslContextResult KgslContext::destroy() noexcept {
 #if defined(__ANDROID__)
     if (!pending_submissions_.empty()) {
         const KgslContextResult waited = wait_timestamp(
-            pending_submissions_.back().timestamp, kKgslMaximumWaitMs);
+            pending_submissions_.back().timestamp, kKgslDestructorWaitMs);
         if (!waited) {
             return waited;
         }
@@ -546,7 +547,7 @@ void KgslContext::release_noexcept() noexcept {
     bool all_submissions_retired = pending_submissions_.empty();
     if (!pending_submissions_.empty()) {
         const KgslContextResult waited = wait_timestamp(
-            pending_submissions_.back().timestamp, kKgslMaximumWaitMs);
+            pending_submissions_.back().timestamp, kKgslDestructorWaitMs);
         all_submissions_retired = static_cast<bool>(waited);
     }
 
