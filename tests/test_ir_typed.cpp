@@ -22,6 +22,14 @@ std::vector<std::uint32_t> run(const Function& f,const std::vector<std::uint32_t
   case Opcode::xor_u32:v=get(i.src0)^get(i.src1);break;
   case Opcode::and_u32:v=get(i.src0)&get(i.src1);break;
   case Opcode::or_u32:v=get(i.src0)|get(i.src1);break;
+  case Opcode::dot_u8x4_unsigned:{
+   const std::uint32_t a=get(i.src0),b=get(i.src1);
+   v=(a&0xffU)*(b&0xffU)+
+     ((a>>8U)&0xffU)*((b>>8U)&0xffU)+
+     ((a>>16U)&0xffU)*((b>>16U)&0xffU)+
+     ((a>>24U)&0xffU)*((b>>24U)&0xffU);
+   break;
+  }
   case Opcode::equal_u32:v=get(i.src0)==get(i.src1)?1U:0U;break;
   case Opcode::unsigned_less_than_u32:v=get(i.src0)<get(i.src1)?1U:0U;break;
   case Opcode::logical_not:v=get(i.src0)==0U?1U:0U;break;
