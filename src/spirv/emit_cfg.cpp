@@ -659,7 +659,8 @@ CfgEmissionResult emit_cfg_module(const GraphFunction& function) {
 
 CfgEmissionResult emit_cfg_compute_module(
     const GraphFunction& function,
-    const std::uint32_t input_value) {
+    const std::uint32_t input_value,
+    const bool input_from_storage_buffer) {
     CfgEmissionResult result;
     if (function.returns_void || function.return_type != ValueType::u32 ||
         function.parameters.size() != 1U ||
@@ -733,6 +734,7 @@ CfgEmissionResult emit_cfg_compute_module(
     std::uint32_t argument_id = 0U;
     std::uint32_t output_pointer_id = 0U;
     std::uint32_t call_result_id = 0U;
+    std::uint32_t loaded_argument_id = 0U;
     const auto allocate = [&next_id, &result](std::uint32_t& id,
                                                const char* description) {
         if (!allocate_id(next_id, id)) {
@@ -751,6 +753,10 @@ CfgEmissionResult emit_cfg_compute_module(
         !allocate(argument_id, "compute helper argument") ||
         !allocate(output_pointer_id, "storage output pointer") ||
         !allocate(call_result_id, "compute helper call result")) {
+        return result;
+    }
+    if (input_from_storage_buffer &&
+        !allocate(loaded_argument_id, "storage buffer input value")) {
         return result;
     }
 
@@ -820,7 +826,8 @@ CfgEmissionResult emit_cfg_compute_module(
         return true;
     };
     if (!append_global(SpvOpConstant, {u32_type_id, member_index_id, 0U}) ||
-        !append_global(SpvOpConstant, {u32_type_id, argument_id, input_value}) ||
+        (!input_from_storage_buffer &&
+         !append_global(SpvOpConstant, {u32_type_id, argument_id, input_value})) ||
         !append_global(SpvOpVariable,
                        {block_pointer_type_id, buffer_variable_id,
                         static_cast<std::uint32_t>(SpvStorageClassStorageBuffer)})) {
@@ -832,16 +839,23 @@ CfgEmissionResult emit_cfg_compute_module(
         make_instruction(SpvOpAccessChain,
                          {member_pointer_type_id, output_pointer_id,
                           buffer_variable_id, member_index_id});
+    const std::vector<std::uint32_t> load_argument = input_from_storage_buffer
+        ? make_instruction(SpvOpLoad,
+                           {u32_type_id, loaded_argument_id, output_pointer_id})
+        : std::vector<std::uint32_t>{};
+    const std::uint32_t function_argument_id =
+        input_from_storage_buffer ? loaded_argument_id : argument_id;
     const std::vector<std::uint32_t> function_call =
         make_instruction(SpvOpFunctionCall,
                          {u32_type_id, call_result_id, helper_function_id,
-                          argument_id});
+                          function_argument_id});
     const std::vector<std::uint32_t> store =
         make_instruction(SpvOpStore, {output_pointer_id, call_result_id});
     const std::vector<std::uint32_t> return_instruction =
         make_instruction(SpvOpReturn, {});
-    if (access_chain.empty() || function_call.empty() ||
-        store.empty() || return_instruction.empty()) {
+    if (access_chain.empty() ||
+        (input_from_storage_buffer && load_argument.empty()) ||
+        function_call.empty() || store.empty() || return_instruction.empty()) {
         result.diagnostics.emplace_back("failed to encode executable compute entry body");
         return result;
     }
@@ -892,6 +906,10 @@ CfgEmissionResult emit_cfg_compute_module(
         }
         if (opcode == SpvOpReturn && in_entry && !entry_return_replaced) {
             result.words.insert(result.words.end(), access_chain.begin(), access_chain.end());
+            if (input_from_storage_buffer) {
+                result.words.insert(
+                    result.words.end(), load_argument.begin(), load_argument.end());
+            }
             result.words.insert(result.words.end(), function_call.begin(), function_call.end());
             result.words.insert(result.words.end(), store.begin(), store.end());
             result.words.insert(result.words.end(), return_instruction.begin(), return_instruction.end());
