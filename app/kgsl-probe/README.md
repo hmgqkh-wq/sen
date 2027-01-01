@@ -377,3 +377,20 @@ memory list. Callers must invoke `sync_to_gpu` for the CPU-written ranges of
 command and resource buffers before submission. After the completion timestamp
 retires, callers must invoke `sync_from_gpu` on GPU-written ranges before
 CPU readback. This avoids cleaning stale CPU cache lines over newer GPU output.
+
+
+## Offline reference extraction
+
+After exporting the probe JSON from the app, extract any returned KHR pipeline
+executable payloads on a development machine from the repository root:
+
+```sh
+python3 tools/extract_pipeline_representations.py probe-report.json --out ./rift-reference
+```
+
+The output directory contains numbered `.bin`/`.txt` files and a
+`manifest.json` with the source JSON pointer, payload size, truncation flags
+and SHA-256 for each file. The extractor intentionally labels every payload
+as an opaque vendor internal representation; it does not claim that a binary
+payload is native Adreno ISA. The extractor is an offline research utility,
+not a library or tool required by the shipped RIFT runtime.

@@ -34,6 +34,7 @@ RIFT با هدف ساخت یک پیاده‌سازی مستقل Vulkan برای 
 - tests/fuzz-corpus: پنج seed معتبر برای scalar integer، scalar binary32، CFG diamond، CFG loop و CFG switch؛ Fuzzer مسیر validator، lowering خطی/گرافی، optimize_cfg و emitter را هدف می‌گیرد.
 - tests: تست‌های IR، optimizer، SPIR-V، lowering، SPSC و امکان‌سنجی پلتفرم.
 - docs: معماری، محدودیت‌های Android و معیارهای پذیرش.
+- tools/extract_pipeline_representations.py: استخراج آفلاین internal representationهای Vulkan با manifest و SHA-256؛ داده‌ها opaque می‌مانند و وابستگی Runtime نیستند.
 - .github/workflows/rift-ci.yml: ساخت و آزمون Host و ARM64 در GitHub Actions.
 
 ## وابستگی‌های SPIR-V

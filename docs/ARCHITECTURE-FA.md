@@ -101,3 +101,28 @@ A graph node defaults to `conservative_order`. Unless the frontend explicitly ma
 The Android product target is a loader-consumable Vulkan ICD shared library, packaged as a flat AdrenoTools ZIP containing libvulkan_rift.so, its matching libc++_shared.so dependency and meta.json. The initial proxy dynamically loads Qualcomm's existing Adreno vendor ICD from the Android vendor linker namespace, negotiates the downstream loader/ICD interface, forwards instance/device entry points, and tracks Vulkan command-buffer lifetime. Its first conservative optimization omits only a consecutive duplicate vkCmdBindPipeline with the same bind point and pipeline in one tracked command buffer. State is invalidated on command-buffer begin/reset/free, command-pool reset/destroy, secondary-command execution and pipeline destruction.
 
 This proxy does not contain a native Adreno instruction backend and does not replace Qualcomm's shader compiler. Its product value is a host-consumable RIFT dispatch/interception point that can grow into verified compiler/runtime optimizations while preserving the system driver's hardware interface. The Qualcomm vendor library path and successful forwarding must be verified on the target device; APK/CI success is not proof of a working ICD.
+
+
+## گردآوری آفلاین مرجع Shader — بدون وابستگی Runtime
+
+در نسخه‌های تشخیصی، اگر درایور دستگاه `VK_KHR_pipeline_executable_properties`
+را پشتیبانی کند، RIFT می‌تواند نام executable، آمار و internal representation
+را از یک pipeline تشخیصی جداگانه بخواند. این pipeline نه Submit می‌شود و نه
+برای زمان‌سنجی استفاده می‌شود. payloadهای دریافت‌شده در JSON با سقف مشخص و
+به‌صورت Base64 ذخیره می‌شوند؛ ابزار
+`tools/extract_pipeline_representations.py` آن‌ها را با SHA-256 و مسیر JSON
+به فایل‌های آفلاین تبدیل می‌کند.
+
+این خروجی‌ها فقط **vendor-provided reference data** هستند. اسم representation،
+نوع متنی/باینری و حتی نام‌هایی مانند assembly به‌تنهایی ثابت نمی‌کنند که
+payload، ISA ماشین Adreno 840 است. تحلیل باید ابتدا format، مرزبندی instruction،
+relocation، metadata و ارتباط با SPIR-V کنترل‌شده را اثبات کند. ابزار استخراج
+عمداً همهٔ payloadها را opaque نگه می‌دارد و هیچ داده‌ای را به‌عنوان ISA
+طبقه‌بندی نمی‌کند.
+
+هدف این مسیر ساخت یک corpus تفاضلی از Shaderهای کوچک و کنترل‌شده است؛ هر
+نمونه فقط یک قابلیت را تغییر می‌دهد تا اثر آن بر representation قابل مقایسه
+باشد. این کار یک ابزار تحقیق آفلاین است و هیچ کتابخانه، compiler یا اجرای
+Vulkan Qualcomm را به Runtime نهایی RIFT اضافه نمی‌کند. Backend نهایی باید
+از IR خود RIFT، کد ماشین سازگار با A840 تولید کند و بدون کامپایلر
+userspace Qualcomm اجرا شود.
