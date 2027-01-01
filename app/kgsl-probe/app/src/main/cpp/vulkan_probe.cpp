@@ -2356,7 +2356,7 @@ std::string make_report(const State& s) {
       << ",\"emitted_integer_spirv_instruction_count_per_invocation\":"
       << s.compiler_lowered_operation_count
       << ",\"emitted_count_is_native_instruction_count\":false"
-      << ",\"source_ir_integer_operations_in_timed_batch\":\"
+      << ",\"source_ir_integer_operations_in_timed_batch\":"
       << s.compiler_measured_integer_ops
       << ",\"source_ir_integer_operations_per_sample\":"
       << source_ir_ops_per_sample
