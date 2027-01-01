@@ -498,6 +498,43 @@ RIFT_TEST(test_cfg_optimizer_rejects_invalid_graph_without_mutation) {
 }
 
 
+RIFT_TEST(test_cfg_optimizer_eliminates_chained_u32_algebraic_identities) {
+    BasicBlock entry{
+        1U, {},
+        {{1U, Opcode::parameter_u32, kInvalidValue, kInvalidValue, 0U},
+         {2U, Opcode::constant_u32, kInvalidValue, kInvalidValue, 0U},
+         {3U, Opcode::constant_u32, kInvalidValue, kInvalidValue, 1U},
+         {4U, Opcode::constant_u32, kInvalidValue, kInvalidValue, UINT32_MAX},
+         {5U, Opcode::add_u32, 1U, 2U, 0U},
+         {6U, Opcode::multiply_u32, 5U, 3U, 0U},
+         {7U, Opcode::xor_u32, 6U, 2U, 0U},
+         {8U, Opcode::and_u32, 7U, 4U, 0U},
+         {9U, Opcode::or_u32, 8U, 2U, 0U},
+         {10U, Opcode::subtract_u32, 9U, 9U, 0U}},
+        {TerminatorKind::return_value, kInvalidBlock, kInvalidBlock,
+         kInvalidBlock, kInvalidValue, 10U},
+        kInvalidBlock, kInvalidBlock};
+    GraphFunction function{
+        "identity_chain", {ValueType::u32}, false, ValueType::u32,
+        {std::move(entry)}};
+
+    RIFT_CHECK(rift::ir::verify_cfg(function).empty());
+    rift::ir::CfgOptimizationStats stats;
+    std::vector<rift::ir::CfgDiagnostic> diagnostics;
+    RIFT_CHECK(rift::ir::optimize_cfg(function, stats, diagnostics));
+    RIFT_CHECK(diagnostics.empty());
+    RIFT_CHECK(stats.instructions_folded == 1U);
+    RIFT_CHECK(stats.instructions_removed == 8U);
+    RIFT_CHECK(function.blocks[0].instructions.size() == 2U);
+    RIFT_CHECK(function.blocks[0].instructions[0].opcode ==
+               Opcode::parameter_u32);
+    RIFT_CHECK(function.blocks[0].instructions[1].opcode ==
+               Opcode::constant_u32);
+    RIFT_CHECK(function.blocks[0].instructions[1].immediate == 0U);
+    RIFT_CHECK(function.blocks[0].terminator.return_value == 10U);
+    RIFT_CHECK(rift::ir::verify_cfg(function).empty());
+}
+
 RIFT_TEST(test_cfg_optimizer_folds_every_supported_integer_and_boolean_opcode) {
     BasicBlock entry{
         1U, {},
