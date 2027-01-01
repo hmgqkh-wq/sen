@@ -162,6 +162,22 @@ RIFT_TEST(test_spirv_memory_dependencies_prove_disjoint_static_elements) {
     RIFT_CHECK(plan.dependencies.empty());
 }
 
+RIFT_TEST(test_spirv_memory_dependencies_fail_closed_on_analysis_budget) {
+    const auto words = assemble(kMemoryDependencyModule);
+    RIFT_CHECK(!words.empty());
+    const auto lowered =
+        rift::spirv::lower_scalar_cfg_function(words, "read_pair");
+    RIFT_CHECK(lowered.success);
+
+    rift::spirv::MemoryDependencyLimits limits;
+    limits.max_hazard_comparisons = 0U;
+    const auto plan =
+        rift::spirv::analyze_memory_dependencies(lowered, limits);
+    RIFT_CHECK(!plan.valid);
+    RIFT_CHECK(!plan.diagnostics.empty());
+    RIFT_CHECK(plan.dependencies.empty());
+}
+
 RIFT_TEST(test_spirv_memory_dependencies_fail_closed_on_invalid_effect_ssa) {
     const auto words = assemble(kMemoryDependencyModule);
     RIFT_CHECK(!words.empty());

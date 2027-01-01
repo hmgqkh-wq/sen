@@ -52,6 +52,12 @@ struct MemoryDependencyEdge final {
     MemoryDependencyReason reason{MemoryDependencyReason::barrier_order};
 };
 
+struct MemoryDependencyLimits final {
+    std::size_t max_accesses{65536U};
+    std::size_t max_hazard_comparisons{2000000U};
+    std::size_t max_dependencies{262144U};
+};
+
 struct MemoryDependencyResult final {
     bool valid{false};
     // This first implementation only licenses reordering within one basic block.
@@ -71,6 +77,7 @@ struct MemoryDependencyResult final {
 // This is analysis only: it does not rewrite SPIR-V or authorize cross-block
 // scheduling. The input's memory-effect SSA must verify before a plan is valid.
 [[nodiscard]] MemoryDependencyResult analyze_memory_dependencies(
-    const CfgLoweringResult& lowering);
+    const CfgLoweringResult& lowering,
+    const MemoryDependencyLimits& limits = {});
 
 } // namespace rift::spirv

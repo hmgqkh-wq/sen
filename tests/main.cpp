@@ -113,6 +113,7 @@ void test_a840_spirv_frontend_fails_closed_for_unsupported_backend_op();
 void test_a840_spirv_frontend_preserves_lowering_failure_diagnostics();
 void test_a840_spirv_frontend_keeps_chip_gate_after_lowering();
 void test_a840_machine_lowering_preserves_parameter_index_order();
+void test_spirv_memory_dependencies_fail_closed_on_analysis_budget();
 void test_spirv_cfg_lowers_diamond_and_typed_phi();
 void test_spirv_cfg_lowers_loop_carried_phi_and_merges();
 void test_spirv_cfg_rejects_unsupported_opcode_without_partial_graph();
@@ -152,6 +153,7 @@ int main() {
  RIFT_RUN(test_a840_spirv_frontend_preserves_lowering_failure_diagnostics);
  RIFT_RUN(test_a840_spirv_frontend_keeps_chip_gate_after_lowering);
  RIFT_RUN(test_a840_machine_lowering_preserves_parameter_index_order);
+ RIFT_RUN(test_spirv_memory_dependencies_fail_closed_on_analysis_budget);
  RIFT_RUN(test_spirv_cfg_lowers_diamond_and_typed_phi);
  RIFT_RUN(test_spirv_cfg_lowers_loop_carried_phi_and_merges);
  RIFT_RUN(test_spirv_cfg_rejects_unsupported_opcode_without_partial_graph);

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <limits>
 #include <unordered_map>
 #include <vector>
 
@@ -127,7 +128,8 @@ void append_barrier(MemoryDependencyResult& result,
 } // namespace
 
 MemoryDependencyResult analyze_memory_dependencies(
-    const CfgLoweringResult& lowering) {
+    const CfgLoweringResult& lowering,
+    const MemoryDependencyLimits& limits) {
     MemoryDependencyResult result;
     if (!lowering.success) {
         result.diagnostics.push_back({
@@ -139,10 +141,21 @@ MemoryDependencyResult analyze_memory_dependencies(
     result.diagnostics = verify_memory_effect_ssa(lowering);
     if (!result.diagnostics.empty()) return result;
 
-    result.accesses.reserve(
-        lowering.buffer_loads.size() +
-        lowering.buffer_stores.size() +
-        lowering.memory_barriers.size());
+    std::size_t access_count = 0U;
+    const auto add_count = [&access_count, &limits](const std::size_t count) {
+        if (count > limits.max_accesses - access_count) return false;
+        access_count += count;
+        return true;
+    };
+    if (!add_count(lowering.buffer_loads.size()) ||
+        !add_count(lowering.buffer_stores.size()) ||
+        !add_count(lowering.memory_barriers.size())) {
+        result.diagnostics.push_back({
+            ir::kInvalidBlock,
+            "memory dependence analysis exceeds the configured access-count limit"});
+        return result;
+    }
+    result.accesses.reserve(access_count);
     for (std::size_t index = 0U; index < lowering.buffer_loads.size(); ++index)
         append_load(result, lowering.buffer_loads[index], index);
     for (std::size_t index = 0U; index < lowering.buffer_stores.size(); ++index)
@@ -180,6 +193,20 @@ MemoryDependencyResult analyze_memory_dependencies(
     }
     if (!result.diagnostics.empty()) return result;
 
+    std::size_t comparisons = 0U;
+    const auto append_dependency = [&](const std::size_t before,
+                                       const std::size_t after,
+                                       const MemoryDependencyReason reason) {
+        if (result.dependencies.size() >= limits.max_dependencies) {
+            result.diagnostics.push_back({
+                result.accesses[after].source_block,
+                "memory dependence analysis exceeds the configured dependency-edge limit"});
+            return false;
+        }
+        result.dependencies.push_back({before, after, reason});
+        return true;
+    };
+
     for (std::vector<std::size_t>& block_accesses : accesses_by_block) {
         std::stable_sort(
             block_accesses.begin(), block_accesses.end(),
@@ -193,13 +220,21 @@ MemoryDependencyResult analyze_memory_dependencies(
             const MemoryAccessNode& before = result.accesses[before_index];
             for (std::size_t right = left + 1U;
                  right < block_accesses.size(); ++right) {
+                if (comparisons >= limits.max_hazard_comparisons) {
+                    result.diagnostics.push_back({
+                        before.source_block,
+                        "memory dependence analysis exceeds the configured hazard-comparison limit"});
+                    return result;
+                }
+                ++comparisons;
+
                 const std::size_t after_index = block_accesses[right];
                 const MemoryAccessNode& after = result.accesses[after_index];
 
                 if (is_barrier(before) || is_barrier(after)) {
-                    result.dependencies.push_back({
-                        before_index, after_index,
-                        MemoryDependencyReason::barrier_order});
+                    if (!append_dependency(
+                            before_index, after_index,
+                            MemoryDependencyReason::barrier_order)) return result;
                     continue;
                 }
 
@@ -209,9 +244,9 @@ MemoryDependencyResult analyze_memory_dependencies(
                 if (!is_store(before) && !is_store(after)) continue;
                 if (!may_alias(before, after)) continue;
 
-                result.dependencies.push_back({
-                    before_index, after_index,
-                    dependency_reason(before, after)});
+                if (!append_dependency(
+                        before_index, after_index,
+                        dependency_reason(before, after))) return result;
             }
         }
     }
