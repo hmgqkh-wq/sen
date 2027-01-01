@@ -679,3 +679,129 @@ RIFT_TEST(test_cfg_optimizer_preserves_u32_semantics_across_boundary_inputs) {
         RIFT_CHECK(before == after);
     }
 }
+
+
+RIFT_TEST(test_cfg_global_value_numbering_respects_dominance) {
+    using namespace rift::ir;
+
+    // The second add is commutatively identical to the first. Its result is
+    // consumed, so the test proves operand rewriting as well as deletion.
+    BasicBlock local{
+        0U, {},
+        {{1U, Opcode::parameter_u32, kInvalidValue, kInvalidValue, 0U},
+         {2U, Opcode::parameter_u32, kInvalidValue, kInvalidValue, 1U},
+         {3U, Opcode::add_u32, 1U, 2U, 0U},
+         {4U, Opcode::add_u32, 2U, 1U, 0U},
+         {5U, Opcode::multiply_u32, 3U, 4U, 0U}},
+        {TerminatorKind::return_value, kInvalidBlock, kInvalidBlock,
+         kInvalidBlock, kInvalidValue, 5U},
+        kInvalidBlock, kInvalidBlock};
+    GraphFunction local_function{
+        "local_gvn", {ValueType::u32, ValueType::u32}, false,
+        ValueType::u32, {std::move(local)}};
+    CfgOptimizationStats local_stats;
+    std::vector<CfgDiagnostic> diagnostics;
+    RIFT_CHECK(optimize_cfg(local_function, local_stats, diagnostics));
+    RIFT_CHECK(diagnostics.empty());
+    RIFT_CHECK(local_stats.common_subexpressions_removed == 1U);
+    RIFT_CHECK(local_function.blocks[0U].instructions.size() == 4U);
+    bool saw_multiply = false;
+    for (const Instruction& instruction :
+         local_function.blocks[0U].instructions) {
+        RIFT_CHECK(instruction.result != 4U);
+        if (instruction.result == 5U) {
+            saw_multiply = true;
+            RIFT_CHECK(instruction.src0 == 3U);
+            RIFT_CHECK(instruction.src1 == 3U);
+        }
+    }
+    RIFT_CHECK(saw_multiply);
+
+    // A definition in the entry block dominates both successors. The second
+    // add must therefore reuse it, including on the predecessor-specific phi
+    // input of the join block.
+    BasicBlock entry{
+        10U, {},
+        {{11U, Opcode::parameter_u32, kInvalidValue, kInvalidValue, 0U},
+         {12U, Opcode::parameter_u32, kInvalidValue, kInvalidValue, 1U},
+         {13U, Opcode::parameter_bool, kInvalidValue, kInvalidValue, 2U},
+         {14U, Opcode::add_u32, 11U, 12U, 0U}},
+        {TerminatorKind::conditional_branch, kInvalidBlock, 20U, 30U, 13U},
+        kInvalidBlock, kInvalidBlock};
+    BasicBlock left{
+        20U, {},
+        {{21U, Opcode::add_u32, 12U, 11U, 0U}},
+        {TerminatorKind::branch, 40U},
+        kInvalidBlock, kInvalidBlock};
+    BasicBlock right{
+        30U, {}, {},
+        {TerminatorKind::branch, 40U},
+        kInvalidBlock, kInvalidBlock};
+    BasicBlock join{
+        40U,
+        {{41U, ValueType::u32, {{20U, 21U}, {30U, 14U}}}},
+        {},
+        {TerminatorKind::return_value, kInvalidBlock, kInvalidBlock,
+         kInvalidBlock, kInvalidValue, 41U},
+        kInvalidBlock, kInvalidBlock};
+    GraphFunction dominated_function{
+        "dominated_gvn",
+        {ValueType::u32, ValueType::u32, ValueType::boolean},
+        false, ValueType::u32,
+        {std::move(entry), std::move(left), std::move(right), std::move(join)}};
+    CfgOptimizationStats dominated_stats;
+    diagnostics.clear();
+    RIFT_CHECK(optimize_cfg(
+        dominated_function, dominated_stats, diagnostics));
+    RIFT_CHECK(diagnostics.empty());
+    RIFT_CHECK(dominated_stats.common_subexpressions_removed == 1U);
+    RIFT_CHECK(dominated_function.blocks[1U].instructions.empty());
+    RIFT_CHECK(dominated_function.blocks[3U].phis.size() == 1U);
+    RIFT_CHECK(dominated_function.blocks[3U].phis[0U].incoming[0U].value ==
+               14U);
+    RIFT_CHECK(dominated_function.blocks[3U].phis[0U].incoming[1U].value ==
+               14U);
+    RIFT_CHECK(verify_cfg(dominated_function).empty());
+
+    // Expressions computed in sibling branches are not mutually available:
+    // neither definition dominates the other branch or the join.
+    BasicBlock sibling_entry{
+        50U, {},
+        {{51U, Opcode::parameter_u32, kInvalidValue, kInvalidValue, 0U},
+         {52U, Opcode::parameter_u32, kInvalidValue, kInvalidValue, 1U},
+         {53U, Opcode::parameter_bool, kInvalidValue, kInvalidValue, 2U}},
+        {TerminatorKind::conditional_branch, kInvalidBlock, 60U, 70U, 53U},
+        kInvalidBlock, kInvalidBlock};
+    BasicBlock sibling_left{
+        60U, {},
+        {{61U, Opcode::add_u32, 51U, 52U, 0U}},
+        {TerminatorKind::branch, 80U},
+        kInvalidBlock, kInvalidBlock};
+    BasicBlock sibling_right{
+        70U, {},
+        {{71U, Opcode::add_u32, 51U, 52U, 0U}},
+        {TerminatorKind::branch, 80U},
+        kInvalidBlock, kInvalidBlock};
+    BasicBlock sibling_join{
+        80U,
+        {{81U, ValueType::u32, {{60U, 61U}, {70U, 71U}}}},
+        {},
+        {TerminatorKind::return_value, kInvalidBlock, kInvalidBlock,
+         kInvalidBlock, kInvalidValue, 81U},
+        kInvalidBlock, kInvalidBlock};
+    GraphFunction sibling_function{
+        "sibling_gvn",
+        {ValueType::u32, ValueType::u32, ValueType::boolean},
+        false, ValueType::u32,
+        {std::move(sibling_entry), std::move(sibling_left),
+         std::move(sibling_right), std::move(sibling_join)}};
+    CfgOptimizationStats sibling_stats;
+    diagnostics.clear();
+    RIFT_CHECK(optimize_cfg(
+        sibling_function, sibling_stats, diagnostics));
+    RIFT_CHECK(diagnostics.empty());
+    RIFT_CHECK(sibling_stats.common_subexpressions_removed == 0U);
+    RIFT_CHECK(sibling_function.blocks[1U].instructions.size() == 1U);
+    RIFT_CHECK(sibling_function.blocks[2U].instructions.size() == 1U);
+    RIFT_CHECK(verify_cfg(sibling_function).empty());
+}
