@@ -2328,7 +2328,8 @@ std::string make_report(const State& s) {
       << (s.compiler_dot_product_workload && s.verified
               ? s.compiler_expected_values.size() : 0U)
       << ",\"verified\":"
-      << b(s.compiler_dot_product_workload && s.verified) << "}\n      << ",\"rift_compiler\":{\"requested\":" << b(s.compiler_requested)
+      << b(s.compiler_dot_product_workload && s.verified) << "}"
+      << ",\"rift_compiler\":{\"requested\":" << b(s.compiler_requested)
       << ",\"optimized\":" << b(s.compiler_optimized)
       << ",\"emitted\":" << b(s.compiler_emitted)
       << ",\"input\":" << s.compiler_input
