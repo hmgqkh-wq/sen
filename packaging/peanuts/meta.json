@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
   "name": "RIFT A840 Android Vulkan HAL Proxy",
-  "description": "Android Vulkan HAL proxy for Adreno 840. This release applies a narrowly scoped, validated RIFT SPIR-V integer constant-folding pass at vkCreateShaderModule, then forwards to the Qualcomm vendor driver. It is not yet a native Adreno backend.",
+  "description": "Android Vulkan HAL proxy for Adreno 840. This release applies a narrowly scoped, validated RIFT SPIR-V integer constant-folding, logical-shift and bitwise-NOT pass at vkCreateShaderModule, then forwards to the Qualcomm vendor driver. It is not yet a native Adreno backend.",
   "author": "RIFT A840 Project",
-  "packageVersion": "0.3.0",
+  "packageVersion": "0.4.0",
   "vendor": "Qualcomm",
-  "driverVersion": "0.3.0",
+  "driverVersion": "0.4.0",
   "minApi": 28,
   "libraryName": "vulkan.rift.so"
 }

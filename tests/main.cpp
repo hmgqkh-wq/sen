@@ -60,6 +60,8 @@ void test_cfg_dce_removes_dead_instructions_and_unused_phi();
 void test_cfg_dce_preserves_signature_and_rejects_invalid_input_atomically();
 
 
+void test_spirv_integer_constant_fold_handles_logical_shifts_and_not();
+void test_spirv_integer_constant_fold_preserves_specialization_constants();
 void test_spirv_integer_constant_fold_preserves_unsupported_ops();
 void test_spirv_integer_constant_fold_uses_modular_u32_arithmetic();
 void test_spirv_integer_constant_fold_leaves_dynamic_ops_untouched();
@@ -89,6 +91,8 @@ int main() {
  RIFT_RUN(test_execution_graph_rejects_out_of_bounds_ranges_and_limits);
  RIFT_RUN(test_execution_graph_rejects_duplicate_resource_declarations);
  RIFT_RUN(test_execution_graph_bounds_alias_comparison_work);
+ RIFT_RUN(test_spirv_integer_constant_fold_handles_logical_shifts_and_not);
+ RIFT_RUN(test_spirv_integer_constant_fold_preserves_specialization_constants);
  RIFT_RUN(test_spirv_integer_constant_fold_preserves_unsupported_ops);
  RIFT_RUN(test_spirv_integer_constant_fold_uses_modular_u32_arithmetic);
  RIFT_RUN(test_spirv_integer_constant_fold_leaves_dynamic_ops_untouched);

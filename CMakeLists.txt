@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(RIFT_A840 VERSION 0.3.0 LANGUAGES CXX)
+project(RIFT_A840 VERSION 0.4.0 LANGUAGES CXX)
 
 include(FetchContent)
 

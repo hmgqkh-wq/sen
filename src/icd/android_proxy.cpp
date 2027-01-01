@@ -320,7 +320,8 @@ bool has_integer_fold_candidate(
         if (count == 0U || count > words.size() - offset) return false;
         const std::uint32_t opcode = header & 0xffffU;
         if (opcode == 128U || opcode == 130U || opcode == 132U ||
-            opcode == 197U || opcode == 198U || opcode == 199U) {
+            opcode == 194U || opcode == 196U || opcode == 197U ||
+            opcode == 198U || opcode == 199U || opcode == 200U) {
             return true;
         }
         offset += count;

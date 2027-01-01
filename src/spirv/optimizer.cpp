@@ -26,6 +26,9 @@ constexpr std::uint16_t kOpIMul = 132U;
 constexpr std::uint16_t kOpBitwiseOr = 197U;
 constexpr std::uint16_t kOpBitwiseXor = 198U;
 constexpr std::uint16_t kOpBitwiseAnd = 199U;
+constexpr std::uint16_t kOpShiftRightLogical = 194U;
+constexpr std::uint16_t kOpShiftLeftLogical = 196U;
+constexpr std::uint16_t kOpNot = 200U;
 constexpr std::uint16_t kOpDecorate = 71U;
 constexpr std::uint16_t kOpGroupDecorate = 74U;
 constexpr std::uint16_t kOpGroupMemberDecorate = 75U;
@@ -59,7 +62,9 @@ std::uint64_t constant_key(const std::uint32_t type_id,
 bool is_foldable_opcode(const std::uint16_t opcode) noexcept {
     return opcode == kOpIAdd || opcode == kOpISub ||
            opcode == kOpIMul || opcode == kOpBitwiseOr ||
-           opcode == kOpBitwiseXor || opcode == kOpBitwiseAnd;
+           opcode == kOpBitwiseXor || opcode == kOpBitwiseAnd ||
+           opcode == kOpShiftRightLogical ||
+           opcode == kOpShiftLeftLogical;
 }
 
 std::uint32_t evaluate_integer_operation(
@@ -72,6 +77,8 @@ std::uint32_t evaluate_integer_operation(
     case kOpBitwiseOr: return lhs | rhs;
     case kOpBitwiseXor: return lhs ^ rhs;
     case kOpBitwiseAnd: return lhs & rhs;
+    case kOpShiftRightLogical: return lhs >> rhs;
+    case kOpShiftLeftLogical: return lhs << rhs;
     default: return 0U;
     }
 }
@@ -184,58 +191,81 @@ ModuleOptimizationResult fold_integer_constants(
     std::vector<RewrittenInstruction> rewritten;
     rewritten.reserve(instructions.size());
 
+    const auto get_or_create_constant = [&](
+        const std::uint32_t type_id, const std::uint32_t bits,
+        std::uint32_t& constant_id) {
+        const std::uint64_t key = constant_key(type_id, bits);
+        const auto pooled = constant_pool.find(key);
+        if (pooled != constant_pool.end()) {
+            constant_id = pooled->second;
+            return true;
+        }
+        if (next_id >= kMaxIdBound) return false;
+
+        constant_id = next_id;
+        ++next_id;
+        constant_pool.emplace(key, constant_id);
+        inserted_constants.push_back({
+            (4U << 16U) | static_cast<std::uint32_t>(kOpConstant),
+            type_id, constant_id, bits});
+        return true;
+    };
+
     for (const Instruction& instruction : instructions) {
         const std::size_t offset = instruction.offset;
         const std::size_t count = instruction.word_count;
         RewrittenInstruction output{
             offset, count, instruction.opcode, {}};
 
+        std::uint32_t type_id = 0U;
+        std::uint32_t result_id = 0U;
+        std::uint32_t folded_bits = 0U;
+        bool can_transform = false;
+
         if (is_foldable_opcode(instruction.opcode) && count == 5U) {
-            const std::uint32_t type_id = words[offset + 1U];
-            const std::uint32_t result_id = words[offset + 2U];
+            type_id = words[offset + 1U];
+            result_id = words[offset + 2U];
             const std::uint32_t lhs_id = words[offset + 3U];
             const std::uint32_t rhs_id = words[offset + 4U];
+            const auto lhs = constants.find(lhs_id);
+            const auto rhs = constants.find(rhs_id);
+            const bool valid_shift =
+                (instruction.opcode != kOpShiftRightLogical &&
+                 instruction.opcode != kOpShiftLeftLogical) ||
+                (rhs != constants.end() && rhs->second.bits < 32U);
             if (scalar_i32_types.contains(type_id) &&
-                !decorated_ids.contains(result_id)) {
-                const auto lhs = constants.find(lhs_id);
-                const auto rhs = constants.find(rhs_id);
-                if (lhs != constants.end() && rhs != constants.end() &&
-                    lhs->second.type_id == type_id &&
-                    rhs->second.type_id == type_id) {
-                    const std::uint32_t folded_bits =
-                        evaluate_integer_operation(
-                            instruction.opcode, lhs->second.bits,
-                            rhs->second.bits);
-                    const std::uint64_t key =
-                        constant_key(type_id, folded_bits);
-                    const auto pooled = constant_pool.find(key);
-                    std::uint32_t constant_id = 0U;
-                    bool can_fold = true;
+                !decorated_ids.contains(result_id) &&
+                lhs != constants.end() && rhs != constants.end() &&
+                lhs->second.type_id == type_id &&
+                rhs->second.type_id == type_id && valid_shift) {
+                folded_bits = evaluate_integer_operation(
+                    instruction.opcode, lhs->second.bits, rhs->second.bits);
+                can_transform = true;
+            }
+        } else if (instruction.opcode == kOpNot && count == 4U) {
+            type_id = words[offset + 1U];
+            result_id = words[offset + 2U];
+            const std::uint32_t operand_id = words[offset + 3U];
+            const auto operand = constants.find(operand_id);
+            if (scalar_i32_types.contains(type_id) &&
+                !decorated_ids.contains(result_id) &&
+                operand != constants.end() &&
+                operand->second.type_id == type_id) {
+                folded_bits = ~operand->second.bits;
+                can_transform = true;
+            }
+        }
 
-                    if (pooled != constant_pool.end()) {
-                        constant_id = pooled->second;
-                    } else if (next_id < kMaxIdBound) {
-                        constant_id = next_id;
-                        ++next_id;
-                        constant_pool.emplace(key, constant_id);
-                        inserted_constants.push_back({
-                            (4U << 16U) |
-                                static_cast<std::uint32_t>(kOpConstant),
-                            type_id, constant_id, folded_bits});
-                    } else {
-                        can_fold = false;
-                    }
-
-                    if (can_fold) {
-                        output.replacement = {
-                            (4U << 16U) |
-                                static_cast<std::uint32_t>(kOpCopyObject),
-                            type_id, result_id, constant_id};
-                        constants.insert_or_assign(
-                            result_id, IntegerConstant{type_id, folded_bits});
-                        ++result.stats.folded_integer_operations;
-                    }
-                }
+        if (can_transform) {
+            std::uint32_t constant_id = 0U;
+            if (get_or_create_constant(type_id, folded_bits, constant_id)) {
+                output.replacement = {
+                    (4U << 16U) |
+                        static_cast<std::uint32_t>(kOpCopyObject),
+                    type_id, result_id, constant_id};
+                constants.insert_or_assign(
+                    result_id, IntegerConstant{type_id, folded_bits});
+                ++result.stats.folded_integer_operations;
             }
         }
         rewritten.push_back(std::move(output));

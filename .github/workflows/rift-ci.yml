@@ -85,17 +85,17 @@ jobs:
           "${READELF}" -d build-android/dist/vulkan.rift.so | grep -q "libc++_shared.so"
           test -s build-android/dist/libc++_shared.so
           "${NM}" -D --defined-only build-android/dist/vulkan.rift.so | grep -qE "[[:space:]]HMI$"
-          test -s build-android/dist/RIFT-A840-Peanuts-Android-ARM64-v0.3.0.zip
+          test -s build-android/dist/RIFT-A840-Peanuts-Android-ARM64-v0.4.0.zip
       - name: Upload Peanuts Native Android Vulkan HAL package
         uses: actions/upload-artifact@v4
         with:
-          name: RIFT-A840-Peanuts-Android-ARM64-v0.3.0
-          path: build-android/dist/RIFT-A840-Peanuts-Android-ARM64-v0.3.0.zip
+          name: RIFT-A840-Peanuts-Android-ARM64-v0.4.0
+          path: build-android/dist/RIFT-A840-Peanuts-Android-ARM64-v0.4.0.zip
           if-no-files-found: error
       - name: Upload Android ARM64 libraries
         uses: actions/upload-artifact@v4
         with:
-          name: RIFT-A840-Android-libs-arm64-v0.3.0
+          name: RIFT-A840-Android-libs-arm64-v0.4.0
           path: build-android/dist/
           if-no-files-found: error
       - uses: gradle/actions/setup-gradle@v4
@@ -107,6 +107,6 @@ jobs:
       - name: Upload probe APK
         uses: actions/upload-artifact@v4
         with:
-          name: RIFT-A840-Compiler-Execution-Probe-arm64-v0.20.0
+          name: RIFT-A840-Compiler-Execution-Probe-arm64-v0.40.0
           path: app/kgsl-probe/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
