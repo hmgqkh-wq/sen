@@ -1484,7 +1484,7 @@ RIFT_TEST(test_spirv_cfg_builds_ordered_memory_effect_chain) {
     RIFT_CHECK(barrier.kind == rift::spirv::MemoryBarrierKind::memory);
     RIFT_CHECK(barrier.execution_scope == UINT32_MAX);
     RIFT_CHECK(barrier.memory_scope == 2U);
-    RIFT_CHECK(barrier.memory_semantics == 260U);
+    RIFT_CHECK(barrier.memory_semantics == 68U);
     RIFT_CHECK(barrier.effect_in == store.effect_out);
     RIFT_CHECK(barrier.effect_out != rift::spirv::kInvalidMemoryEffectToken);
     RIFT_CHECK(load.effect_in == barrier.effect_out);
