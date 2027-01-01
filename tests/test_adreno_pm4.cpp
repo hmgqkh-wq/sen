@@ -328,21 +328,21 @@ RIFT_TEST(test_adreno840_compute_geometry_plan_builds_1d_2d_and_3d) {
     Adreno840ComputeGeometryPlan plan{};
     RIFT_CHECK(make_adreno840_compute_geometry_plan(
         kAdreno840ChipId, 1U, {64U, 1U, 1U}, {32U, 1U, 1U}, plan));
-    RIFT_CHECK(plan.global_size == std::array<std::uint32_t, 3U>{2048U, 1U, 1U});
+    RIFT_CHECK((plan.global_size == std::array<std::uint32_t, 3U>{2048U, 1U, 1U}));
     RIFT_CHECK(plan.register_writes[0U].value == 0x000000FDU);
     RIFT_CHECK(plan.register_writes[7U].value == 0x000000FCU);
-    RIFT_CHECK(plan.cp_exec_cs_payload ==
-        std::array<std::uint32_t, 4U>{0U, 32U, 1U, 1U});
+    RIFT_CHECK((plan.cp_exec_cs_payload ==
+        std::array<std::uint32_t, 4U>{0U, 32U, 1U, 1U}));
     RIFT_CHECK(validate_adreno840_compute_geometry_plan(plan, kAdreno840ChipId));
 
     RIFT_CHECK(make_adreno840_compute_geometry_plan(
         kAdreno840ChipId, 2U, {8U, 8U, 1U}, {4U, 2U, 1U}, plan));
-    RIFT_CHECK(plan.global_size == std::array<std::uint32_t, 3U>{32U, 16U, 1U});
+    RIFT_CHECK((plan.global_size == std::array<std::uint32_t, 3U>{32U, 16U, 1U}));
     RIFT_CHECK(validate_adreno840_compute_geometry_plan(plan, kAdreno840ChipId));
 
     RIFT_CHECK(make_adreno840_compute_geometry_plan(
         kAdreno840ChipId, 3U, {4U, 4U, 4U}, {2U, 2U, 2U}, plan));
-    RIFT_CHECK(plan.global_size == std::array<std::uint32_t, 3U>{8U, 8U, 8U});
+    RIFT_CHECK((plan.global_size == std::array<std::uint32_t, 3U>{8U, 8U, 8U}));
     RIFT_CHECK(validate_adreno840_compute_geometry_plan(plan, kAdreno840ChipId));
 }
 
