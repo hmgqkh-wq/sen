@@ -384,9 +384,10 @@ ModuleReport validate_module(const std::span<const std::uint32_t> words) {
             const auto pointer = types.find(variable.pointer_type_id);
             if (pointer != types.end() &&
                 pointer->second.opcode == SpvOpTypePointer &&
-                pointer->second.operands.size() >= 2U) {
+                pointer->second.operands.size() >= 3U &&
+                pointer->second.operands[1U] == variable.storage_class) {
                 report.push_constants.push_back(
-                    {variable.variable_id, pointer->second.operands[1U]});
+                    {variable.variable_id, pointer->second.operands[2U]});
             }
             continue;
         }
@@ -401,14 +402,14 @@ ModuleReport validate_module(const std::span<const std::uint32_t> words) {
         const auto pointer = types.find(variable.pointer_type_id);
         if (pointer == types.end() ||
             pointer->second.opcode != SpvOpTypePointer ||
-            pointer->second.operands.size() < 2U ||
-            pointer->second.operands[0U] != variable.storage_class) {
+            pointer->second.operands.size() < 3U ||
+            pointer->second.operands[1U] != variable.storage_class) {
             continue;
         }
 
         DescriptorBindingInfo descriptor;
         descriptor.variable_id = variable.variable_id;
-        descriptor.type_id = pointer->second.operands[1U];
+        descriptor.type_id = pointer->second.operands[2U];
         descriptor.descriptor_set =
             variable_decorations->second.descriptor_set;
         descriptor.binding = variable_decorations->second.binding;
@@ -423,21 +424,21 @@ ModuleReport validate_module(const std::span<const std::uint32_t> words) {
                 descriptor.runtime_sized = true;
                 descriptor.descriptor_count = 0U;
                 ++descriptor.array_rank;
-                if (type->second.operands.empty()) {
+                if (type->second.operands.size() < 2U) {
                     descriptor_count_known = false;
                     break;
                 }
-                base_type_id = type->second.operands[0U];
+                base_type_id = type->second.operands[1U];
                 continue;
             }
             if (type->second.opcode == SpvOpTypeArray) {
                 ++descriptor.array_rank;
-                if (type->second.operands.size() < 2U) {
+                if (type->second.operands.size() < 3U) {
                     descriptor_count_known = false;
                     descriptor.descriptor_count = 0U;
                     break;
                 }
-                const auto length = constants.find(type->second.operands[1U]);
+                const auto length = constants.find(type->second.operands[2U]);
                 bool valid_length = length != constants.end();
                 std::uint32_t length_value = 0U;
                 if (valid_length) {
@@ -446,8 +447,9 @@ ModuleReport validate_module(const std::span<const std::uint32_t> words) {
                         length_type != types.end() &&
                         length_type->second.opcode == SpvOpTypeInt &&
                         length_type->second.operands.size() >= 2U &&
-                        length_type->second.operands[0U] == 32U &&
-                        length_type->second.operands[1U] == 0U;
+                        length_type->second.operands.size() >= 3U &&
+                        length_type->second.operands[1U] == 32U &&
+                        length_type->second.operands[2U] == 0U;
                     length_value = length->second.literal;
                 }
                 if (!valid_length || length_value == 0U ||
@@ -461,7 +463,7 @@ ModuleReport validate_module(const std::span<const std::uint32_t> words) {
                            !descriptor.runtime_sized) {
                     descriptor.descriptor_count *= length_value;
                 }
-                base_type_id = type->second.operands[0U];
+                base_type_id = type->second.operands[1U];
                 continue;
             }
             break;
@@ -491,9 +493,9 @@ ModuleReport validate_module(const std::span<const std::uint32_t> words) {
                     descriptor.kind = DescriptorKind::combined_image_sampler;
                     break;
                 case SpvOpTypeImage:
-                    if (base_type->second.operands.size() >= 6U) {
+                    if (base_type->second.operands.size() >= 7U) {
                         descriptor.kind =
-                            base_type->second.operands[5U] == 2U
+                            base_type->second.operands[6U] == 2U
                                 ? DescriptorKind::storage_image
                                 : DescriptorKind::sampled_image;
                     }
