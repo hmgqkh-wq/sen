@@ -398,3 +398,85 @@ RIFT_TEST(test_adreno840_compute_geometry_fragment_emits_and_validates) {
     RIFT_CHECK(!validate_adreno840_compute_geometry_fragment(
         missing_geometry, kAdreno840ChipId));
 }
+
+
+RIFT_TEST(test_adreno840_compute_shader_image_load_rounds_and_encodes) {
+    using namespace rift::platform;
+
+    Adreno840ShaderImageLoad load{};
+    constexpr std::uint64_t address = 0x0000001212345600ULL;
+    RIFT_CHECK(make_adreno840_compute_shader_image_load(
+        kAdreno840ChipId, address, 129U, 256U, load));
+    RIFT_CHECK(load.num_units == 2U);
+    RIFT_CHECK(load.required_bytes == 256U);
+    RIFT_CHECK(load.packet[0U] == 0x70348003U);
+    RIFT_CHECK(load.packet[1U] == ((2U << 16U) | (0x0DU << 18U) | (2U << 22U)));
+    RIFT_CHECK(load.packet[2U] == 0x12345600U);
+    RIFT_CHECK(load.packet[3U] == 0x00000012U);
+    RIFT_CHECK(validate_adreno840_compute_shader_image_load(
+        load, kAdreno840ChipId));
+
+    std::array<std::uint32_t, 4U> emitted{};
+    std::size_t written = 0U;
+    RIFT_CHECK(emit_adreno840_compute_shader_image_load(
+        emitted, written, kAdreno840ChipId, load));
+    RIFT_CHECK(written == 4U);
+    RIFT_CHECK(emitted == load.packet);
+    RIFT_CHECK(validate_adreno840_compute_shader_image_load_packet(
+        emitted, kAdreno840ChipId, address, 129U, 256U));
+}
+
+RIFT_TEST(test_adreno840_compute_shader_image_load_fails_closed) {
+    using namespace rift::platform;
+
+    Adreno840ShaderImageLoad load{};
+    constexpr std::uint64_t address = 0x0000001212345600ULL;
+    RIFT_CHECK(!make_adreno840_compute_shader_image_load(
+        0x44050A30U, address, 128U, 128U, load));
+    RIFT_CHECK(!make_adreno840_compute_shader_image_load(
+        kAdreno840ChipId, address, 0U, 128U, load));
+    RIFT_CHECK(!make_adreno840_compute_shader_image_load(
+        kAdreno840ChipId, address + 2U, 128U, 128U, load));
+    RIFT_CHECK(!make_adreno840_compute_shader_image_load(
+        kAdreno840ChipId, address, 129U, 255U, load));
+    RIFT_CHECK(!make_adreno840_compute_shader_image_load(
+        kAdreno840ChipId, address, 131073U, 131200U, load));
+    RIFT_CHECK(!make_adreno840_compute_shader_image_load(
+        kAdreno840ChipId, std::numeric_limits<std::uint64_t>::max() - 3U,
+        128U, 128U, load));
+
+    RIFT_CHECK(make_adreno840_compute_shader_image_load(
+        kAdreno840ChipId, address, 130944U, 130944U, load));
+    RIFT_CHECK(load.num_units == 1023U);
+    RIFT_CHECK(!make_adreno840_compute_shader_image_load(
+        kAdreno840ChipId, address, 131072U, 131072U, load));
+}
+
+RIFT_TEST(test_adreno840_compute_shader_image_load_packet_validation) {
+    using namespace rift::platform;
+
+    Adreno840ShaderImageLoad load{};
+    constexpr std::uint64_t address = 0x0000001212345600ULL;
+    RIFT_CHECK(make_adreno840_compute_shader_image_load(
+        kAdreno840ChipId, address, 128U, 128U, load));
+
+    auto wrong_state_block = load.packet;
+    wrong_state_block[1U] ^= (1U << 18U);
+    RIFT_CHECK(!validate_adreno840_compute_shader_image_load_packet(
+        wrong_state_block, kAdreno840ChipId, address, 128U, 128U));
+
+    auto wrong_address = load.packet;
+    wrong_address[2U] += 4U;
+    RIFT_CHECK(!validate_adreno840_compute_shader_image_load_packet(
+        wrong_address, kAdreno840ChipId, address, 128U, 128U));
+
+    auto wrong_header = load.packet;
+    wrong_header[0U] ^= (1U << 15U);
+    RIFT_CHECK(!validate_adreno840_compute_shader_image_load_packet(
+        wrong_header, kAdreno840ChipId, address, 128U, 128U));
+
+    std::array<std::uint32_t, 3U> truncated{
+        load.packet[0U], load.packet[1U], load.packet[2U]};
+    RIFT_CHECK(!validate_adreno840_compute_shader_image_load_packet(
+        truncated, kAdreno840ChipId, address, 128U, 128U));
+}

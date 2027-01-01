@@ -86,6 +86,48 @@ inline constexpr std::uint32_t kAdreno840ChipId = 0x44050A31U;
     std::uint32_t chip_id) noexcept;
 
 
+
+inline constexpr std::uint32_t kAdrenoCpLoadState6FragOpcode = 0x34U;
+inline constexpr std::uint32_t kAdrenoCsShaderStateBlock = 0x0DU;
+inline constexpr std::uint32_t kAdrenoShaderLoadGranularityBytes = 128U;
+
+struct Adreno840ShaderImageLoad final {
+    std::uint64_t gpu_address{0U};
+    std::uint32_t image_bytes{0U};
+    std::uint32_t allocation_bytes{0U};
+    std::uint32_t num_units{0U};
+    std::uint32_t required_bytes{0U};
+    std::array<std::uint32_t, 4U> packet{};
+};
+
+// Emits the narrowly supported indirect shader-image load:
+// ST_SHADER + SS6_INDIRECT + SB6_CS_SHADER + DST_OFF=0.
+// The shader image is counted in 128-byte instruction groups. The allocation
+// must cover the final padded group and the GPU address must be dword aligned.
+[[nodiscard]] bool make_adreno840_compute_shader_image_load(
+    std::uint32_t chip_id,
+    std::uint64_t gpu_address,
+    std::uint32_t image_bytes,
+    std::uint32_t allocation_bytes,
+    Adreno840ShaderImageLoad& output) noexcept;
+
+[[nodiscard]] bool validate_adreno840_compute_shader_image_load(
+    const Adreno840ShaderImageLoad& load,
+    std::uint32_t chip_id) noexcept;
+
+[[nodiscard]] bool emit_adreno840_compute_shader_image_load(
+    std::span<std::uint32_t> destination,
+    std::size_t& written_dwords,
+    std::uint32_t chip_id,
+    const Adreno840ShaderImageLoad& load) noexcept;
+
+[[nodiscard]] bool validate_adreno840_compute_shader_image_load_packet(
+    std::span<const std::uint32_t> packet,
+    std::uint32_t chip_id,
+    std::uint64_t gpu_address,
+    std::uint32_t image_bytes,
+    std::uint32_t allocation_bytes) noexcept;
+
 inline constexpr std::uint32_t kAdrenoCpExecCsOpcode = 0x33U;
 
 struct Adreno840ComputeRegisterWrite final {

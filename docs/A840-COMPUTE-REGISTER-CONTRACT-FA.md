@@ -77,3 +77,30 @@ RIFT اکنون:
 
 منطق تطبیق NDRange و سه workgroup register با packet `CP_EXEC_CS` از metadata A8XX و یک validator مستقل A8XX به‌عنوان reference ساختاری استخراج شده است؛ هنوز روی Adreno 840 اجرا نشده است. منبع validator مرجع:
 https://github.com/Snapintosh/Snapintosh/blob/940eeb95ba637528dc45ba098e6b8091163dd489/compat/adreno-ib-command/validate.c
+
+
+## بارگذاری shader image از مسیر CP_LOAD_STATE6_FRAG
+
+builder محدود `make_adreno840_compute_shader_image_load` یک packet چهار dword
+می‌سازد:
+- Type-7 opcode برابر `CP_LOAD_STATE6_FRAG` و سه dword payload.
+- `state_type=ST_SHADER`، `state_src=SS6_INDIRECT`، `state_block=SB6_CS_SHADER`
+  و `dst_off=0`.
+- نشانی GPU به شکل low/high dword.
+- `num_unit=ceil(image_bytes/128)`؛ مقدار صفر یا بیش از 1023 رد می‌شود.
+- pointer باید حداقل dword-aligned باشد و allocation باید تمام واحد 128بایتی
+  آخر را پوشش دهد؛ overflow بازهٔ GPU نیز رد می‌شود.
+
+این گام از قالب `CP_LOAD_STATE6_FRAG` برای state-block کامپیوت و اندازه‌گیری
+واحدهای بارگذاری shader در metadata عمومی A8XX و نمونهٔ مستقل QCOM compute
+reference استخراج شده است. این alignment مربوط به pointer بارگذاری state است؛
+محدودیت‌های alignment برای `SP_CS_BASE` یک رجیستر مجزا و قاعدهٔ متفاوت دارد.
+
+validator همهٔ فیلدهای packet را با metadata موردانتظار بازسازی و تطبیق می‌دهد.
+این قابلیت فقط packet بارگذاری را تولید می‌کند؛ اعتبار ISA، program base،
+register ABI، scratch/stack و صحت اجرای shader را ثابت نمی‌کند و هنوز به KGSL
+متصل یا روی دستگاه submit نشده است.
+
+مراجع ساختاری:
+- https://github.com/Snapintosh/Snapintosh/blob/940eeb95ba637528dc45ba098e6b8091163dd489/compat/adreno-submit.h
+- https://github.com/tinygrad/tinygrad/blob/869256b096aeeb25b310b1f4c7515265512b7841/tinygrad/runtime/ops_qcom.py

@@ -372,6 +372,144 @@ bool same_geometry_registers(
 
 } // namespace
 
+
+bool make_adreno840_compute_shader_image_load(
+    const std::uint32_t chip_id,
+    const std::uint64_t gpu_address,
+    const std::uint32_t image_bytes,
+    const std::uint32_t allocation_bytes,
+    Adreno840ShaderImageLoad& output) noexcept {
+    output = {};
+    if (chip_id != kAdreno840ChipId || gpu_address == 0U ||
+        (gpu_address & 0x3U) != 0U || image_bytes == 0U) {
+        return false;
+    }
+
+    const std::uint64_t units =
+        (static_cast<std::uint64_t>(image_bytes) +
+         (kAdrenoShaderLoadGranularityBytes - 1U)) /
+        kAdrenoShaderLoadGranularityBytes;
+    if (units == 0U || units > 1023U) return false;
+
+    const std::uint64_t required =
+        units * kAdrenoShaderLoadGranularityBytes;
+    if (required > allocation_bytes ||
+        required > std::numeric_limits<std::uint32_t>::max() ||
+        required - 1U >
+            std::numeric_limits<std::uint64_t>::max() - gpu_address) {
+        return false;
+    }
+
+    constexpr std::uint32_t kStateTypeShader = 0U;
+    constexpr std::uint32_t kStateSourceIndirect = 2U;
+    constexpr std::uint32_t kDestinationOffset = 0U;
+    const std::uint32_t state_word =
+        kDestinationOffset |
+        (kStateTypeShader << 14U) |
+        (kStateSourceIndirect << 16U) |
+        (kAdrenoCsShaderStateBlock << 18U) |
+        (static_cast<std::uint32_t>(units) << 22U);
+
+    std::uint32_t header = 0U;
+    if (!make_adreno_type7_header(
+            kAdrenoCpLoadState6FragOpcode, 3U, header)) {
+        return false;
+    }
+
+    output.gpu_address = gpu_address;
+    output.image_bytes = image_bytes;
+    output.allocation_bytes = allocation_bytes;
+    output.num_units = static_cast<std::uint32_t>(units);
+    output.required_bytes = static_cast<std::uint32_t>(required);
+    output.packet = {
+        header,
+        state_word,
+        static_cast<std::uint32_t>(gpu_address & 0xFFFFFFFFU),
+        static_cast<std::uint32_t>(gpu_address >> 32U)};
+    return validate_adreno840_compute_shader_image_load(output, chip_id);
+}
+
+bool validate_adreno840_compute_shader_image_load(
+    const Adreno840ShaderImageLoad& load,
+    const std::uint32_t chip_id) noexcept {
+    if (chip_id != kAdreno840ChipId || load.gpu_address == 0U ||
+        (load.gpu_address & 0x3U) != 0U || load.image_bytes == 0U) {
+        return false;
+    }
+
+    const std::uint64_t units =
+        (static_cast<std::uint64_t>(load.image_bytes) +
+         (kAdrenoShaderLoadGranularityBytes - 1U)) /
+        kAdrenoShaderLoadGranularityBytes;
+    if (units == 0U || units > 1023U) return false;
+    const std::uint64_t required =
+        units * kAdrenoShaderLoadGranularityBytes;
+    if (required > load.allocation_bytes ||
+        required > std::numeric_limits<std::uint32_t>::max() ||
+        required - 1U >
+            std::numeric_limits<std::uint64_t>::max() - load.gpu_address) {
+        return false;
+    }
+
+    constexpr std::uint32_t kStateTypeShader = 0U;
+    constexpr std::uint32_t kStateSourceIndirect = 2U;
+    constexpr std::uint32_t kDestinationOffset = 0U;
+    const std::uint32_t expected_state_word =
+        kDestinationOffset |
+        (kStateTypeShader << 14U) |
+        (kStateSourceIndirect << 16U) |
+        (kAdrenoCsShaderStateBlock << 18U) |
+        (static_cast<std::uint32_t>(units) << 22U);
+
+    std::uint32_t expected_header = 0U;
+    if (!make_adreno_type7_header(
+            kAdrenoCpLoadState6FragOpcode, 3U, expected_header)) {
+        return false;
+    }
+    const std::array<std::uint32_t, 4U> expected_packet{
+        expected_header,
+        expected_state_word,
+        static_cast<std::uint32_t>(load.gpu_address & 0xFFFFFFFFU),
+        static_cast<std::uint32_t>(load.gpu_address >> 32U)};
+    return load.num_units == units &&
+        load.required_bytes == required &&
+        load.packet == expected_packet;
+}
+
+bool emit_adreno840_compute_shader_image_load(
+    const std::span<std::uint32_t> destination,
+    std::size_t& written_dwords,
+    const std::uint32_t chip_id,
+    const Adreno840ShaderImageLoad& load) noexcept {
+    written_dwords = 0U;
+    if (destination.size() < load.packet.size() ||
+        !validate_adreno840_compute_shader_image_load(load, chip_id)) {
+        return false;
+    }
+    for (std::size_t i = 0U; i < load.packet.size(); ++i) {
+        destination[i] = load.packet[i];
+    }
+    written_dwords = load.packet.size();
+    return true;
+}
+
+bool validate_adreno840_compute_shader_image_load_packet(
+    const std::span<const std::uint32_t> packet,
+    const std::uint32_t chip_id,
+    const std::uint64_t gpu_address,
+    const std::uint32_t image_bytes,
+    const std::uint32_t allocation_bytes) noexcept {
+    if (packet.size() != 4U) return false;
+    Adreno840ShaderImageLoad expected{};
+    if (!make_adreno840_compute_shader_image_load(
+            chip_id, gpu_address, image_bytes, allocation_bytes, expected)) {
+        return false;
+    }
+    return std::equal(packet.begin(), packet.end(),
+                      expected.packet.begin(), expected.packet.end());
+}
+
+
 bool make_adreno840_compute_geometry_plan(
     const std::uint32_t chip_id,
     const std::uint32_t dimension,
