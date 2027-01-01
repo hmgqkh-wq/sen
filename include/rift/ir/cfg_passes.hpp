@@ -11,6 +11,7 @@ struct CfgOptimizationStats final {
     std::size_t instructions_removed{0U};
     std::size_t phis_removed{0U};
     std::size_t instructions_folded{0U};
+    std::size_t common_subexpressions_removed{0U};
 };
 
 // Removes only dead definitions from a verified pure-scalar CFG. Function
