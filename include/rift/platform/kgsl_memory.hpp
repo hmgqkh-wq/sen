@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string_view>
 
@@ -74,6 +75,7 @@ private:
     friend class KgslDevice;
     friend class KgslContext;
 
+    std::shared_ptr<void> lifetime_;
     int descriptor_{-1};
     std::uint64_t owner_token_{0U};
     std::uint32_t id_{0U};
