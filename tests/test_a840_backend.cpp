@@ -73,7 +73,7 @@ RIFT_TEST(test_a840_scalar_candidate_compiler_allocates_gprs_and_emits_cat2_word
     const A840ScalarCompileResult result =
         compile_a840_scalar_alu_candidate(
             make_add_xor_function(),
-            {kAdreno840ChipId, 3U});
+            {rift::platform::kAdreno840ChipId, 3U});
     RIFT_CHECK(result.success);
     RIFT_CHECK(result.candidate_only);
     RIFT_CHECK(!result.complete_shader);
@@ -140,5 +140,6 @@ RIFT_TEST(test_a840_scalar_candidate_fails_closed_for_unsupported_ops) {
             {rift::platform::kAdreno840ChipId, 8U});
     RIFT_CHECK(!result.success);
     RIFT_CHECK(result.instruction_words.empty());
+    RIFT_CHECK(result.assignments.empty());
 }
 

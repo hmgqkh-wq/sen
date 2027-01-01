@@ -71,7 +71,7 @@ struct A840RegisterAssignment final {
 struct A840ScalarCompileOptions final {
     // The target must be an identified Adreno 840 device. The GPR budget is
     // supplied by the caller and is not inferred from reg_size_vec4.
-    std::uint32_t chip_id{kAdreno840ChipId};
+    std::uint32_t chip_id{platform::kAdreno840ChipId};
     std::uint32_t physical_gpr_count{0U};
 };
 

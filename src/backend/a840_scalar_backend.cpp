@@ -191,16 +191,17 @@ A840MachineLoweringResult lower_a840_machine_ir(
         return result;
     }
 
-    result.program.name = function.name;
-    result.program.return_value = function.return_values.front();
-    result.program.instructions.reserve(function.instructions.size());
+    A840MachineProgram candidate;
+    candidate.name = function.name;
+    candidate.return_value = function.return_values.front();
+    candidate.instructions.reserve(function.instructions.size());
 
     for (std::size_t index = 0U; index < function.instructions.size(); ++index) {
         const ir::Instruction& instruction = function.instructions[index];
         switch (instruction.opcode) {
         case ir::Opcode::parameter_u32:
         case ir::Opcode::parameter_f32:
-            result.program.parameter_values.push_back(instruction.result);
+            candidate.parameter_values.push_back(instruction.result);
             break;
         case ir::Opcode::parameter_bool:
             add_diagnostic(result, index,
@@ -214,7 +215,7 @@ A840MachineLoweringResult lower_a840_machine_ir(
                                    std::string{ir::opcode_name(instruction.opcode)});
                 return result;
             }
-            result.program.instructions.push_back({
+            candidate.instructions.push_back({
                 opcode, instruction.result, instruction.src0,
                 instruction.src1, index});
             break;
@@ -222,12 +223,12 @@ A840MachineLoweringResult lower_a840_machine_ir(
         }
     }
 
-    if (result.program.parameter_values.size() != function.parameters.size()) {
+    if (candidate.parameter_values.size() != function.parameters.size()) {
         add_diagnostic(result, 0U,
                        "function parameter list is not represented by supported machine inputs");
-        result.program = A840MachineProgram{};
         return result;
     }
+    result.program = std::move(candidate);
     result.success = true;
     return result;
 }
@@ -236,7 +237,7 @@ A840ScalarCompileResult compile_a840_scalar_alu_candidate(
     const ir::Function& function,
     const A840ScalarCompileOptions& options) {
     A840ScalarCompileResult result;
-    if (options.chip_id != kAdreno840ChipId) {
+    if (options.chip_id != platform::kAdreno840ChipId) {
         add_diagnostic(result, 0U,
                        "candidate encoder is gated to the Adreno 840 chip ID");
         return result;
