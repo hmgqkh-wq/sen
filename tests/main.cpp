@@ -24,6 +24,7 @@ void test_kgsl_memory_range_validation();
 void test_kgsl_context_flag_composition();
 void test_host_kgsl_context_is_platform_gated();
 void test_kgsl_command_range_validation();
+void test_kgsl_timestamp_sequence_comparison();
 void test_host_kgsl_submit_requires_a_live_context();
 void test_host_kgsl_memory_reports_unsupported();
 void test_host_probe_does_not_claim_android_access();
@@ -127,6 +128,7 @@ int main() {
  RIFT_RUN(test_kgsl_context_flag_composition);
  RIFT_RUN(test_host_kgsl_context_is_platform_gated);
  RIFT_RUN(test_kgsl_command_range_validation);
+ RIFT_RUN(test_kgsl_timestamp_sequence_comparison);
  RIFT_RUN(test_host_kgsl_submit_requires_a_live_context);
  RIFT_RUN(test_host_kgsl_memory_reports_unsupported);
  RIFT_RUN(test_host_probe_does_not_claim_android_access);
