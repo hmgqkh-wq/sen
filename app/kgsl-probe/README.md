@@ -87,3 +87,26 @@ dependencies, and final shader-to-host visibility. It is a useful parallel
 compute-throughput proxy, but not a pure ALU-only result, memory-bandwidth
 benchmark, game-FPS result, or proof of native Adreno code generation.
 Vulkan still executes SPIR-V through the Android system driver.
+
+
+## RIFT v0.10.0 — repeated parallel ALU measurement
+
+The parallel benchmark now records five independent timestamp samples. Each
+sample contains eight dependent dispatches over the 4096-element app-owned
+StorageBuffer. Seven compute-to-compute barriers remain inside each sample so
+each dispatch consumes the previous dispatch's output. A compute dependency
+between samples preserves correctness but is intentionally outside both
+neighboring timestamp intervals. The final shader-to-host visibility barrier
+is also outside the parallel sample intervals.
+
+The JSON report provides all five GPU durations, their minimum, median and
+maximum, their sum, and two explicitly labelled source-IR throughput rates:
+the median-sample rate and the aggregate rate across all five samples. The
+sample median is the primary comparison metric. The aggregate rate helps
+expose dispersion and is not a native instruction throughput figure.
+
+A run executes one warm-up plus 40 timed dispatches. The CPU oracle verifies
+all 4096 output elements after all 41 dispatches. The reported rate remains a
+source-IR workload metric: it is not native GPU instruction throughput, a
+pure ALU-only result, memory bandwidth, or game FPS. StorageBuffer traffic and
+the seven within-sample barriers remain in each measured interval.
