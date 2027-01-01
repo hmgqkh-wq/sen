@@ -1,5 +1,6 @@
 #include "rift/platform/adreno_pm4.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <limits>
 
