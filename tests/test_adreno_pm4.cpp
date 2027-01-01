@@ -18,6 +18,11 @@ RIFT_TEST(test_adreno_type7_header_encoding_and_parity) {
     RIFT_CHECK(header == 0x70808000U);
     RIFT_CHECK(validate_adreno_type7_header(header));
 
+    RIFT_CHECK(make_adreno_type7_header(
+        kAdrenoCpWaitMemWritesOpcode, 0U, header));
+    RIFT_CHECK(header == 0x70928000U);
+    RIFT_CHECK(validate_adreno_type7_header(header));
+
     RIFT_CHECK(!make_adreno_type7_header(0x80U, 1U, header));
     RIFT_CHECK(header == 0U);
     RIFT_CHECK(!make_adreno_type7_header(
@@ -130,23 +135,45 @@ RIFT_TEST(test_adreno_type7_cp_mem_write_packet) {
 }
 
 
+RIFT_TEST(test_adreno_type7_cp_wait_mem_writes_emission) {
+    using namespace rift::platform;
+
+    std::array<std::uint32_t, 1U> packet{};
+    std::size_t written = 99U;
+    RIFT_CHECK(emit_adreno_type7_cp_wait_mem_writes(packet, written));
+    RIFT_CHECK(written == 1U);
+    RIFT_CHECK(packet[0U] == 0x70928000U);
+    RIFT_CHECK(validate_adreno_type7_stream(packet));
+
+    std::array<std::uint32_t, 0U> too_small{};
+    written = 99U;
+    RIFT_CHECK(!emit_adreno_type7_cp_wait_mem_writes(too_small, written));
+    RIFT_CHECK(written == 0U);
+}
+
+
 RIFT_TEST(test_adreno_type7_cp_nop_mem_write_smoke_stream) {
     using namespace rift::platform;
 
     constexpr std::uint64_t output_base = 0x0000001212345600ULL;
     constexpr std::uint64_t write_address = output_base + 0x100U;
     constexpr std::size_t output_size = 0x200U;
-    std::array<std::uint32_t, 6U> stream{};
+    std::array<std::uint32_t, 7U> stream{};
     std::size_t nop_dwords = 0U;
     std::size_t write_dwords = 0U;
+    std::size_t wait_dwords = 0U;
 
     RIFT_CHECK(emit_adreno_type7_cp_nop(
         std::span<std::uint32_t>{stream.data(), 2U}, nop_dwords));
     RIFT_CHECK(emit_adreno_type7_cp_mem_write(
         std::span<std::uint32_t>{stream.data() + 2U, 4U},
         write_dwords, write_address, 0xA840C0DEU));
+    RIFT_CHECK(emit_adreno_type7_cp_wait_mem_writes(
+        std::span<std::uint32_t>{stream.data() + 2U + write_dwords, 1U},
+        wait_dwords));
     RIFT_CHECK(nop_dwords == 2U);
     RIFT_CHECK(write_dwords == 4U);
+    RIFT_CHECK(wait_dwords == 1U);
     RIFT_CHECK(validate_adreno_type7_cp_nop_mem_write_smoke_stream(
         stream, output_base, output_size));
 
@@ -174,6 +201,14 @@ RIFT_TEST(test_adreno_type7_cp_nop_mem_write_smoke_stream) {
     RIFT_CHECK(validate_adreno_type7_stream(unsupported_opcode));
     RIFT_CHECK(!validate_adreno_type7_cp_nop_mem_write_smoke_stream(
         unsupported_opcode, output_base, output_size));
+
+    auto unsupported_wait = stream;
+    std::uint32_t other_wait_header = 0U;
+    RIFT_CHECK(make_adreno_type7_header(0x26U, 0U, other_wait_header));
+    unsupported_wait[6U] = other_wait_header;
+    RIFT_CHECK(validate_adreno_type7_stream(unsupported_wait));
+    RIFT_CHECK(!validate_adreno_type7_cp_nop_mem_write_smoke_stream(
+        unsupported_wait, output_base, output_size));
 
     RIFT_CHECK(!validate_adreno_type7_cp_nop_mem_write_smoke_stream(
         stream, std::numeric_limits<std::uint64_t>::max() - 3U, 16U));

@@ -92,9 +92,10 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
     // This verifies command-processor memory write/readback, not shader work.
     constexpr std::uint32_t kExpectedGpuWrite = 0xA840C0DEU;
     constexpr std::uint32_t kInitialGpuWrite = 0x5A5AA5A5U;
-    std::array<std::uint32_t, 6U> command_stream{};
+    std::array<std::uint32_t, 7U> command_stream{};
     std::size_t nop_packet_dwords = 0U;
     std::size_t mem_write_packet_dwords = 0U;
+    std::size_t wait_mem_writes_packet_dwords = 0U;
     std::size_t command_stream_dwords = 0U;
     const bool nop_packet_built =
         rift::platform::emit_adreno_type7_cp_nop(
@@ -142,11 +143,20 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
             mem_write_packet_dwords,
             runtime_output_buffer.gpu_address(),
             kExpectedGpuWrite);
-    if (mem_write_packet_built) {
-        command_stream_dwords = nop_packet_dwords + mem_write_packet_dwords;
+    const bool wait_mem_writes_packet_built = mem_write_packet_built &&
+        rift::platform::emit_adreno_type7_cp_wait_mem_writes(
+            std::span<std::uint32_t>{
+                command_stream.data() + nop_packet_dwords +
+                    mem_write_packet_dwords,
+                command_stream.size() - nop_packet_dwords -
+                    mem_write_packet_dwords},
+            wait_mem_writes_packet_dwords);
+    if (wait_mem_writes_packet_built) {
+        command_stream_dwords = nop_packet_dwords +
+            mem_write_packet_dwords + wait_mem_writes_packet_dwords;
     }
 
-    const bool command_stream_validated = mem_write_packet_built &&
+    const bool command_stream_validated = wait_mem_writes_packet_built &&
         rift::platform::validate_adreno_type7_cp_nop_mem_write_smoke_stream(
             std::span<const std::uint32_t>{
                 command_stream.data(), command_stream_dwords},
@@ -228,7 +238,7 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
     char report[6144]{};
     const int written = std::snprintf(
         report, sizeof(report),
-        "{\"schema\":\"rift-kgsl-feasibility-v10\","
+        "{\"schema\":\"rift-kgsl-feasibility-v11\","
         "\"device_hint\":\"Adreno 840 / OnePlus 15\","
         "\"kgsl\":{"
             "\"node\":\"/dev/kgsl-3d0\","
@@ -316,6 +326,7 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
             "\"adreno840_target_gate_passed\":%s,"
             "\"cp_nop_packet_built\":%s,"
             "\"cp_mem_write_packet_built\":%s,"
+            ""cp_wait_mem_writes_packet_built":%s,"
             "\"command_stream_validated\":%s,"
             "\"command_stream_first_header\":\"0x%08x\","
             "\"command_stream_dwords\":%llu,"
@@ -426,6 +437,7 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
         json_bool(nop_target_gate_passed),
         json_bool(nop_packet_built),
         json_bool(mem_write_packet_built),
+        json_bool(wait_mem_writes_packet_built),
         json_bool(command_stream_validated),
         static_cast<unsigned int>(command_stream[0]),
         static_cast<unsigned long long>(command_stream_dwords),
@@ -460,7 +472,7 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
 
     if (written < 0 || static_cast<std::size_t>(written) >= sizeof(report)) {
         return env->NewStringUTF(
-            "{\"schema\":\"rift-kgsl-feasibility-v10\","
+            "{\"schema\":\"rift-kgsl-feasibility-v11\","
             "\"error\":\"report_format_failed\"}");
     }
     return env->NewStringUTF(report);

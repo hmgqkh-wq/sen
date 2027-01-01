@@ -88,7 +88,7 @@ bool validate_adreno_type7_cp_nop_mem_write_smoke_stream(
     const std::span<const std::uint32_t> stream,
     const std::uint64_t output_gpu_address,
     const std::size_t output_size_bytes) noexcept {
-    if (stream.size() != 6U || output_gpu_address == 0U ||
+    if (stream.size() != 7U || output_gpu_address == 0U ||
         (output_gpu_address & 0x3U) != 0U ||
         output_size_bytes < sizeof(std::uint32_t) ||
         !validate_adreno_type7_stream(stream)) {
@@ -104,6 +104,7 @@ bool validate_adreno_type7_cp_nop_mem_write_smoke_stream(
 
     const std::uint32_t nop_header = stream[0U];
     const std::uint32_t write_header = stream[2U];
+    const std::uint32_t wait_header = stream[6U];
     const std::uint32_t nop_opcode =
         (nop_header >> kOpcodeShift) & kOpcodeMask;
     const std::uint32_t nop_payload =
@@ -112,9 +113,14 @@ bool validate_adreno_type7_cp_nop_mem_write_smoke_stream(
         (write_header >> kOpcodeShift) & kOpcodeMask;
     const std::uint32_t write_payload =
         write_header & kPayloadCountMask;
+    const std::uint32_t wait_opcode =
+        (wait_header >> kOpcodeShift) & kOpcodeMask;
+    const std::uint32_t wait_payload =
+        wait_header & kPayloadCountMask;
 
     if (nop_opcode != kAdrenoCpNopOpcode || nop_payload != 1U ||
-        write_opcode != kAdrenoCpMemWriteOpcode || write_payload != 3U) {
+        write_opcode != kAdrenoCpMemWriteOpcode || write_payload != 3U ||
+        wait_opcode != kAdrenoCpWaitMemWritesOpcode || wait_payload != 0U) {
         return false;
     }
 
@@ -170,6 +176,25 @@ bool emit_adreno_type7_cp_mem_write(
     destination[2] = static_cast<std::uint32_t>(gpu_address >> 32U);
     destination[3] = value;
     written_dwords = 4U;
+    return true;
+}
+
+bool emit_adreno_type7_cp_wait_mem_writes(
+    const std::span<std::uint32_t> destination,
+    std::size_t& written_dwords) noexcept {
+    written_dwords = 0U;
+    if (destination.empty()) {
+        return false;
+    }
+
+    std::uint32_t header = 0U;
+    if (!make_adreno_type7_header(
+            kAdrenoCpWaitMemWritesOpcode, 0U, header)) {
+        return false;
+    }
+
+    destination[0U] = header;
+    written_dwords = 1U;
     return true;
 }
 

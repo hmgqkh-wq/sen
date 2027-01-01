@@ -22,8 +22,8 @@ namespace rift::platform {
     std::span<const std::uint32_t> stream) noexcept;
 
 // Strict validator for the one safe bring-up stream supported by the probe:
-// exactly CP_NOP + CP_MEM_WRITE, with the write target contained in the
-// caller-provided KGSL allocation.
+// exactly CP_NOP + CP_MEM_WRITE + CP_WAIT_MEM_WRITES, with the write target
+// contained in the caller-provided KGSL allocation.
 [[nodiscard]] bool validate_adreno_type7_cp_nop_mem_write_smoke_stream(
     std::span<const std::uint32_t> stream,
     std::uint64_t output_gpu_address,
@@ -44,7 +44,14 @@ namespace rift::platform {
     std::uint64_t gpu_address,
     std::uint32_t value) noexcept;
 
+// Emits CP_WAIT_MEM_WRITES with no payload, ensuring the preceding CP writes
+// have completed before the KGSL timestamp/readback path advances.
+[[nodiscard]] bool emit_adreno_type7_cp_wait_mem_writes(
+    std::span<std::uint32_t> destination,
+    std::size_t& written_dwords) noexcept;
+
 inline constexpr std::uint32_t kAdrenoCpNopOpcode = 0x10U;
 inline constexpr std::uint32_t kAdrenoCpMemWriteOpcode = 0x3DU;
+inline constexpr std::uint32_t kAdrenoCpWaitMemWritesOpcode = 0x12U;
 
 } // namespace rift::platform
