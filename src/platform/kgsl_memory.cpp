@@ -204,7 +204,7 @@ std::span<const std::byte> KgslBuffer::mapped_bytes() const noexcept {
 
 KgslMemoryResult KgslBuffer::sync_to_gpu(
     const std::size_t offset,
-    const std::size_t length) noexcept {
+    const std::size_t length) const noexcept {
     if (!valid() || !valid_kgsl_memory_range(size_, offset, length)) {
         return {KgslMemoryStatus::invalid_argument, 0};
     }
@@ -228,7 +228,7 @@ KgslMemoryResult KgslBuffer::sync_to_gpu(
 
 KgslMemoryResult KgslBuffer::sync_from_gpu(
     const std::size_t offset,
-    const std::size_t length) noexcept {
+    const std::size_t length) const noexcept {
     if (!valid() || !valid_kgsl_memory_range(size_, offset, length)) {
         return {KgslMemoryStatus::invalid_argument, 0};
     }
