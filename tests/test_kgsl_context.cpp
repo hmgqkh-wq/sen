@@ -78,4 +78,5 @@ RIFT_TEST(test_kgsl_timestamp_sequence_comparison) {
     RIFT_CHECK(kgsl_timestamp_has_reached(1U, UINT32_MAX));
     RIFT_CHECK(kgsl_timestamp_has_reached(0U, UINT32_MAX));
     RIFT_CHECK(!kgsl_timestamp_has_reached(UINT32_MAX, 1U));
+    RIFT_CHECK(!kgsl_timestamp_has_reached(0x7FFFFFFFU, UINT32_MAX));
 }
