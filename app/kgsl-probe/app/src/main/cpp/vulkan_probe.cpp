@@ -24,6 +24,7 @@ constexpr std::uint32_t kBenchmarkDispatchCount = 64U;
 constexpr std::uint32_t kParallelWorkgroupSize = 64U;
 constexpr std::uint32_t kParallelInvocationCount = 4096U;
 constexpr std::uint32_t kParallelTimedDispatchCount = 8U;
+constexpr std::uint32_t kParallelTimestampSamples = 5U;
 
 const char* b(const bool value) noexcept { return value ? "true" : "false"; }
 
@@ -51,6 +52,7 @@ struct State final {
     std::uint32_t compiler_input{0U};
     VkDeviceSize buffer_bytes{kBufferBytes};
     std::uint32_t compiler_timed_dispatch_count{kBenchmarkDispatchCount};
+    std::uint32_t compiler_timestamp_sample_count{1U};
     std::uint32_t compiler_invocation_count{1U};
     std::uint32_t compiler_workgroup_size{1U};
     std::uint32_t compiler_group_count{1U};
@@ -87,9 +89,14 @@ struct State final {
     std::uint32_t queue_family{UINT32_MAX};
     std::uint32_t timestamp_valid_bits{0U};
     std::uint32_t memory_type{UINT32_MAX};
-    std::uint64_t timestamp_values[2]{0U, 0U};
+    std::vector<std::uint64_t> timestamp_values{};
+    std::vector<std::uint64_t> gpu_elapsed_ticks_samples{};
+    std::vector<std::uint64_t> gpu_elapsed_ns_samples{};
     std::uint64_t gpu_elapsed_ticks{0U};
     std::uint64_t gpu_elapsed_ns{0U};
+    std::uint64_t gpu_elapsed_ns_min{0U};
+    std::uint64_t gpu_elapsed_ns_max{0U};
+    std::uint64_t gpu_elapsed_ns_sum{0U};
     std::uint64_t host_submit_wait_ns{0U};
     float timestamp_period_ns{0.0F};
     VkMemoryPropertyFlags memory_flags{0U};
@@ -350,13 +357,16 @@ bool prepare_rift_parallel_alu_shader(State& s) {
     s.compiler_group_count =
         s.compiler_invocation_count / s.compiler_workgroup_size;
     s.compiler_timed_dispatch_count = kParallelTimedDispatchCount;
+    s.compiler_timestamp_sample_count = kParallelTimestampSamples;
     s.compiler_total_dispatch_count =
-        s.compiler_timed_dispatch_count + 1U;
+        s.compiler_timed_dispatch_count *
+            s.compiler_timestamp_sample_count + 1U;
     s.compiler_operation_count = chain_repetitions * 3U;
     s.compiler_measured_integer_ops =
         static_cast<std::uint64_t>(s.compiler_operation_count) *
         static_cast<std::uint64_t>(s.compiler_invocation_count) *
-        static_cast<std::uint64_t>(s.compiler_timed_dispatch_count);
+        static_cast<std::uint64_t>(s.compiler_timed_dispatch_count) *
+        static_cast<std::uint64_t>(s.compiler_timestamp_sample_count);
     s.buffer_bytes =
         static_cast<VkDeviceSize>(s.compiler_invocation_count) *
         sizeof(std::uint32_t);
@@ -698,7 +708,8 @@ bool execute(State& s) {
         VkQueryPoolCreateInfo query_info{};
         query_info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
         query_info.queryType = VK_QUERY_TYPE_TIMESTAMP;
-        query_info.queryCount = 2U;
+        query_info.queryCount = 2U * s.compiler_timestamp_sample_count;
+        s.timestamp_values.resize(query_info.queryCount);
         s.timestamp_pool_result = vkCreateQueryPool(
             s.device, &query_info, nullptr, &s.timestamp_query_pool);
         s.timestamp_query_pool_created =
@@ -749,48 +760,89 @@ bool execute(State& s) {
         0U, 1U, &warmup_dependency, 0U, nullptr, 0U, nullptr);
 
     if (s.timestamp_query_pool_created) {
-        vkCmdResetQueryPool(s.command_buffer, s.timestamp_query_pool, 0U, 2U);
-        vkCmdWriteTimestamp(
-            s.command_buffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-            s.timestamp_query_pool, 0U);
+        vkCmdResetQueryPool(
+            s.command_buffer, s.timestamp_query_pool, 0U,
+            2U * s.compiler_timestamp_sample_count);
     }
 
     const std::uint32_t timed_dispatches =
         s.compiler_requested ? s.compiler_timed_dispatch_count
                              : kBenchmarkDispatchCount;
-    for (std::uint32_t i = 0U; i < timed_dispatches; ++i) {
-        vkCmdDispatch(s.command_buffer, s.compiler_group_count, 1U, 1U);
-        if (i + 1U < timed_dispatches) {
-            VkMemoryBarrier dependency{};
-            dependency.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-            dependency.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-            dependency.dstAccessMask =
-                VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-            vkCmdPipelineBarrier(
-                s.command_buffer,
-                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                0U, 1U, &dependency, 0U, nullptr, 0U, nullptr);
-        }
-    }
+    const auto record_compute_dependency = [&s]() {
+        VkMemoryBarrier dependency{};
+        dependency.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        dependency.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        dependency.dstAccessMask =
+            VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        vkCmdPipelineBarrier(
+            s.command_buffer,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            0U, 1U, &dependency, 0U, nullptr, 0U, nullptr);
+    };
+    const auto record_host_visibility = [&s]() {
+        VkBufferMemoryBarrier barrier{};
+        barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+        barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.buffer = s.buffer;
+        barrier.size = s.buffer_bytes;
+        vkCmdPipelineBarrier(
+            s.command_buffer,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_PIPELINE_STAGE_HOST_BIT,
+            0U, 0U, nullptr, 1U, &barrier, 0U, nullptr);
+    };
 
-    VkBufferMemoryBarrier barrier{};
-    barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
-    barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-    barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
-    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    barrier.buffer = s.buffer;
-    barrier.size = s.buffer_bytes;
-    vkCmdPipelineBarrier(
-        s.command_buffer,
-        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-        VK_PIPELINE_STAGE_HOST_BIT,
-        0U, 0U, nullptr, 1U, &barrier, 0U, nullptr);
-    if (s.timestamp_query_pool_created) {
-        vkCmdWriteTimestamp(
-            s.command_buffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-            s.timestamp_query_pool, 1U);
+    if (s.compiler_parallel_invocations) {
+        // Each sample has its own timestamp pair. Sample-to-sample dependency
+        // barriers are outside the measured interval; the 7 barriers inside
+        // each 8-dispatch sample remain part of that sample's timing.
+        for (std::uint32_t sample = 0U;
+             sample < s.compiler_timestamp_sample_count; ++sample) {
+            if (s.timestamp_query_pool_created) {
+                vkCmdWriteTimestamp(
+                    s.command_buffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                    s.timestamp_query_pool, 2U * sample);
+            }
+            for (std::uint32_t i = 0U; i < timed_dispatches; ++i) {
+                vkCmdDispatch(
+                    s.command_buffer, s.compiler_group_count, 1U, 1U);
+                if (i + 1U < timed_dispatches) {
+                    record_compute_dependency();
+                }
+            }
+            if (s.timestamp_query_pool_created) {
+                vkCmdWriteTimestamp(
+                    s.command_buffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                    s.timestamp_query_pool, 2U * sample + 1U);
+            }
+            if (sample + 1U < s.compiler_timestamp_sample_count) {
+                record_compute_dependency();
+            }
+        }
+        // Host visibility is deliberately outside the per-sample timestamps.
+        record_host_visibility();
+    } else {
+        if (s.timestamp_query_pool_created) {
+            vkCmdWriteTimestamp(
+                s.command_buffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                s.timestamp_query_pool, 0U);
+        }
+        for (std::uint32_t i = 0U; i < timed_dispatches; ++i) {
+            vkCmdDispatch(s.command_buffer, s.compiler_group_count, 1U, 1U);
+            if (i + 1U < timed_dispatches) {
+                record_compute_dependency();
+            }
+        }
+        record_host_visibility();
+        if (s.timestamp_query_pool_created) {
+            vkCmdWriteTimestamp(
+                s.command_buffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                s.timestamp_query_pool, 1U);
+        }
     }
     s.command_end_result = vkEndCommandBuffer(s.command_buffer);
     s.command_recorded = s.command_end_result == VK_SUCCESS;
@@ -824,27 +876,60 @@ bool execute(State& s) {
     s.fence_completed = s.wait_result == VK_SUCCESS;
     if (!s.fence_completed) return false;
 
-    if (s.timestamp_query_pool_created) {
+    if (s.timestamp_query_pool_created &&
+        s.timestamp_values.size() ==
+            2U * s.compiler_timestamp_sample_count) {
         s.timestamp_result = vkGetQueryPoolResults(
-            s.device, s.timestamp_query_pool, 0U, 2U,
-            sizeof(s.timestamp_values), s.timestamp_values,
-            sizeof(std::uint64_t),
+            s.device, s.timestamp_query_pool, 0U,
+            static_cast<std::uint32_t>(s.timestamp_values.size()),
+            s.timestamp_values.size() * sizeof(std::uint64_t),
+            s.timestamp_values.data(), sizeof(std::uint64_t),
             VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
         if (s.timestamp_result == VK_SUCCESS) {
             const std::uint64_t mask =
                 s.timestamp_valid_bits >= 64U
                     ? UINT64_MAX
                     : ((std::uint64_t{1U} << s.timestamp_valid_bits) - 1U);
-            s.gpu_elapsed_ticks =
-                (s.timestamp_values[1] - s.timestamp_values[0]) & mask;
-            const long double elapsed_ns =
-                static_cast<long double>(s.gpu_elapsed_ticks) *
-                static_cast<long double>(s.timestamp_period_ns);
-            if (std::isfinite(static_cast<double>(elapsed_ns)) &&
-                elapsed_ns >= 0.0L &&
-                elapsed_ns <= static_cast<long double>(UINT64_MAX)) {
-                s.gpu_elapsed_ns = static_cast<std::uint64_t>(elapsed_ns);
+            bool samples_valid = true;
+            for (std::uint32_t sample = 0U;
+                 sample < s.compiler_timestamp_sample_count; ++sample) {
+                const std::uint64_t ticks =
+                    (s.timestamp_values[2U * sample + 1U] -
+                     s.timestamp_values[2U * sample]) & mask;
+                const long double elapsed_ns =
+                    static_cast<long double>(ticks) *
+                    static_cast<long double>(s.timestamp_period_ns);
+                if (!std::isfinite(static_cast<double>(elapsed_ns)) ||
+                    elapsed_ns <= 0.0L ||
+                    elapsed_ns > static_cast<long double>(UINT64_MAX)) {
+                    samples_valid = false;
+                    break;
+                }
+                s.gpu_elapsed_ticks_samples.push_back(ticks);
+                s.gpu_elapsed_ns_samples.push_back(
+                    static_cast<std::uint64_t>(elapsed_ns));
+            }
+            if (samples_valid &&
+                s.gpu_elapsed_ns_samples.size() ==
+                    s.compiler_timestamp_sample_count) {
+                std::vector<std::uint64_t> sorted_ns =
+                    s.gpu_elapsed_ns_samples;
+                std::vector<std::uint64_t> sorted_ticks =
+                    s.gpu_elapsed_ticks_samples;
+                std::sort(sorted_ns.begin(), sorted_ns.end());
+                std::sort(sorted_ticks.begin(), sorted_ticks.end());
+                const std::size_t median_index = sorted_ns.size() / 2U;
+                s.gpu_elapsed_ns_min = sorted_ns.front();
+                s.gpu_elapsed_ns = sorted_ns[median_index];
+                s.gpu_elapsed_ns_max = sorted_ns.back();
+                s.gpu_elapsed_ticks = sorted_ticks[median_index];
+                for (const std::uint64_t value : s.gpu_elapsed_ns_samples) {
+                    s.gpu_elapsed_ns_sum += value;
+                }
                 s.timestamp_result_available = true;
+            } else {
+                s.gpu_elapsed_ticks_samples.clear();
+                s.gpu_elapsed_ns_samples.clear();
             }
         }
     }
@@ -937,12 +1022,24 @@ void cleanup(State& s) noexcept {
 }
 
 std::string make_report(const State& s) {
+    const std::uint64_t source_ir_ops_per_sample =
+        s.compiler_timestamp_sample_count > 0U
+            ? s.compiler_measured_integer_ops /
+                  s.compiler_timestamp_sample_count
+            : 0U;
     const std::uint64_t source_ir_ops_per_second =
         s.timestamp_result_available && s.gpu_elapsed_ns > 0U
             ? static_cast<std::uint64_t>(
-                  static_cast<long double>(s.compiler_measured_integer_ops) *
+                  static_cast<long double>(source_ir_ops_per_sample) *
                   1'000'000'000.0L /
                   static_cast<long double>(s.gpu_elapsed_ns))
+            : 0U;
+    const std::uint64_t source_ir_ops_per_second_aggregate =
+        s.timestamp_result_available && s.gpu_elapsed_ns_sum > 0U
+            ? static_cast<std::uint64_t>(
+                  static_cast<long double>(s.compiler_measured_integer_ops) *
+                  1'000'000'000.0L /
+                  static_cast<long double>(s.gpu_elapsed_ns_sum))
             : 0U;
     std::ostringstream o;
     o << "{\"schema\":\"rift-vulkan-compute-probe-v1\""
@@ -1021,6 +1118,18 @@ std::string make_report(const State& s) {
       << ",\"result_available\":" << b(s.timestamp_result_available)
       << ",\"gpu_elapsed_ticks\":" << s.gpu_elapsed_ticks
       << ",\"gpu_elapsed_ns\":" << s.gpu_elapsed_ns
+      << ",\"gpu_elapsed_ns_min\":" << s.gpu_elapsed_ns_min
+      << ",\"gpu_elapsed_ns_median\":" << s.gpu_elapsed_ns
+      << ",\"gpu_elapsed_ns_max\":" << s.gpu_elapsed_ns_max
+      << ",\"gpu_elapsed_ns_sum\":" << s.gpu_elapsed_ns_sum
+      << ",\"sample_count\":" << s.gpu_elapsed_ns_samples.size()
+      << ",\"sample_gpu_elapsed_ns\":[";
+    for (std::size_t sample = 0U;
+         sample < s.gpu_elapsed_ns_samples.size(); ++sample) {
+        if (sample != 0U) o << ",";
+        o << s.gpu_elapsed_ns_samples[sample];
+    }
+    o << "]"
       << ",\"host_submit_wait_ns\":" << s.host_submit_wait_ns << "}"
       << ",\"rift_alu_benchmark\":{\"applicable\":"
       << b(s.compiler_input_from_buffer)
@@ -1032,7 +1141,10 @@ std::string make_report(const State& s) {
       << ",\"input_from_storage_buffer\":"
       << b(s.compiler_input_from_buffer)
       << ",\"warmup_dispatches\":1"
-      << ",\"timed_dispatches\":" << s.compiler_timed_dispatch_count
+      << ",\"timed_dispatches_per_sample\":"
+      << s.compiler_timed_dispatch_count
+      << ",\"timestamp_sample_count_requested\":"
+      << s.compiler_timestamp_sample_count
       << ",\"invocations_per_dispatch\":" << s.compiler_invocation_count
       << ",\"workgroup_size_x\":" << s.compiler_workgroup_size
       << ",\"workgroups_x\":" << s.compiler_group_count
@@ -1044,14 +1156,20 @@ std::string make_report(const State& s) {
       << s.compiler_operation_count
       << ",\"source_ir_integer_operations_in_timed_batch\":"
       << s.compiler_measured_integer_ops
+      << ",\"source_ir_integer_operations_per_sample\":"
+      << source_ir_ops_per_sample
       << ",\"source_ir_integer_operations_per_second\":"
       << source_ir_ops_per_second
+      << ",\"source_ir_integer_operations_per_second_aggregate\":"
+      << source_ir_ops_per_second_aggregate
       << ",\"rate_is_native_machine_instruction_throughput\":false"
       << ",\"single_invocation_per_dispatch\":"
       << b(s.compiler_invocation_count == 1U)
       << ",\"one_storage_read_and_write_per_invocation\":true"
       << ",\"timing_includes_inter_dispatch_barriers\":true"
-      << ",\"timing_includes_final_shader_to_host_barrier\":true}"
+      << ",\"timing_includes_sample_boundary_barriers\":false"
+      << ",\"timing_includes_final_shader_to_host_barrier\":"
+      << b(!s.compiler_parallel_invocations) << "}"
       << ",\"rift_compiler\":{\"requested\":" << b(s.compiler_requested)
       << ",\"optimized\":" << b(s.compiler_optimized)
       << ",\"emitted\":" << b(s.compiler_emitted)
