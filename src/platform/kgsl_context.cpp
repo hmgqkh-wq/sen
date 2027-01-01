@@ -65,6 +65,24 @@ struct KgslGpuCommand final {
     std::uint32_t timestamp;
 };
 
+struct KgslIbDesc final {
+    std::uint64_t gpuaddr;
+    std::uint64_t reserved;
+    std::size_t sizedwords;
+    std::uint32_t ctrl;
+};
+
+struct KgslSubmitCommands final {
+    std::uint32_t context_id;
+    std::uint32_t flags;
+    std::uint64_t cmdlist;
+    std::uint32_t numcmds;
+    std::uint64_t synclist;
+    std::uint32_t numsyncs;
+    std::uint32_t timestamp;
+    std::uint32_t reserved[4];
+};
+
 static_assert(sizeof(KgslDrawContextCreate) == 8U);
 static_assert(sizeof(KgslDrawContextDestroy) == 4U);
 static_assert(sizeof(KgslDeviceWaitTimestampContext) == 12U);
@@ -72,11 +90,20 @@ static_assert(sizeof(KgslCommandObject) == 32U);
 static_assert(offsetof(KgslCommandObject, id) == 28U);
 static_assert(sizeof(KgslGpuCommand) == 64U);
 static_assert(offsetof(KgslGpuCommand, timestamp) == 60U);
+static_assert(sizeof(KgslIbDesc) == 32U);
+static_assert(offsetof(KgslIbDesc, sizedwords) == 16U);
+static_assert(offsetof(KgslIbDesc, ctrl) == 24U);
+static_assert(sizeof(KgslSubmitCommands) == 56U);
+static_assert(offsetof(KgslSubmitCommands, cmdlist) == 8U);
+static_assert(offsetof(KgslSubmitCommands, synclist) == 24U);
+static_assert(offsetof(KgslSubmitCommands, timestamp) == 36U);
 static_assert(sizeof(void*) == 8U);
 
 constexpr std::uint32_t kKgslMaximumWaitMs = 120000U;
 constexpr std::uint32_t kKgslCmdlistIb = 0x00000001U;
 constexpr std::uint32_t kKgslObjlistMemobj = 0x00000008U;
+constexpr std::uint32_t kKgslCmdbatchMemlist = 0x00000001U;
+constexpr std::uint32_t kKgslIbdescMemlist = 0x00000001U;
 constexpr unsigned long kIoctlDrawContextCreate =
     static_cast<unsigned long>(_IOWR(0x09, 0x13, KgslDrawContextCreate));
 constexpr unsigned long kIoctlDrawContextDestroy =
@@ -84,6 +111,8 @@ constexpr unsigned long kIoctlDrawContextDestroy =
 constexpr unsigned long kIoctlWaitTimestampContext =
     static_cast<unsigned long>(
         _IOW(0x09, 0x07, KgslDeviceWaitTimestampContext));
+constexpr unsigned long kIoctlSubmitCommands =
+    static_cast<unsigned long>(_IOWR(0x09, 0x3D, KgslSubmitCommands));
 constexpr unsigned long kIoctlGpuCommand =
     static_cast<unsigned long>(_IOWR(0x09, 0x4A, KgslGpuCommand));
 
@@ -230,27 +259,96 @@ KgslSubmissionResult KgslContext::submit(
     }
 
 #if defined(__ANDROID__)
+    const auto user_pointer = [](const void* pointer) noexcept {
+        return static_cast<std::uint64_t>(
+            reinterpret_cast<std::uintptr_t>(pointer));
+    };
+
+    std::vector<KgslIbDesc> ib_list;
+    ib_list.reserve(command_buffers.size() + memory_objects.size());
+
+    for (const KgslIndirectBuffer& indirect : command_buffers) {
+        const KgslBuffer* const buffer = indirect.buffer;
+        if (buffer == nullptr || !buffer->valid()) {
+            return {KgslSubmissionStatus::invalid_argument, 0, 0U};
+        }
+        if (buffer->owner_token_ != owner_token_) {
+            return {KgslSubmissionStatus::wrong_device, 0, 0U};
+        }
+        if (!valid_kgsl_command_range(
+                buffer->size(), indirect.offset_bytes, indirect.size_bytes)) {
+            return {KgslSubmissionStatus::invalid_argument, 0, 0U};
+        }
+
+        const std::uint64_t base_address = buffer->gpu_address();
+        const std::uint64_t byte_offset =
+            static_cast<std::uint64_t>(indirect.offset_bytes);
+        if (byte_offset >
+            std::numeric_limits<std::uint64_t>::max() - base_address) {
+            return {KgslSubmissionStatus::invalid_argument, 0, 0U};
+        }
+
+        ib_list.push_back({
+            base_address + byte_offset,
+            0U,
+            indirect.size_bytes / sizeof(std::uint32_t),
+            0U});
+    }
+
+    std::unordered_set<std::uint32_t> object_ids;
+    object_ids.reserve(memory_objects.size());
+    for (const KgslBuffer* const buffer : memory_objects) {
+        if (buffer == nullptr || !buffer->valid()) {
+            return {KgslSubmissionStatus::invalid_argument, 0, 0U};
+        }
+        if (buffer->owner_token_ != owner_token_) {
+            return {KgslSubmissionStatus::wrong_device, 0, 0U};
+        }
+        if (!valid_kgsl_command_range(buffer->size(), 0U, buffer->size()) ||
+            !object_ids.insert(buffer->id()).second) {
+            return {KgslSubmissionStatus::invalid_argument, 0, 0U};
+        }
+
+        ib_list.push_back({
+            buffer->gpu_address(),
+            0U,
+            buffer->size() / sizeof(std::uint32_t),
+            kKgslIbdescMemlist});
+    }
+
+    // Preferred modern interface. KGSL_CMDBATCH_MEMLIST tells the kernel
+    // that ibdesc entries carrying KGSL_IBDESC_MEMLIST are resource objects,
+    // not executable indirect buffers.
+    KgslSubmitCommands modern{};
+    modern.context_id = id_;
+    modern.flags = memory_objects.empty() ? 0U : kKgslCmdbatchMemlist;
+    modern.cmdlist = user_pointer(ib_list.data());
+    modern.numcmds = static_cast<std::uint32_t>(ib_list.size());
+    modern.synclist = 0U;
+    modern.numsyncs = 0U;
+    modern.timestamp = 0U;
+
+    if (::ioctl(descriptor_, kIoctlSubmitCommands, &modern) == 0) {
+        return {
+            KgslSubmissionStatus::success, 0, modern.timestamp,
+            KgslSubmissionMechanism::submit_commands};
+    }
+
+    const int modern_error = errno;
+    if (modern_error != ENOTTY && modern_error != ENOSYS &&
+        modern_error != EOPNOTSUPP) {
+        return {KgslSubmissionStatus::system_error, modern_error, 0U};
+    }
+
+    // Legacy compatibility fallback for kernel branches that expose
+    // GPU_COMMAND but not SUBMIT_COMMANDS.
     std::vector<KgslCommandObject> command_list;
     std::vector<KgslCommandObject> object_list;
     command_list.reserve(command_buffers.size());
     object_list.reserve(memory_objects.size());
-    std::unordered_set<std::uint32_t> object_ids;
-    object_ids.reserve(memory_objects.size());
 
     for (const KgslIndirectBuffer& indirect : command_buffers) {
         const KgslBuffer* const buffer = indirect.buffer;
-        if (buffer == nullptr || !buffer->valid() ||
-            buffer->owner_token_ != owner_token_ ||
-            !valid_kgsl_command_range(
-                buffer->size(), indirect.offset_bytes, indirect.size_bytes)) {
-            return {
-                buffer != nullptr && buffer->owner_token_ != owner_token_
-                    ? KgslSubmissionStatus::wrong_device
-                    : KgslSubmissionStatus::invalid_argument,
-                0,
-                0U};
-        }
-
         command_list.push_back({
             static_cast<std::uint64_t>(indirect.offset_bytes),
             buffer->gpu_address(),
@@ -260,19 +358,6 @@ KgslSubmissionResult KgslContext::submit(
     }
 
     for (const KgslBuffer* const buffer : memory_objects) {
-        if (buffer == nullptr || !buffer->valid() ||
-            buffer->owner_token_ != owner_token_) {
-            return {
-                buffer != nullptr && buffer->owner_token_ != owner_token_
-                    ? KgslSubmissionStatus::wrong_device
-                    : KgslSubmissionStatus::invalid_argument,
-                0,
-                0U};
-        }
-        if (!object_ids.insert(buffer->id()).second) {
-            return {KgslSubmissionStatus::invalid_argument, 0, 0U};
-        }
-
         object_list.push_back({
             0U,
             buffer->gpu_address(),
@@ -281,34 +366,33 @@ KgslSubmissionResult KgslContext::submit(
             buffer->id()});
     }
 
-    const auto user_pointer = [](const void* pointer) noexcept {
-        return static_cast<std::uint64_t>(
-            reinterpret_cast<std::uintptr_t>(pointer));
-    };
-
-    KgslGpuCommand request{};
-    request.flags = 0U;
-    request.cmdlist = user_pointer(command_list.data());
-    request.cmdsize = static_cast<std::uint32_t>(sizeof(KgslCommandObject));
-    request.numcmds = static_cast<std::uint32_t>(command_list.size());
-    request.objlist = object_list.empty()
+    KgslGpuCommand legacy{};
+    legacy.flags = 0U;
+    legacy.cmdlist = user_pointer(command_list.data());
+    legacy.cmdsize = static_cast<std::uint32_t>(sizeof(KgslCommandObject));
+    legacy.numcmds = static_cast<std::uint32_t>(command_list.size());
+    legacy.objlist = object_list.empty()
         ? 0U : user_pointer(object_list.data());
-    request.objsize = static_cast<std::uint32_t>(sizeof(KgslCommandObject));
-    request.numobjs = static_cast<std::uint32_t>(object_list.size());
-    request.synclist = 0U;
-    request.syncsize = 0U;
-    request.numsyncs = 0U;
-    request.context_id = id_;
-    request.timestamp = 0U;
+    legacy.objsize = static_cast<std::uint32_t>(sizeof(KgslCommandObject));
+    legacy.numobjs = static_cast<std::uint32_t>(object_list.size());
+    legacy.synclist = 0U;
+    legacy.syncsize = 0U;
+    legacy.numsyncs = 0U;
+    legacy.context_id = id_;
+    legacy.timestamp = 0U;
 
-    if (::ioctl(descriptor_, kIoctlGpuCommand, &request) < 0) {
-        const int error = errno;
-        if (error == ENOTTY || error == ENOSYS || error == EOPNOTSUPP) {
-            return {KgslSubmissionStatus::unsupported_ioctl, error, 0U};
+    if (::ioctl(descriptor_, kIoctlGpuCommand, &legacy) < 0) {
+        const int legacy_error = errno;
+        if (legacy_error == ENOTTY || legacy_error == ENOSYS ||
+            legacy_error == EOPNOTSUPP) {
+            return {KgslSubmissionStatus::unsupported_ioctl, legacy_error, 0U};
         }
-        return {KgslSubmissionStatus::system_error, error, 0U};
+        return {KgslSubmissionStatus::system_error, legacy_error, 0U};
     }
-    return {KgslSubmissionStatus::success, 0, request.timestamp};
+
+    return {
+        KgslSubmissionStatus::success, 0, legacy.timestamp,
+        KgslSubmissionMechanism::gpu_command_legacy};
 #else
     (void)command_buffers;
     (void)memory_objects;
