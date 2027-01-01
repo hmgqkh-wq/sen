@@ -92,7 +92,7 @@ Do not implement, prototype, or propose an RIFT x86/x86-64/ARM guest CPU transla
 
 Do not create a user-facing artifact, API, backend, layer, benchmark app, or package unless a named target host can actually consume it and there is a concrete integration/test path. Internal tests are allowed only when they validate a component on the direct path to a shipping host-consumable driver.
 
-The product target is a complete Vulkan ICD, not merely a Vulkan layer. A layer is not an acceptable substitute for the full-driver package contracts used by the selected driver managers.
+The product target is a complete host-consumable Vulkan driver, not merely a Vulkan layer. Android uses the Vulkan HAL module ABI (`HMI`, `hwvulkan_module_t`, `hwvulkan_device_t`); generic `vk_icd*` exports alone are not an Android driver. A Linux/desktop ICD is a separate platform target.
 
 - Peanuts Native requires an Android ARM64/Bionic custom-driver ZIP with root-level AdrenoTools-style meta.json and its libraryName ELF.
 - DroidDeck requires separate Android Bionic and Linux ARM64/glibc builds, platform-specific metadata/WSI and the bundle manifest.json. Do not claim DroidDeck support from the Android library alone.
@@ -104,8 +104,8 @@ The product target is a complete Vulkan ICD, not merely a Vulkan layer. A layer 
 Every release gate must test package structure, ARM64 ELF type, correct Android Bionic versus Linux glibc dependencies, loader negotiation, vkCreateInstance, physical-device enumeration, required host extensions, and the target host graphics self-test before the artifact is called usable.
 
  
-## Android ICD proxy product gate
+## Android Vulkan HAL proxy product gate
 
-The first host-consumable artifact is an Android ARM64 Vulkan ICD proxy for Peanuts Native's AdrenoTools ZIP contract, including the exact NDK libc++_shared.so dependency. It is not a standalone native Adreno machine-code driver: it loads the Qualcomm vendor ICD in the host's linker namespace and forwards Vulkan operations. The initial optimization may elide only consecutive identical vkCmdBindPipeline calls within the same tracked command buffer. State is reset on begin/reset/free/pool reset/pool destroy, invalidated after secondary-command execution, and invalidated when a referenced pipeline is destroyed. Unknown command buffers must always fall back to the original downstream function or fail ICD initialization; never silently drop a command.
+The first host-consumable artifact is an Android ARM64 Vulkan HAL proxy for Peanuts Native's AdrenoTools ZIP contract, including the exact NDK libc++_shared.so dependency. It is not a standalone native Adreno machine-code driver: it implements Android's `HMI` / `hwvulkan_device_t` ABI and tries to open the Qualcomm system Vulkan HAL through `hw_get_module`, with a logged direct-HAL fallback. This first compatibility stage forwards the Android Vulkan HAL entrypoints without command elision. Do not reintroduce command-buffer optimizations until they are implemented at the correct HAL/dispatch boundary and pass semantic tests.
 
 Do not call this proxy a fully independent hardware backend. Package it only as a clearly described RIFT proxy ICD. Peanuts acceptance requires a successful driver load, Vulkan 1.3 readiness and Graphics self-test on-device. DroidDeck requires an Android Bionic part and a separate Linux glibc ICD before a combined manifest bundle is delivered. GameHub compatibility remains unverified until the exact host loads the library. Never claim host compatibility from an ELF build alone.
