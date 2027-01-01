@@ -1125,6 +1125,53 @@ CfgLoweringResult lower_scalar_cfg_function(
                 return SPV_SUCCESS;
             }
 
+            if (instruction.opcode == SpvOpStore) {
+                ValueId pointer = 0U;
+                ValueId stored_value = 0U;
+                if (instruction.num_operands != 2U ||
+                    !read_id_operand(instruction, 0U, pointer) ||
+                    !read_id_operand(instruction, 1U, stored_value) ||
+                    !materialize(stored_value) ||
+                    !lowered_type_is(stored_value, ValueType::u32)) {
+                    fail("only plain scalar u32 OpStore without extra memory operands is supported");
+                    return SPV_ERROR_INVALID_DATA;
+                }
+
+                const auto origin = buffer_pointer_origins.find(pointer);
+                if (origin == buffer_pointer_origins.end()) {
+                    fail("OpStore pointer is not a supported bound buffer pointer");
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                const auto pointee = scalar_types.find(origin->second.current_type);
+                if (pointee == scalar_types.end() ||
+                    pointee->second != ValueType::u32) {
+                    fail("buffer OpStore currently supports scalar u32 elements only");
+                    return SPV_ERROR_INVALID_DATA;
+                }
+                if (origin->second.descriptor_non_writable) {
+                    fail("cannot lower an OpStore to a NonWritable buffer descriptor");
+                    return SPV_ERROR_INVALID_DATA;
+                }
+
+                BufferStoreInfo store;
+                store.stored_value = stored_value;
+                store.descriptor_set = origin->second.descriptor_set;
+                store.binding = origin->second.binding;
+                store.resource_class =
+                    origin->second.storage_class == SpvStorageClassUniform
+                        ? BufferResourceClass::uniform_buffer
+                        : BufferResourceClass::storage_buffer;
+                store.base_offset_bytes = origin->second.base_offset_bytes;
+                store.dynamic_index = origin->second.dynamic_index;
+                store.array_stride_bytes = origin->second.array_stride_bytes;
+                store.array_length = origin->second.array_length;
+                store.source_block = current_block().id;
+                store.source_instruction_index = instruction_index;
+                result.buffer_stores.push_back(store);
+                current_saw_non_phi = true;
+                return SPV_SUCCESS;
+            }
+
             if (instruction.opcode == SpvOpLoad) {
                 ValueId pointer = 0U;
                 if (instruction.num_operands != 3U ||
@@ -1205,6 +1252,8 @@ CfgLoweringResult lower_scalar_cfg_function(
                     load.array_length = buffer_origin->second.array_length;
                     load.descriptor_non_writable =
                         buffer_origin->second.descriptor_non_writable;
+                    load.source_block = current_block().id;
+                    load.source_instruction_index = instruction_index;
                     result.buffer_loads.push_back(load);
                     lowered_types.emplace(instruction.result_id, ValueType::u32);
                     current_saw_non_phi = true;
