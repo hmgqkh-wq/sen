@@ -293,7 +293,7 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
             "\"free_errno\":%d,"
             "\"lifecycle_complete\":%s"
         "},"
-        "\"gpu_workload_submitted\":false,"
+        "\"shader_draw_compute_workload_submitted\":false,"
         "\"legacy_probe_memory_mapped_or_written\":false,"
         "\"direct_kgsl_runtime\":{"
             "\"device_opened\":%s,"
@@ -343,7 +343,7 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
             "\"gpu_output_expected_value\":\"0x%08x\","
             "\"gpu_output_observed_value\":\"0x%08x\","
             "\"gpu_output_value_matches\":%s,"
-            "\"shader_or_draw_submitted\":false"
+            "\"shader_draw_compute_submitted\":false"
         "},"
         "\"vulkan_instance_created\":false,"
         "\"vulkan_device_created\":false}",
