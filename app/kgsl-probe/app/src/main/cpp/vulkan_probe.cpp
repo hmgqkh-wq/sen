@@ -35,6 +35,7 @@ constexpr std::uint32_t kMaxExecutableRecords = 32U;
 constexpr std::uint32_t kMaxExecutableStatistics = 64U;
 constexpr std::uint32_t kMaxExecutableRepresentations = 32U;
 constexpr std::size_t kMaxRepresentationCaptureBytes = 512U * 1024U;
+constexpr std::size_t kMaxRepresentationExportBytes = 256U * 1024U;
 constexpr std::size_t kMaxRepresentationPreviewBytes = 8192U;
 constexpr std::size_t kMaxAmdShaderInfoCaptureBytes = 512U * 1024U;
 constexpr std::size_t kMaxAmdShaderInfoTextPreviewBytes = 8192U;
@@ -57,6 +58,10 @@ struct ExecutableRepresentationRecord final {
     std::uint64_t data_size{0U};
     bool is_text{false};
     bool data_retrieved{false};
+    bool data_exported{false};
+    bool data_export_truncated{false};
+    std::uint64_t data_exported_bytes{0U};
+    std::string data_base64{};
     bool preview_truncated{false};
 };
 struct ExecutableRecord final {
@@ -103,6 +108,38 @@ std::string json_escape(const std::string& value) {
         }
     }
     return escaped.str();
+}
+
+std::string base64_encode(
+    const std::uint8_t* data,
+    const std::size_t size) {
+    constexpr char alphabet[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    if (data == nullptr || size == 0U) return {};
+
+    const std::size_t full_groups = size / 3U;
+    const std::size_t remaining = size % 3U;
+    std::string encoded;
+    encoded.reserve(full_groups * 4U + (remaining == 0U ? 0U : 4U));
+
+    for (std::size_t offset = 0U; offset < size; offset += 3U) {
+        const std::uint32_t first = static_cast<std::uint32_t>(data[offset]);
+        const bool has_second = offset + 1U < size;
+        const bool has_third = offset + 2U < size;
+        const std::uint32_t second = has_second
+            ? static_cast<std::uint32_t>(data[offset + 1U]) : 0U;
+        const std::uint32_t third = has_third
+            ? static_cast<std::uint32_t>(data[offset + 2U]) : 0U;
+        const std::uint32_t word =
+            (first << 16U) | (second << 8U) | third;
+
+        encoded.push_back(alphabet[(word >> 18U) & 0x3FU]);
+        encoded.push_back(alphabet[(word >> 12U) & 0x3FU]);
+        encoded.push_back(
+            has_second ? alphabet[(word >> 6U) & 0x3FU] : '=');
+        encoded.push_back(has_third ? alphabet[word & 0x3FU] : '=');
+    }
+    return encoded;
 }
 
 std::string statistic_value_string(
@@ -252,6 +289,8 @@ struct State final {
     std::uint32_t amd_physical_sgprs{0U};
     std::uint32_t amd_available_vgprs{0U};
     std::uint32_t amd_available_sgprs{0U};
+    std::uint64_t executable_payload_exported_bytes{0U};
+    std::uint32_t executable_payload_exported_count{0U};
     std::uint32_t amd_workgroup_size[3]{0U, 0U, 0U};
     std::string amd_shader_binary_preview_hex{};
     std::string amd_shader_disassembly_preview{};
@@ -977,6 +1016,10 @@ void collect_pipeline_executable_diagnostics(
 
     s.executable_records.clear();
     s.executable_records.reserve(executable_count);
+    s.executable_payload_exported_bytes = 0U;
+    s.executable_payload_exported_count = 0U;
+    std::size_t representation_capture_bytes = 0U;
+    std::size_t representation_export_bytes = 0U;
     s.executable_properties_available = true;
     for (std::uint32_t executable_index = 0U;
          executable_index < executable_count; ++executable_index) {
@@ -1045,13 +1088,18 @@ void collect_pipeline_executable_diagnostics(
                 for (std::uint32_t i = 0U; i < representation_count; ++i) {
                     const std::uint64_t required_size =
                         representations[i].dataSize;
+                    const std::size_t remaining_capture_bytes =
+                        kMaxRepresentationCaptureBytes - representation_capture_bytes;
                     if (required_size > 0U &&
-                        required_size <= kMaxRepresentationCaptureBytes) {
-                        representation_data[i].resize(
-                            static_cast<std::size_t>(required_size));
+                        required_size <=
+                            static_cast<std::uint64_t>(remaining_capture_bytes)) {
+                        const std::size_t capture_size =
+                            static_cast<std::size_t>(required_size);
+                        representation_data[i].resize(capture_size);
                         representations[i].pData =
                             representation_data[i].data();
                         representations[i].dataSize = required_size;
+                        representation_capture_bytes += capture_size;
                     } else {
                         representations[i].pData = nullptr;
                     }
@@ -1074,10 +1122,29 @@ void collect_pipeline_executable_diagnostics(
                         item.is_text = representations[i].isText == VK_TRUE;
                         item.data_size = representations[i].dataSize;
                         item.data_retrieved = !representation_data[i].empty();
+                        const std::size_t available = std::min(
+                            static_cast<std::size_t>(item.data_size),
+                            representation_data[i].size());
+                        if (item.data_retrieved && available > 0U) {
+                            const std::size_t remaining_export_bytes =
+                                kMaxRepresentationExportBytes - representation_export_bytes;
+                            const std::size_t export_size =
+                                std::min(available, remaining_export_bytes);
+                            if (export_size > 0U) {
+                                item.data_base64 = base64_encode(
+                                    representation_data[i].data(), export_size);
+                                item.data_exported = !item.data_base64.empty();
+                                item.data_exported_bytes = export_size;
+                                representation_export_bytes += export_size;
+                                s.executable_payload_exported_bytes +=
+                                    static_cast<std::uint64_t>(export_size);
+                                if (item.data_exported) {
+                                    ++s.executable_payload_exported_count;
+                                }
+                            }
+                            item.data_export_truncated = export_size < available;
+                        }
                         if (item.is_text && item.data_retrieved) {
-                            const std::size_t available = std::min(
-                                static_cast<std::size_t>(item.data_size),
-                                representation_data[i].size());
                             const std::size_t preview_size = std::min(
                                 available, kMaxRepresentationPreviewBytes);
                             item.text_preview.assign(
@@ -2493,6 +2560,13 @@ std::string make_report(const State& s) {
       << ",\"properties_available\":"
       << b(s.executable_properties_available)
       << ",\"executable_count\":" << s.executable_records.size()
+      << ",\"payload_export_budget_bytes\":"
+      << kMaxRepresentationExportBytes
+      << ",\"payload_exported_bytes\":"
+      << s.executable_payload_exported_bytes
+      << ",\"payload_exported_count\":"
+      << s.executable_payload_exported_count
+      << ",\"capture_role\":\"offline_reference_only_not_runtime_dependency\""
       << ",\"executables\":[";
     for (std::size_t executable_index = 0U;
          executable_index < s.executable_records.size(); ++executable_index) {
@@ -2527,6 +2601,13 @@ std::string make_report(const State& s) {
               << "\",\"is_text\":" << b(representation.is_text)
               << ",\"data_size_bytes\":" << representation.data_size
               << ",\"data_retrieved\":" << b(representation.data_retrieved)
+              << ",\"data_exported\":" << b(representation.data_exported)
+              << ",\"data_exported_bytes\":"
+              << representation.data_exported_bytes
+              << ",\"data_export_truncated\":"
+              << b(representation.data_export_truncated)
+              << ",\"data_encoding\":\"base64\""
+              << ",\"data_base64\":\"" << representation.data_base64 << "\""
               << ",\"preview_truncated\":"
               << b(representation.preview_truncated)
               << ",\"text_preview\":\""
