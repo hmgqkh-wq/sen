@@ -17,7 +17,8 @@ RIFT با هدف ساخت یک پیاده‌سازی مستقل Vulkan برای 
 - [x] دو مسیر SPIR-V emission: ماژول کمکی برای round-trip و wrapper اجرایی Vulkan 1.1 که تابع u32 در GraphFunction را با OpFunctionCall اجرا و خروجی را در StorageBuffer می‌نویسد؛ اعتبارسنجی SPIR-V و تست میزبان دارد.
 - [x] CFG verifier با reachability، dominance و بررسی edge-useهای phi؛ CFG DCE با حفظ signature و fail-atomic.
 - [x] ساخت کتابخانه‌های استاتیک ARM64 برای Android از طریق NDK.
-- [x] APK امکان‌سنجی KGSL v3: خواندن DEVICE_INFO، ساخت/حذف context و تخصیص/آزادسازی حافظه؛ روی OnePlus 15 تأیید شد.
+- [x] APK امکان‌سنجی KGSL v3: خواندن DEVICE_INFO، ساخت/حذف context و تخصیص/آزادسازی حافظه؛ این مراحل پایه روی OnePlus 15 تأیید شدند.
+- [ ] پروب مستقیم KGSL v8: CP_NOP + CP_MEM_WRITE به بافر متعلق به RIFT، انتظار timestamp و readback؛ کد و آزمون‌های میزبان اضافه شده‌اند، اما اجرای این مسیر جدید روی OnePlus 15 هنوز تأیید نشده است.
 - [x] APK اجرای Compute در Vulkan: ساخت Instance/Device/Pipeline، ارسال فرمان و readback صحیح 0xA840؛ روی Adreno 840 تأیید شد.
 - [x] نسخهٔ 0.5: batch محدود ۶۴ dispatch و timestamp query سخت‌افزاری در صورت پشتیبانی صف.
 - [x] مسیر آزمایشی v0.6: ساخت GraphFunction، اجرای CFG optimizer، تولید SPIR-V اجرایی و اتصال آن به Vulkan Compute؛ تست میزبان موفق، تأیید واقعی روی گوشی هنوز در انتظار است.
@@ -76,7 +77,7 @@ IR تک‌تعریفی SSA است. `Function` برای یک basic block و `Grap
 
 ## آزمون دسترسی KGSL روی گوشی
 
-APK مربوط به RIFT KGSL Feasibility Probe v2 فایل `/dev/kgsl-3d0` را با حالت read/write باز می‌کند و یک `KGSL_DEVICE_GETPROPERTY(KGSL_PROP_DEVICE_INFO)` برای خواندن مشخصات device اجرا می‌کند. گزارش JSON شامل device_id، chip_id، gpu_id، وضعیت MMU و مشخصات GMEM است. این query فقط‌خواندنی است: هیچ GPU memory allocation، command submission یا Vulkan Device creation انجام نمی‌دهد. حتی موفقیت query فقط دسترسی به همین property را ثابت می‌کند، نه امکان تخصیص حافظه یا اجرای مستقل GPU.
+پروب فعلی `/dev/kgsl-3d0` را با حالت read/write باز می‌کند و propertyهای KGSL، از جمله chip_id، وضعیت MMU و مشخصات GMEM را می‌خواند. مسیر مستقیم Runtime جداگانه GPUMEM_ALLOC_ID/GET_INFO، mmap، cache clean/invalidate و چرخهٔ Context را آزمایش می‌کند. در نسخهٔ v8، اگر شناسهٔ تراشه دقیقاً Adreno 840 باشد، پروب یک stream کوچک Type-7 شامل CP_NOP و CP_MEM_WRITE به بافر خروجی متعلق به خودش می‌فرستد؛ بعد از انتظار timestamp، داده را invalidate و مقدار مورد انتظار را با CPU مقایسه می‌کند. این فقط آزمون مسیر command processor و نوشتن GPU در حافظه است، نه اجرای Shader یا بازی. اجرای همین نسخهٔ v8 روی گوشی هنوز تأیید نشده است؛ موفقیت CI به‌تنهایی جایگزین گزارش دستگاه نیست. مسیر KGSL هیچ Vulkan Instance/Device مستقلی ایجاد نمی‌کند و این ابزار صرفاً QA داخلی است.
 
 ## اصول پروژه
 
