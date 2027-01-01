@@ -197,8 +197,8 @@ public final class MainActivity extends Activity {
                                 : mode == 3
                                     ? nativeRiftParallelAluProbeJson()
                                     : mode == 4
-                                    ? nativeRiftPackedDotProductProbeJson()
-                                    : nativeRiftScalarDotProductProbeJson();
+                                        ? nativeRiftPackedDotProductProbeJson()
+                                        : nativeRiftScalarDotProductProbeJson();
             } catch (Throwable error) {
                 report = "{\"schema\":\"rift-probe-java-error\","
                         + "\"message\":\"" + error.getClass().getSimpleName() + "\"}";

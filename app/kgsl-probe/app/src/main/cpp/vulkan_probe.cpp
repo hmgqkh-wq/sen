@@ -2356,7 +2356,7 @@ std::string make_report(const State& s) {
       << ",\"emitted_integer_spirv_instruction_count_per_invocation\":"
       << s.compiler_lowered_operation_count
       << ",\"emitted_count_is_native_instruction_count\":false"
-      << ",\"source_ir_integer_operations_in_timed_batch\":
+      << ",\"source_ir_integer_operations_in_timed_batch\":\"
       << s.compiler_measured_integer_ops
       << ",\"source_ir_integer_operations_per_sample\":"
       << source_ir_ops_per_sample
@@ -2383,11 +2383,14 @@ std::string make_report(const State& s) {
       << (s.compiler_dot_product_workload
               ? s.compiler_dot_product_count - 1U : 0U)
       << ",\"dot_products_per_timed_sample\":"
-      << (static_cast<std::uint64_t>(s.compiler_dot_product_count) *
-          static_cast<std::uint64_t>(s.compiler_invocation_count) *
-          static_cast<std::uint64_t>(s.compiler_timed_dispatch_count))
+      << (s.compiler_dot_product_workload
+              ? static_cast<std::uint64_t>(s.compiler_dot_product_count) *
+                    static_cast<std::uint64_t>(s.compiler_invocation_count) *
+                    static_cast<std::uint64_t>(s.compiler_timed_dispatch_count)
+              : 0U)
       << ",\"dot_products_per_second\":"
-      << (s.timestamp_result_available && s.gpu_elapsed_ns > 0U
+      << (s.compiler_dot_product_workload &&
+                  s.timestamp_result_available && s.gpu_elapsed_ns > 0U
               ? static_cast<std::uint64_t>(
                     static_cast<long double>(s.compiler_dot_product_count) *
                     static_cast<long double>(s.compiler_invocation_count) *
