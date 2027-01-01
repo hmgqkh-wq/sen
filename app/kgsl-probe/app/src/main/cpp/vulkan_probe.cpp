@@ -1,6 +1,7 @@
 #include <jni.h>
 #include <vulkan/vulkan.h>
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -70,6 +71,7 @@ struct State final {
     std::uint64_t timestamp_values[2]{0U, 0U};
     std::uint64_t gpu_elapsed_ticks{0U};
     std::uint64_t gpu_elapsed_ns{0U};
+    std::uint64_t host_submit_wait_ns{0U};
     float timestamp_period_ns{0.0F};
     VkMemoryPropertyFlags memory_flags{0U};
     bool memory_coherent{false};
@@ -486,12 +488,20 @@ bool execute(State& s) {
     submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     submit.commandBufferCount = 1U;
     submit.pCommandBuffers = &s.command_buffer;
+    const auto host_start = std::chrono::steady_clock::now();
     s.submit_result = vkQueueSubmit(s.queue, 1U, &submit, s.fence);
     s.queue_submitted = s.submit_result == VK_SUCCESS;
     if (!s.queue_submitted) return false;
 
     s.wait_result =
         vkWaitForFences(s.device, 1U, &s.fence, VK_TRUE, kFenceTimeoutNs);
+    const auto host_end = std::chrono::steady_clock::now();
+    const auto host_elapsed =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            host_end - host_start).count();
+    if (host_elapsed > 0) {
+        s.host_submit_wait_ns = static_cast<std::uint64_t>(host_elapsed);
+    }
     s.fence_completed = s.wait_result == VK_SUCCESS;
     if (!s.fence_completed) return false;
 
@@ -669,7 +679,8 @@ std::string make_report(const State& s) {
       << ",\"query_result\":" << static_cast<int>(s.timestamp_result)
       << ",\"result_available\":" << b(s.timestamp_result_available)
       << ",\"gpu_elapsed_ticks\":" << s.gpu_elapsed_ticks
-      << ",\"gpu_elapsed_ns\":" << s.gpu_elapsed_ns << "}"
+      << ",\"gpu_elapsed_ns\":" << s.gpu_elapsed_ns
+      << ",\"host_submit_wait_ns\":" << s.host_submit_wait_ns << "}"
       << ",\"readback\":{\"mapped\": << b(s.mapped_ok)
       << ",\"map_result\":" << static_cast<int>(s.map_result)
       << ",\"invalidate_attempted\":" << b(s.invalidate_attempted)
