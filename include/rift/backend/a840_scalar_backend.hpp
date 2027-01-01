@@ -84,6 +84,8 @@ struct A840ScalarCompileResult final {
     std::string function_name;
     std::vector<std::uint64_t> instruction_words;
     std::vector<A840RegisterAssignment> assignments;
+    // Input slots in the original IR function-parameter order; not a shader ABI.
+    std::vector<std::uint8_t> parameter_registers;
     std::uint8_t return_register{0U};
     std::uint32_t peak_live_gprs{0U};
     std::vector<A840BackendDiagnostic> diagnostics;

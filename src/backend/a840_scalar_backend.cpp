@@ -373,6 +373,21 @@ A840ScalarCompileResult compile_a840_scalar_alu_candidate(
     }
 
     result.return_register = return_value->physical_register;
+    result.parameter_registers.reserve(lowered.program.parameter_values.size());
+    for (const ir::ValueId parameter : lowered.program.parameter_values) {
+        const A840RegisterAssignment* assignment =
+            find_assignment(result.assignments, parameter);
+        if (assignment == nullptr) {
+            add_diagnostic(result, 0U,
+                           "function parameter has no physical GPR assignment");
+            result.instruction_words.clear();
+            result.assignments.clear();
+            result.parameter_registers.clear();
+            return result;
+        }
+        result.parameter_registers.push_back(assignment->physical_register);
+    }
+
     result.success = true;
     return result;
 }
