@@ -76,22 +76,22 @@ jobs:
             "${AR_TOOL}" t "${archive}" >/dev/null
           done
           test -s build-android/dist/include/rift/spirv/module.hpp
-      - name: Verify Android ICD proxy ABI
+      - name: Verify Android Vulkan HAL proxy ABI
         run: |
           READELF="${ANDROID_HOME}/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
           NM="${ANDROID_HOME}/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
-          test -s build-android/dist/libvulkan_rift.so
-          "${READELF}" -h build-android/dist/libvulkan_rift.so | grep -q "AArch64"
-          "${READELF}" -d build-android/dist/libvulkan_rift.so | grep -q "libc++_shared.so"
+          test -s build-android/dist/vulkan.rift.so
+          "${READELF}" -h build-android/dist/vulkan.rift.so | grep -q "AArch64"
+          "${READELF}" -d build-android/dist/vulkan.rift.so | grep -q "libc++_shared.so"
           test -s build-android/dist/libc++_shared.so
-          "${NM}" -D --defined-only build-android/dist/libvulkan_rift.so | grep -q "vk_icdNegotiateLoaderICDInterfaceVersion"
-          "${NM}" -D --defined-only build-android/dist/libvulkan_rift.so | grep -q "vk_icdGetInstanceProcAddr"
-          test -s build-android/dist/RIFT-A840-Peanuts-Android-ARM64-v0.1.0.zip
+          "${NM}" -D --defined-only build-android/dist/vulkan.rift.so | grep -qE "[[:space:]]HMI$"
+          "${NM}" -D --defined-only build-android/dist/vulkan.rift.so | grep -qE "[[:space:]]HMI$"
+          test -s build-android/dist/RIFT-A840-Peanuts-Android-ARM64-v0.2.0.zip
       - name: Upload Peanuts Native Android ICD package
         uses: actions/upload-artifact@v4
         with:
-          name: RIFT-A840-Peanuts-Android-ARM64-v0.1.0
-          path: build-android/dist/RIFT-A840-Peanuts-Android-ARM64-v0.1.0.zip
+          name: RIFT-A840-Peanuts-Android-ARM64-v0.2.0
+          path: build-android/dist/RIFT-A840-Peanuts-Android-ARM64-v0.2.0.zip
           if-no-files-found: error
       - name: Upload Android ARM64 libraries
         uses: actions/upload-artifact@v4
