@@ -640,7 +640,7 @@ void KgslContext::release_noexcept() noexcept {
         owner_token_ = 0U;
         id_ = 0U;
         flags_ = 0U;
-        return;        return;
+        return;
     }
 
     KgslDrawContextDestroy request{id_};
