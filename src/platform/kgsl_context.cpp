@@ -381,10 +381,6 @@ KgslSubmissionResult KgslContext::submit(
     // the batch. Prefer the kernel's bulk cache sync; older kernels fall back
     // to one range sync per unique allocation ID.
     if (!cache_sync_ids.empty()) {
-        const auto user_pointer = [](const void* pointer) noexcept {
-            return static_cast<std::uint64_t>(
-                reinterpret_cast<std::uintptr_t>(pointer));
-        };
         KgslGpuMemSyncCacheBulk bulk_sync{};
         bulk_sync.id_list = user_pointer(cache_sync_ids.data());
         bulk_sync.count = static_cast<std::uint32_t>(cache_sync_ids.size());
