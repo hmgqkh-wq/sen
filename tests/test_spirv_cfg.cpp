@@ -16,7 +16,6 @@
 #include <vector>
 
 #include <spirv-tools/libspirv.hpp>
-#include <spirv/unified1/spirv.h>
 
 namespace {
 
@@ -775,8 +774,10 @@ RIFT_TEST(test_spirv_cfg_emits_void_helper_without_duplicate_function_type) {
             static_cast<std::size_t>(header >> 16U);
         RIFT_CHECK(word_count > 0U);
         RIFT_CHECK(word_count <= emitted.words.size() - offset);
-        if ((header & 0xffffU) ==
-            static_cast<std::uint32_t>(SpvOpTypeFunction)) {
+        // SPIR-V core opcode 33 is OpTypeFunction. Keep this test
+        // independent of the optional generated SPIR-V enum headers.
+        constexpr std::uint32_t kOpTypeFunction = 33U;
+        if ((header & 0xffffU) == kOpTypeFunction) {
             ++function_type_count;
         }
         offset += word_count;
