@@ -58,6 +58,7 @@ struct ExecutableRepresentationRecord final {
     std::uint64_t data_size{0U};
     bool is_text{false};
     bool data_retrieved{false};
+    bool capture_truncated{false};
     bool data_exported{false};
     bool data_export_truncated{false};
     std::uint64_t data_exported_bytes{0U};
@@ -1085,6 +1086,8 @@ void collect_pipeline_executable_diagnostics(
                 s.executable_representations_result == VK_INCOMPLETE) {
                 std::vector<std::vector<std::uint8_t>> representation_data(
                     representation_count);
+                std::vector<std::uint8_t> capture_skipped(
+                    representation_count, 0U);
                 for (std::uint32_t i = 0U; i < representation_count; ++i) {
                     const std::uint64_t required_size =
                         representations[i].dataSize;
@@ -1101,6 +1104,7 @@ void collect_pipeline_executable_diagnostics(
                         representations[i].dataSize = required_size;
                         representation_capture_bytes += capture_size;
                     } else {
+                        capture_skipped[i] = required_size > 0U ? 1U : 0U;
                         representations[i].pData = nullptr;
                     }
                 }
@@ -1122,6 +1126,7 @@ void collect_pipeline_executable_diagnostics(
                         item.is_text = representations[i].isText == VK_TRUE;
                         item.data_size = representations[i].dataSize;
                         item.data_retrieved = !representation_data[i].empty();
+                        item.capture_truncated = capture_skipped[i] != 0U;
                         const std::size_t available = std::min(
                             static_cast<std::size_t>(item.data_size),
                             representation_data[i].size());
@@ -2601,6 +2606,7 @@ std::string make_report(const State& s) {
               << "\",\"is_text\":" << b(representation.is_text)
               << ",\"data_size_bytes\":" << representation.data_size
               << ",\"data_retrieved\":" << b(representation.data_retrieved)
+              << ",\"capture_truncated\":" << b(representation.capture_truncated)
               << ",\"data_exported\":" << b(representation.data_exported)
               << ",\"data_exported_bytes\":"
               << representation.data_exported_bytes
