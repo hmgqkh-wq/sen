@@ -16,6 +16,7 @@
 #include <vector>
 
 #include <spirv-tools/libspirv.hpp>
+#include <spirv/unified1/spirv.h>
 
 namespace {
 
