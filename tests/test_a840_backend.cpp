@@ -1,6 +1,7 @@
 #include "test_support.hpp"
 
 #include "rift/backend/a840_scalar_backend.hpp"
+#include "rift/ir/passes.hpp"
 
 #include <cstdint>
 #include <limits>
