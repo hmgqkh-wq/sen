@@ -453,3 +453,31 @@ RIFT_TEST(test_gpu_timestamp_summary_rejects_empty_samples) {
     RIFT_CHECK(empty.median_ns == 0U);
     RIFT_CHECK(empty.max_ns == 0U);
 }
+
+RIFT_TEST(test_gpu_timestamp_summary_flags_isolated_latency_spike) {
+    const auto summary = rift::platform::summarize_gpu_timestamps(
+        std::vector<std::uint64_t>{
+            14427U, 14427U, 14479U, 14531U, 14583U,
+            14635U, 14635U, 14687U, 14739U, 26249U});
+    RIFT_CHECK(summary.valid);
+    RIFT_CHECK(summary.sample_count == 10U);
+    RIFT_CHECK(summary.median_ns == 14609U);
+    RIFT_CHECK(summary.median_absolute_deviation_ns == 104U);
+    RIFT_CHECK(summary.suspicious_outlier_count == 1U);
+    RIFT_CHECK(summary.robust_outlier_threshold_ns > 900U);
+    RIFT_CHECK(rift::platform::is_suspicious_timestamp_outlier(
+        26249U, summary));
+    RIFT_CHECK(!rift::platform::is_suspicious_timestamp_outlier(
+        14739U, summary));
+}
+
+RIFT_TEST(test_gpu_timestamp_summary_does_not_flag_stable_scalar_samples) {
+    const auto summary = rift::platform::summarize_gpu_timestamps(
+        std::vector<std::uint64_t>{
+            18124U, 18020U, 18124U, 18124U, 18124U,
+            18177U, 18124U, 18124U, 18281U, 18385U});
+    RIFT_CHECK(summary.valid);
+    RIFT_CHECK(summary.median_ns == 18124U);
+    RIFT_CHECK(summary.suspicious_outlier_count == 0U);
+    RIFT_CHECK(summary.coefficient_of_variation_basis_points < 100U);
+}

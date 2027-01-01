@@ -39,6 +39,11 @@ RIFT_TEST(test_host_probe_does_not_claim_android_access) {
                rift::platform::KgslProbeStatus::unsupported_platform);
     RIFT_CHECK(!result.node_opened);
     RIFT_CHECK(!result.device_info_valid);
+    RIFT_CHECK(!result.ucode_version_valid);
+    RIFT_CHECK(!result.gpmu_version_valid);
+    RIFT_CHECK(!result.uche_gmem_vaddr_valid);
+    RIFT_CHECK(!result.highest_bank_bit_valid);
+    RIFT_CHECK(!result.device_bitness_valid);
     RIFT_CHECK(!result.context_create_attempted);
     RIFT_CHECK(!result.context_created);
     RIFT_CHECK(!result.gpu_memory_allocation_attempted);

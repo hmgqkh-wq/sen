@@ -44,7 +44,7 @@ IR از نوع SSA با نوع‌های u32، bool و f32 است. عملیات �
 فقط binary32 scalar وارد IR می‌شود و بیت‌های مقدار بدون reinterpretation عددی در Immediate ذخیره می‌شوند. `OpFAdd`، `OpFSub`، `OpFMul` و `OpFNegate` به opcodeهای مستقل نگاشت می‌شوند. تا زمان مدل‌کردن Float Controls، denormal، NaN، rounding و precision decorations، هیچ تبدیل جبری روی این دستورها مجاز نیست.
 
 ## مسیر سخت‌افزار
-KGSL یک Backend هدف است، نه فرض قطعی. Probe v3 بازکردن node، query مشخصات، ساخت/حذف یک context خالی Vulkan با flagهای PREAMBLE و NO_GMEM_ALLOC و تخصیص/آزادسازی buffer ۴ KiB را می‌سنجد. هیچ mmap، write، submission یا Vulkan Instance/Device انجام نمی‌شود. نتیجهٔ هر مرحله مستقل ثبت می‌شود و موفقیت این مراحل به معنی پشتیبانی از command submission یا اجرای workload نیست. هر مرحلهٔ بعدی نیازمند تأیید جداگانهٔ UAPI، SELinux و permissionهای همان firmware است.
+KGSL یک Backend هدف است، نه فرض قطعی. پروب فعلی علاوه بر خواندن propertyها، مسیر direct KGSL را جداگانه آزمایش می‌کند: تخصیص و mmap با GPUMEM_ALLOC_ID، بررسی آدرس با GPUMEM_GET_INFO، cache clean/invalidate، ساخت context نوع Vulkan، سپس در صورت تطبیق chip_id با Adreno 840 ساخت stream هفت‌dword شامل CP_NOP، CP_MEM_WRITE و CP_WAIT_MEM_WRITES. فرمان نوشتن فقط به بافر متعلق به خود پروب اشاره می‌کند؛ پس از submit، انتظار timestamp، invalidate و مقایسهٔ مقدار readback انجام می‌شود. تعداد descriptorهای هر submission نیز با سقف KGSL_MAX_NUMIBS=2000 در کرنل OnePlus کنترل می‌شود؛ در مسیر modern، descriptorهای IB و memory-list هر دو در numcmds جمع می‌شوند. این یک smoke test برای command processor و مسیر GPU-memory write/readback است، نه اجرای Shader، Draw، Dispatch یا workload بازی. Validator اختصاصی پروب فقط توالی سه‌packet CP_NOP، CP_MEM_WRITE و CP_WAIT_MEM_WRITES را می‌پذیرد و بررسی می‌کند نوشتن ۳۲بیتی کاملاً در محدودهٔ بافر متعلق به RIFT باشد. پروب v12 روی OnePlus 15 / Adreno 840 اجرا شده و تطبیق sentinel پس از تکمیل timestamp، اجرای واقعی CP_MEM_WRITE را تأیید می‌کند؛ جزئیات در `docs/A840-DEVICE-VALIDATION-FA.md` است. این آزمون همچنان فقط command processor و GPU-memory readback را اثبات می‌کند، نه native shader execution یا Dispatch. قرارداد cache صریح است: submit هیچ cache-clean خودکاری روی memory list انجام نمی‌دهد؛ caller باید بازه‌های نوشته‌شده توسط CPU را پیش از ارسال sync_to_gpu کند و پس از انتظار timestamp، بازه‌های خروجی GPU را با sync_from_gpu برای CPU قابل مشاهده کند. قرارداد OnePlus KGSL یک نکتهٔ مهم دارد: EPROTO پس از تخصیص timestamp و قرارگرفتن draw object در صف به‌عنوان وضعیت پذیرفته‌شده اما context-faulted برمی‌گردد؛ Runtime منابع را نگه می‌دارد، timestamp را منتظر می‌ماند و این وضعیت را جداگانه در گزارش ثبت می‌کند. در این حالت KGSL مالک draw object و timestamp است، اما ممکن است ringbuffer work را به‌دلیل fault قبلی اجرا نکند. بنابراین پذیرش در صف نرم‌افزاری و پایان wait timestamp به‌تنهایی اثبات اجرای سخت‌افزار نیست؛ فقط تطابق readback با sentinel اجرای CP_MEM_WRITE را ثابت می‌کند. پروب اکنون uname release/version/machine کرنل جاری را نیز گزارش می‌کند تا شاخهٔ منبع قابل انطباق باشد. مسیر KGSL نیز Vulkan Instance/Device مستقل نمی‌سازد. هر ادعای اجرای سخت‌افزاری به گزارش همان نسخه روی دستگاه نیاز دارد.
 
 ## حافظه Tile/HPM
 قابل تخصیص بودن حافظهٔ داخلی باید از خود Runtime/Driver کشف شود. ظرفیت، alignment، extension و محدودهٔ اعتبار داده به‌صورت ثابت فرض نمی‌شود.
@@ -101,3 +101,29 @@ A graph node defaults to `conservative_order`. Unless the frontend explicitly ma
 The Android product target is a loader-consumable Vulkan ICD shared library, packaged as a flat AdrenoTools ZIP containing libvulkan_rift.so, its matching libc++_shared.so dependency and meta.json. The initial proxy dynamically loads Qualcomm's existing Adreno vendor ICD from the Android vendor linker namespace, negotiates the downstream loader/ICD interface, forwards instance/device entry points, and tracks Vulkan command-buffer lifetime. Its first conservative optimization omits only a consecutive duplicate vkCmdBindPipeline with the same bind point and pipeline in one tracked command buffer. State is invalidated on command-buffer begin/reset/free, command-pool reset/destroy, secondary-command execution and pipeline destruction.
 
 This proxy does not contain a native Adreno instruction backend and does not replace Qualcomm's shader compiler. Its product value is a host-consumable RIFT dispatch/interception point that can grow into verified compiler/runtime optimizations while preserving the system driver's hardware interface. The Qualcomm vendor library path and successful forwarding must be verified on the target device; APK/CI success is not proof of a working ICD.
+
+
+## گردآوری آفلاین مرجع Shader — بدون وابستگی Runtime
+
+در نسخه‌های تشخیصی، اگر درایور دستگاه `VK_KHR_pipeline_executable_properties`
+را پشتیبانی کند، RIFT می‌تواند نام executable، آمار و internal representation
+را از یک pipeline تشخیصی جداگانه بخواند. این pipeline نه Submit می‌شود و نه
+برای زمان‌سنجی استفاده می‌شود. payloadهای دریافت‌شده در JSON با سقف مشخص و
+به‌صورت Base64 ذخیره می‌شوند؛ ابزار
+`tools/extract_pipeline_representations.py` علاوه بر payloadهای vendor،
+ماژول SPIR-V دقیق RIFT را نیز کنار آن‌ها استخراج می‌کند و SHA-256 و مسیر JSON
+را در manifest ثبت می‌کند. این اتصال منبع/خروجی برای آزمایش‌های تفاضلی لازم است.
+
+این خروجی‌ها فقط **vendor-provided reference data** هستند. اسم representation،
+نوع متنی/باینری و حتی نام‌هایی مانند assembly به‌تنهایی ثابت نمی‌کنند که
+payload، ISA ماشین Adreno 840 است. تحلیل باید ابتدا format، مرزبندی instruction،
+relocation، metadata و ارتباط با SPIR-V کنترل‌شده را اثبات کند. ابزار استخراج
+عمداً همهٔ payloadها را opaque نگه می‌دارد و هیچ داده‌ای را به‌عنوان ISA
+طبقه‌بندی نمی‌کند.
+
+هدف این مسیر ساخت یک corpus تفاضلی از Shaderهای کوچک و کنترل‌شده است؛ هر
+نمونه فقط یک قابلیت را تغییر می‌دهد تا اثر آن بر representation قابل مقایسه
+باشد. این کار یک ابزار تحقیق آفلاین است و هیچ کتابخانه، compiler یا اجرای
+Vulkan Qualcomm را به Runtime نهایی RIFT اضافه نمی‌کند. Backend نهایی باید
+از IR خود RIFT، کد ماشین سازگار با A840 تولید کند و بدون کامپایلر
+userspace Qualcomm اجرا شود.

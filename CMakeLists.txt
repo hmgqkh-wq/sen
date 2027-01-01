@@ -37,7 +37,13 @@ add_library(rift_core STATIC
  src/ir/passes.cpp
  src/ir/cfg.cpp
  src/ir/cfg_passes.cpp
+ src/ir/uniformity.cpp
  src/platform/kgsl_probe.cpp
+ src/platform/kgsl_memory.cpp
+ src/platform/kgsl_context.cpp
+ src/platform/adreno_pm4.cpp
+ src/platform/adreno_profile.cpp
+ src/backend/a840_scalar_backend.cpp
  src/runtime/execution_graph.cpp
 )
 add_library(RIFT::Core ALIAS rift_core)
@@ -53,7 +59,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
   -Wshadow -Wconversion -Wsign-conversion)
 endif()
 
-add_library(rift_spirv STATIC src/spirv/module.cpp src/spirv/lower.cpp src/spirv/lower_cfg.cpp src/spirv/emit_cfg.cpp src/spirv/compile_cfg.cpp)
+add_library(rift_spirv STATIC src/spirv/module.cpp src/spirv/lower.cpp src/spirv/lower_cfg.cpp src/spirv/emit_cfg.cpp src/spirv/compile_cfg.cpp src/spirv/memory_dependencies.cpp src/spirv/a840_candidate.cpp)
 add_library(RIFT::Spirv ALIAS rift_spirv)
 target_include_directories(rift_spirv PUBLIC
  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
@@ -81,19 +87,27 @@ if(RIFT_BUILD_TESTS AND NOT ANDROID)
  add_executable(rift-tests
   tests/main.cpp
   tests/test_ir_cfg.cpp
+  tests/test_uniformity.cpp
   tests/test_execution_graph.cpp
   tests/test_ir.cpp
   tests/test_optimizer.cpp
   tests/test_ir_typed.cpp
   tests/test_ring_buffer.cpp
   tests/test_kgsl_probe.cpp
+  tests/test_kgsl_memory.cpp
+  tests/test_kgsl_context.cpp
+  tests/test_adreno_pm4.cpp
+  tests/test_adreno_profile.cpp
+  tests/test_a840_backend.cpp
   tests/test_spirv.cpp
   tests/test_vulkan_probe_shader.cpp
   tests/test_spirv_lower.cpp
   tests/test_spirv_cfg.cpp
+  tests/test_spirv_memory_dependencies.cpp
+  tests/test_a840_spirv_candidate.cpp
  )
  target_link_libraries(rift-tests PRIVATE RIFT::Core RIFT::Spirv Threads::Threads)
- target_include_directories(rift-tests PRIVATE tests)
+ target_include_directories(rift-tests PRIVATE tests "${spirv_headers_SOURCE_DIR}/include")
  target_compile_features(rift-tests PRIVATE cxx_std_20)
  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
   target_compile_options(rift-tests PRIVATE -Wall -Wextra -Wpedantic -Werror
@@ -109,12 +123,13 @@ if(RIFT_BUILD_FUZZERS AND NOT ANDROID)
 
  # Keep the production RIFT::Core uninstrumented. Build a dedicated copy of
  # the in-tree IR/CFG implementation so libFuzzer can guide mutations through
- # verify_cfg and CFG DCE as well as through the SPIR-V adapter.
+ # verify_cfg, CFG DCE and uniformity analysis as well as through the SPIR-V adapter.
  add_library(rift_core_fuzz STATIC
   src/ir/ir.cpp
   src/ir/passes.cpp
   src/ir/cfg.cpp
   src/ir/cfg_passes.cpp
+  src/ir/uniformity.cpp
  )
  target_include_directories(rift_core_fuzz PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
@@ -135,6 +150,7 @@ if(RIFT_BUILD_FUZZERS AND NOT ANDROID)
   src/spirv/lower_cfg.cpp
   src/spirv/emit_cfg.cpp
   src/spirv/compile_cfg.cpp
+  src/spirv/memory_dependencies.cpp
  )
  target_include_directories(rift_spirv_fuzz PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)

@@ -81,6 +81,17 @@ KgslProbeResult probe_kgsl_device(const std::string_view path) {
         std::uint32_t device_minor;
     };
 
+    struct KgslUcodeVersionAbi final {
+        std::uint32_t pfp;
+        std::uint32_t pm4;
+    };
+
+    struct KgslGpmuVersionAbi final {
+        std::uint32_t major;
+        std::uint32_t minor;
+        std::uint32_t features;
+    };
+
     struct KgslDrawContextCreate final {
         std::uint32_t flags;
         std::uint32_t drawctxt_id;
@@ -113,6 +124,8 @@ KgslProbeResult probe_kgsl_device(const std::string_view path) {
     static_assert(offsetof(KgslDeviceInfoAbi, gpu_id) == 24U);
     static_assert(offsetof(KgslDeviceInfoAbi, gmem_sizebytes) == 32U);
     static_assert(sizeof(KgslVersionAbi) == 16U);
+    static_assert(sizeof(KgslUcodeVersionAbi) == 8U);
+    static_assert(sizeof(KgslGpmuVersionAbi) == 12U);
     static_assert(sizeof(KgslDrawContextCreate) == 8U);
     static_assert(sizeof(KgslDrawContextDestroy) == 4U);
     static_assert(sizeof(KgslGpuMemAllocId) == 48U);
@@ -122,6 +135,11 @@ KgslProbeResult probe_kgsl_device(const std::string_view path) {
 
     constexpr std::uint32_t kKgslPropertyDeviceInfo = 0x1U;
     constexpr std::uint32_t kKgslPropertyVersion = 0x8U;
+    constexpr std::uint32_t kKgslPropertyUcheGmemVaddr = 0x13U;
+    constexpr std::uint32_t kKgslPropertyUcodeVersion = 0x15U;
+    constexpr std::uint32_t kKgslPropertyGpmuVersion = 0x16U;
+    constexpr std::uint32_t kKgslPropertyHighestBankBit = 0x17U;
+    constexpr std::uint32_t kKgslPropertyDeviceBitness = 0x18U;
     constexpr std::uint32_t kKgslContextTypeVk = 5U;
     constexpr std::uint32_t kKgslContextTypeShift = 20U;
     constexpr std::uint32_t kKgslContextNoGmemAlloc = 0x00000002U;
@@ -186,6 +204,59 @@ KgslProbeResult probe_kgsl_device(const std::string_view path) {
             version.device_major,
             version.device_minor};
     }
+
+    const auto query_optional_property = [&descriptor](
+        const std::uint32_t type, void* value,
+        const std::size_t size_bytes) noexcept {
+        KgslDeviceGetProperty property{type, value, size_bytes};
+        if (::ioctl(descriptor, kKgslIoctlDeviceGetProperty, &property) == 0) {
+            return 0;
+        }
+        return errno;
+    };
+
+    // These read-only properties expose the command-processor firmware and
+    // memory-addressing configuration needed to select an Adreno backend.
+    result.uche_gmem_vaddr_query_attempted = true;
+    result.uche_gmem_vaddr_error = query_optional_property(
+        kKgslPropertyUcheGmemVaddr,
+        &result.uche_gmem_vaddr,
+        sizeof(result.uche_gmem_vaddr));
+    result.uche_gmem_vaddr_valid =
+        result.uche_gmem_vaddr_error == 0;
+
+    result.ucode_version_query_attempted = true;
+    KgslUcodeVersionAbi ucode{};
+    result.ucode_version_error = query_optional_property(
+        kKgslPropertyUcodeVersion, &ucode, sizeof(ucode));
+    result.ucode_version_valid = result.ucode_version_error == 0;
+    if (result.ucode_version_valid) {
+        result.ucode_version = {ucode.pfp, ucode.pm4};
+    }
+
+    result.gpmu_version_query_attempted = true;
+    KgslGpmuVersionAbi gpmu{};
+    result.gpmu_version_error = query_optional_property(
+        kKgslPropertyGpmuVersion, &gpmu, sizeof(gpmu));
+    result.gpmu_version_valid = result.gpmu_version_error == 0;
+    if (result.gpmu_version_valid) {
+        result.gpmu_version = {gpmu.major, gpmu.minor, gpmu.features};
+    }
+
+    result.highest_bank_bit_query_attempted = true;
+    result.highest_bank_bit_error = query_optional_property(
+        kKgslPropertyHighestBankBit,
+        &result.highest_bank_bit,
+        sizeof(result.highest_bank_bit));
+    result.highest_bank_bit_valid =
+        result.highest_bank_bit_error == 0;
+
+    result.device_bitness_query_attempted = true;
+    result.device_bitness_error = query_optional_property(
+        kKgslPropertyDeviceBitness,
+        &result.device_bitness,
+        sizeof(result.device_bitness));
+    result.device_bitness_valid = result.device_bitness_error == 0;
 
     // Create one empty KGSL context typed as Vulkan, then destroy it
     // immediately. No command buffer is submitted to this context.

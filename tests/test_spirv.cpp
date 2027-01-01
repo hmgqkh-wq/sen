@@ -1,7 +1,9 @@
 #include "test_support.hpp"
 #include "rift/spirv/module.hpp"
 #include <spirv-tools/libspirv.hpp>
+#include <spirv/unified1/spirv.h>
 #include <cstdint>
+#include <cstdio>
 #include <string_view>
 #include <vector>
 
@@ -72,6 +74,54 @@ OpMemberDecorate %push_block 0 Offset 0
 OpReturn
 OpFunctionEnd
 )";
+
+constexpr std::string_view kComputeShaderWithBuiltIns = R"(
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %main "main" %global_id %local_id %workgroup_id
+OpExecutionMode %main LocalSize 1 1 1
+OpDecorate %global_id BuiltIn GlobalInvocationId
+OpDecorate %local_id BuiltIn LocalInvocationId
+OpDecorate %workgroup_id BuiltIn WorkgroupId
+%void = OpTypeVoid
+%function = OpTypeFunction %void
+%u32 = OpTypeInt 32 0
+%v3u32 = OpTypeVector %u32 3
+%ptr_input_v3u32 = OpTypePointer Input %v3u32
+%global_id = OpVariable %ptr_input_v3u32 Input
+%local_id = OpVariable %ptr_input_v3u32 Input
+%workgroup_id = OpVariable %ptr_input_v3u32 Input
+%main = OpFunction %void None %function
+%label = OpLabel
+OpReturn
+OpFunctionEnd
+)";
+
+constexpr std::string_view kVertexShaderWithBuiltInBlock = R"(
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint Vertex %main "main" %per_vertex
+OpDecorate %per_vertex_struct Block
+OpMemberDecorate %per_vertex_struct 0 BuiltIn Position
+%void = OpTypeVoid
+%function = OpTypeFunction %void
+%float = OpTypeFloat 32
+%v4float = OpTypeVector %float 4
+%per_vertex_struct = OpTypeStruct %v4float
+%ptr_output_per_vertex = OpTypePointer Output %per_vertex_struct
+%per_vertex = OpVariable %ptr_output_per_vertex Output
+%main = OpFunction %void None %function
+%label = OpLabel
+OpReturn
+OpFunctionEnd
+)";
+
+void print_spirv_diagnostics(const rift::spirv::ModuleReport& report) {
+    for (const auto& diagnostic : report.diagnostics) {
+        std::fprintf(stderr, "SPIR-V diagnostic at %zu: %s\\n",
+                     diagnostic.source_offset, diagnostic.message.c_str());
+    }
+}
 
 constexpr std::string_view kMinimalComputeShader = R"(
 OpCapability Shader
@@ -194,6 +244,7 @@ RIFT_TEST(test_spirv_reflects_storage_buffer_binding_and_push_constants) {
     RIFT_CHECK(descriptor.readable);
     RIFT_CHECK(!descriptor.writable);
     RIFT_CHECK(report.push_constants.size() == 1U);
+    RIFT_CHECK(report.push_constants.front().base_pointer_subgroup_uniform);
 }
 
 RIFT_TEST(test_spirv_reflects_descriptor_array_shape_and_image_kind) {
@@ -212,4 +263,68 @@ RIFT_TEST(test_spirv_reflects_descriptor_array_shape_and_image_kind) {
     RIFT_CHECK(descriptor.array_rank == 1U);
     RIFT_CHECK(descriptor.descriptor_count == 3U);
     RIFT_CHECK(!descriptor.runtime_sized);
+}
+
+RIFT_TEST(test_spirv_reflects_compute_builtin_uniformity) {
+    spvtools::SpirvTools assembler(SPV_ENV_VULKAN_1_4);
+    std::vector<std::uint32_t> binary;
+    RIFT_CHECK(assembler.Assemble(
+        kComputeShaderWithBuiltIns.data(),
+        kComputeShaderWithBuiltIns.size(), &binary));
+    const auto report = rift::spirv::validate_module(binary);
+    if (!report.valid) print_spirv_diagnostics(report);
+    RIFT_CHECK(report.valid);
+    RIFT_CHECK(report.built_ins.size() == 3U);
+
+    std::size_t divergent_count = 0U;
+    std::size_t uniform_count = 0U;
+    bool saw_global_id = false;
+    bool saw_local_id = false;
+    bool saw_workgroup_id = false;
+    for (const auto& builtin : report.built_ins) {
+        if (builtin.uniformity ==
+            rift::spirv::BuiltInUniformity::subgroup_divergent) {
+            ++divergent_count;
+        }
+        if (builtin.uniformity ==
+            rift::spirv::BuiltInUniformity::subgroup_uniform) {
+            ++uniform_count;
+        }
+        if (builtin.builtin_raw == SpvBuiltInGlobalInvocationId) {
+            saw_global_id = true;
+            RIFT_CHECK(builtin.member_index == rift::spirv::kNoBuiltInMember);
+            RIFT_CHECK(builtin.uniformity ==
+                       rift::spirv::BuiltInUniformity::subgroup_divergent);
+        } else if (builtin.builtin_raw == SpvBuiltInLocalInvocationId) {
+            saw_local_id = true;
+            RIFT_CHECK(builtin.uniformity ==
+                       rift::spirv::BuiltInUniformity::subgroup_divergent);
+        } else if (builtin.builtin_raw == SpvBuiltInWorkgroupId) {
+            saw_workgroup_id = true;
+            RIFT_CHECK(builtin.uniformity ==
+                       rift::spirv::BuiltInUniformity::subgroup_uniform);
+        }
+    }
+    RIFT_CHECK(divergent_count == 2U);
+    RIFT_CHECK(uniform_count == 1U);
+    RIFT_CHECK(saw_global_id);
+    RIFT_CHECK(saw_local_id);
+    RIFT_CHECK(saw_workgroup_id);
+}
+
+RIFT_TEST(test_spirv_reflects_builtin_interface_block_member) {
+    spvtools::SpirvTools assembler(SPV_ENV_VULKAN_1_4);
+    std::vector<std::uint32_t> binary;
+    RIFT_CHECK(assembler.Assemble(
+        kVertexShaderWithBuiltInBlock.data(),
+        kVertexShaderWithBuiltInBlock.size(), &binary));
+    const auto report = rift::spirv::validate_module(binary);
+    if (!report.valid) print_spirv_diagnostics(report);
+    RIFT_CHECK(report.valid);
+    RIFT_CHECK(report.built_ins.size() == 1U);
+    const auto& builtin = report.built_ins.front();
+    RIFT_CHECK(builtin.builtin_raw == SpvBuiltInPosition);
+    RIFT_CHECK(builtin.member_index == 0U);
+    RIFT_CHECK(builtin.storage_class == SpvStorageClassOutput);
+    RIFT_CHECK(builtin.uniformity == rift::spirv::BuiltInUniformity::unknown);
 }

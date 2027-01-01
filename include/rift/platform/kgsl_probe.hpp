@@ -32,6 +32,17 @@ struct KgslDriverVersion final {
     std::uint32_t device_minor{0U};
 };
 
+struct KgslUcodeVersion final {
+    std::uint32_t pfp{0U};
+    std::uint32_t pm4{0U};
+};
+
+struct KgslGpmuVersion final {
+    std::uint32_t major{0U};
+    std::uint32_t minor{0U};
+    std::uint32_t features{0U};
+};
+
 struct KgslProbeResult final {
     KgslProbeStatus status{KgslProbeStatus::unsupported_platform};
     int system_error{0};
@@ -42,6 +53,31 @@ struct KgslProbeResult final {
     bool version_query_attempted{false};
     bool version_valid{false};
     KgslDriverVersion version{};
+
+    bool uche_gmem_vaddr_query_attempted{false};
+    bool uche_gmem_vaddr_valid{false};
+    std::uint64_t uche_gmem_vaddr{0U};
+    int uche_gmem_vaddr_error{0};
+
+    bool ucode_version_query_attempted{false};
+    bool ucode_version_valid{false};
+    KgslUcodeVersion ucode_version{};
+    int ucode_version_error{0};
+
+    bool gpmu_version_query_attempted{false};
+    bool gpmu_version_valid{false};
+    KgslGpmuVersion gpmu_version{};
+    int gpmu_version_error{0};
+
+    bool highest_bank_bit_query_attempted{false};
+    bool highest_bank_bit_valid{false};
+    std::uint32_t highest_bank_bit{0U};
+    int highest_bank_bit_error{0};
+
+    bool device_bitness_query_attempted{false};
+    bool device_bitness_valid{false};
+    std::uint32_t device_bitness{0U};
+    int device_bitness_error{0};
 
     bool context_create_attempted{false};
     bool context_created{false};

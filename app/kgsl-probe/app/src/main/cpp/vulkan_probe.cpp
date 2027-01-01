@@ -1,8 +1,10 @@
 #include <jni.h>
 #include <vulkan/vulkan.h>
+#include "pipeline_binary_compat.h"
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -35,7 +37,9 @@ constexpr std::uint32_t kMaxExecutableRecords = 32U;
 constexpr std::uint32_t kMaxExecutableStatistics = 64U;
 constexpr std::uint32_t kMaxExecutableRepresentations = 32U;
 constexpr std::size_t kMaxRepresentationCaptureBytes = 512U * 1024U;
+constexpr std::size_t kMaxRepresentationExportBytes = 256U * 1024U;
 constexpr std::size_t kMaxRepresentationPreviewBytes = 8192U;
+constexpr std::size_t kMaxPipelineBinaryCaptureBytes = 256U * 1024U;
 constexpr std::size_t kMaxAmdShaderInfoCaptureBytes = 512U * 1024U;
 constexpr std::size_t kMaxAmdShaderInfoTextPreviewBytes = 8192U;
 constexpr std::size_t kMaxAmdShaderInfoBinaryPreviewBytes = 128U;
@@ -57,6 +61,11 @@ struct ExecutableRepresentationRecord final {
     std::uint64_t data_size{0U};
     bool is_text{false};
     bool data_retrieved{false};
+    bool capture_truncated{false};
+    bool data_exported{false};
+    bool data_export_truncated{false};
+    std::uint64_t data_exported_bytes{0U};
+    std::string data_base64{};
     bool preview_truncated{false};
 };
 struct ExecutableRecord final {
@@ -66,6 +75,15 @@ struct ExecutableRecord final {
     std::uint32_t subgroup_size{0U};
     std::vector<ExecutableStatisticRecord> statistics{};
     std::vector<ExecutableRepresentationRecord> representations{};
+};
+
+struct PipelineBinaryRecord final {
+    std::string key_hex{};
+    std::size_t reported_size{0U};
+    VkResult size_result{VK_NOT_READY};
+    VkResult data_result{VK_NOT_READY};
+    bool truncated{false};
+    std::vector<std::uint8_t> data{};
 };
 
 struct SubgroupSweepRecord final {
@@ -105,6 +123,38 @@ std::string json_escape(const std::string& value) {
     return escaped.str();
 }
 
+std::string base64_encode(
+    const std::uint8_t* data,
+    const std::size_t size) {
+    constexpr char alphabet[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    if (data == nullptr || size == 0U) return {};
+
+    const std::size_t full_groups = size / 3U;
+    const std::size_t remaining = size % 3U;
+    std::string encoded;
+    encoded.reserve(full_groups * 4U + (remaining == 0U ? 0U : 4U));
+
+    for (std::size_t offset = 0U; offset < size; offset += 3U) {
+        const std::uint32_t first = static_cast<std::uint32_t>(data[offset]);
+        const bool has_second = offset + 1U < size;
+        const bool has_third = offset + 2U < size;
+        const std::uint32_t second = has_second
+            ? static_cast<std::uint32_t>(data[offset + 1U]) : 0U;
+        const std::uint32_t third = has_third
+            ? static_cast<std::uint32_t>(data[offset + 2U]) : 0U;
+        const std::uint32_t word =
+            (first << 16U) | (second << 8U) | third;
+
+        encoded.push_back(alphabet[(word >> 18U) & 0x3FU]);
+        encoded.push_back(alphabet[(word >> 12U) & 0x3FU]);
+        encoded.push_back(
+            has_second ? alphabet[(word >> 6U) & 0x3FU] : '=');
+        encoded.push_back(has_third ? alphabet[word & 0x3FU] : '=');
+    }
+    return encoded;
+}
+
 std::string statistic_value_string(
     const VkPipelineExecutableStatisticKHR& statistic) {
     std::ostringstream value;
@@ -140,6 +190,7 @@ struct State final {
     VkPipelineLayout pipeline_layout{VK_NULL_HANDLE};
     VkPipeline pipeline{VK_NULL_HANDLE};
     VkPipeline executable_capture_pipeline{VK_NULL_HANDLE};
+    VkPipeline pipeline_binary_capture_pipeline{VK_NULL_HANDLE};
     VkCommandPool command_pool{VK_NULL_HANDLE};
     VkCommandBuffer command_buffer{VK_NULL_HANDLE};
     VkFence fence{VK_NULL_HANDLE};
@@ -148,6 +199,8 @@ struct State final {
     VkPhysicalDeviceSubgroupProperties subgroup_properties{};
     VkPhysicalDeviceSubgroupSizeControlProperties subgroup_size_control_properties{};
     VkPhysicalDeviceShaderIntegerDotProductProperties integer_dot_product_properties{};
+    std::vector<VkPipelineBinaryKHR> pipeline_binaries{};
+    std::vector<PipelineBinaryRecord> pipeline_binary_records{};
     std::vector<std::uint32_t> shader_words{};
     std::string entry_point_name{"main"};
     std::uint32_t expected_value{rift::platform::kVulkanProbeExpectedValue};
@@ -197,6 +250,12 @@ struct State final {
     VkResult executable_properties_result{VK_NOT_READY};
     VkResult executable_statistics_result{VK_NOT_READY};
     VkResult executable_representations_result{VK_NOT_READY};
+    VkResult pipeline_binary_capture_pipeline_result{VK_NOT_READY};
+    VkResult pipeline_binary_key_result{VK_NOT_READY};
+    VkResult pipeline_binary_count_result{VK_NOT_READY};
+    VkResult pipeline_binary_create_result{VK_NOT_READY};
+    VkResult pipeline_binary_size_result{VK_NOT_READY};
+    VkResult pipeline_binary_data_result{VK_NOT_READY};
     VkResult amd_shader_info_statistics_result{VK_NOT_READY};
     VkResult amd_shader_info_binary_size_result{VK_NOT_READY};
     VkResult amd_shader_info_binary_result{VK_NOT_READY};
@@ -219,6 +278,10 @@ struct State final {
     PFN_vkGetPipelineExecutableStatisticsKHR get_executable_statistics{};
     PFN_vkGetPipelineExecutableInternalRepresentationsKHR
         get_executable_representations{};
+    PFN_vkGetPipelineKeyKHR get_pipeline_key{};
+    PFN_vkCreatePipelineBinariesKHR create_pipeline_binaries{};
+    PFN_vkGetPipelineBinaryDataKHR get_pipeline_binary_data{};
+    PFN_vkDestroyPipelineBinaryKHR destroy_pipeline_binary{};
 #if defined(VK_AMD_shader_info)
     PFN_vkGetShaderInfoAMD get_shader_info_amd{};
 #endif
@@ -252,9 +315,16 @@ struct State final {
     std::uint32_t amd_physical_sgprs{0U};
     std::uint32_t amd_available_vgprs{0U};
     std::uint32_t amd_available_sgprs{0U};
+    std::uint64_t executable_payload_exported_bytes{0U};
+    std::uint32_t executable_payload_exported_count{0U};
     std::uint32_t amd_workgroup_size[3]{0U, 0U, 0U};
     std::string amd_shader_binary_preview_hex{};
     std::string amd_shader_disassembly_preview{};
+    std::string pipeline_binary_key_hex{};
+    std::string pipeline_binary_data_key_hex{};
+    std::size_t pipeline_binary_reported_size{0U};
+    std::size_t pipeline_binary_exported_bytes{0U};
+    std::uint32_t pipeline_binary_reported_count{0U};
 
     bool compiler_requested{false};
     bool compiler_input_from_buffer{false};
@@ -289,6 +359,26 @@ struct State final {
     bool executable_functions_loaded{false};
     bool executable_capture_pipeline_created{false};
     bool executable_properties_available{false};
+    bool pipeline_binary_extension_supported{false};
+    bool extended_flags_extension_supported{false};
+    bool extended_flags_feature_supported{false};
+    bool extended_flags_extension_enabled{false};
+    bool maintenance5_extension_supported{false};
+    bool maintenance5_feature_supported{false};
+    bool pipeline_binary_dependency_satisfied{false};
+    bool pipeline_binary_feature_supported{false};
+    bool pipeline_binary_extension_enabled{false};
+    bool pipeline_binary_functions_loaded{false};
+    bool pipeline_binary_capture_pipeline_created{false};
+    bool pipeline_binary_capture_attempted{false};
+    bool pipeline_binary_created{false};
+    bool pipeline_binary_data_captured{false};
+    bool pipeline_binary_payload_truncated{false};
+    bool pipeline_binary_properties_internal_cache{false};
+    bool pipeline_binary_properties_internal_cache_control{false};
+    bool pipeline_binary_properties_prefers_internal_cache{false};
+    bool pipeline_binary_properties_precompiled_internal_cache{false};
+    bool pipeline_binary_properties_compressed_data{false};
     bool amd_shader_info_supported{false};
     bool amd_shader_info_enabled{false};
     bool amd_shader_info_function_loaded{false};
@@ -786,6 +876,18 @@ void discover_pipeline_executable_support(State& s) {
                 VK_KHR_SHADER_INTEGER_DOT_PRODUCT_EXTENSION_NAME) == 0) {
             s.integer_dot_product_extension_supported = true;
         }
+        if (std::strcmp(extension.extensionName,
+                VK_KHR_PIPELINE_BINARY_EXTENSION_NAME) == 0) {
+            s.pipeline_binary_extension_supported = true;
+        }
+        if (std::strcmp(extension.extensionName,
+                VK_KHR_EXTENDED_FLAGS_EXTENSION_NAME) == 0) {
+            s.extended_flags_extension_supported = true;
+        }
+        if (std::strcmp(extension.extensionName,
+                "VK_KHR_maintenance5") == 0) {
+            s.maintenance5_extension_supported = true;
+        }
 #if defined(VK_AMD_shader_info)
         if (std::strcmp(extension.extensionName,
                 VK_AMD_SHADER_INFO_EXTENSION_NAME) == 0) {
@@ -795,6 +897,10 @@ void discover_pipeline_executable_support(State& s) {
     }
 
     const std::uint32_t api_version = s.properties.apiVersion;
+    const bool physical_core_14_or_newer =
+        VK_VERSION_MAJOR(api_version) > 1U ||
+        (VK_VERSION_MAJOR(api_version) == 1U &&
+         VK_VERSION_MINOR(api_version) >= 4U);
     const bool physical_core_13_or_newer =
         VK_VERSION_MAJOR(api_version) > 1U ||
         (VK_VERSION_MAJOR(api_version) == 1U &&
@@ -814,7 +920,16 @@ void discover_pipeline_executable_support(State& s) {
     // this physical device. The original subgroup properties are always core.
     s.subgroup_properties.sType =
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
+    VkPhysicalDevicePipelineBinaryPropertiesKHR pipeline_binary_properties{};
+    if (s.pipeline_binary_extension_supported) {
+        pipeline_binary_properties.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_BINARY_PROPERTIES_KHR;
+    }
     void* property_chain = &s.subgroup_properties;
+    if (s.pipeline_binary_extension_supported) {
+        pipeline_binary_properties.pNext = property_chain;
+        property_chain = &pipeline_binary_properties;
+    }
     if (s.integer_dot_product_query_available) {
         s.integer_dot_product_properties = {};
         s.integer_dot_product_properties.sType =
@@ -844,8 +959,37 @@ void discover_pipeline_executable_support(State& s) {
     VkPhysicalDeviceShaderIntegerDotProductFeatures dot_product_feature{};
     dot_product_feature.sType =
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_INTEGER_DOT_PRODUCT_FEATURES;
+    VkPhysicalDevicePipelineBinaryFeaturesKHR pipeline_binary_feature{};
+    if (s.pipeline_binary_extension_supported) {
+        pipeline_binary_feature.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_BINARY_FEATURES_KHR;
+    }
+    VkPhysicalDeviceMaintenance5FeaturesKHR maintenance5_feature{};
+    const bool maintenance5_query_available =
+        physical_core_14_or_newer || s.maintenance5_extension_supported;
+    if (maintenance5_query_available) {
+        maintenance5_feature.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR;
+    }
+    VkPhysicalDeviceExtendedFlagsFeaturesKHR extended_flags_feature{};
+    if (s.extended_flags_extension_supported) {
+        extended_flags_feature.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_FLAGS_FEATURES_KHR;
+    }
 
     void* feature_chain = nullptr;
+    if (maintenance5_query_available) {
+        maintenance5_feature.pNext = feature_chain;
+        feature_chain = &maintenance5_feature;
+    }
+    if (s.extended_flags_extension_supported) {
+        extended_flags_feature.pNext = feature_chain;
+        feature_chain = &extended_flags_feature;
+    }
+    if (s.pipeline_binary_extension_supported) {
+        pipeline_binary_feature.pNext = feature_chain;
+        feature_chain = &pipeline_binary_feature;
+    }
     if (s.executable_extension_supported) {
         executable_feature.pNext = feature_chain;
         feature_chain = &executable_feature;
@@ -877,6 +1021,32 @@ void discover_pipeline_executable_support(State& s) {
     s.executable_feature_supported =
         s.executable_extension_supported &&
         executable_feature.pipelineExecutableInfo == VK_TRUE;
+    s.maintenance5_feature_supported =
+        maintenance5_query_available &&
+        maintenance5_feature.maintenance5 == VK_TRUE;
+    s.extended_flags_feature_supported =
+        s.extended_flags_extension_supported &&
+        extended_flags_feature.extendedFlags == VK_TRUE;
+    s.pipeline_binary_feature_supported =
+        s.pipeline_binary_extension_supported &&
+        pipeline_binary_feature.pipelineBinaries == VK_TRUE;
+    s.pipeline_binary_dependency_satisfied =
+        physical_core_14_or_newer &&
+        s.pipeline_binary_extension_supported &&
+        s.pipeline_binary_feature_supported &&
+        s.extended_flags_extension_supported &&
+        s.extended_flags_feature_supported &&
+        s.maintenance5_feature_supported;
+    s.pipeline_binary_properties_internal_cache =
+        pipeline_binary_properties.pipelineBinaryInternalCache == VK_TRUE;
+    s.pipeline_binary_properties_internal_cache_control =
+        pipeline_binary_properties.pipelineBinaryInternalCacheControl == VK_TRUE;
+    s.pipeline_binary_properties_prefers_internal_cache =
+        pipeline_binary_properties.pipelineBinaryPrefersInternalCache == VK_TRUE;
+    s.pipeline_binary_properties_precompiled_internal_cache =
+        pipeline_binary_properties.pipelineBinaryPrecompiledInternalCache == VK_TRUE;
+    s.pipeline_binary_properties_compressed_data =
+        pipeline_binary_properties.pipelineBinaryCompressedData == VK_TRUE;
 
     s.subgroup_sweep_records.clear();
     const bool required_compute_size_supported =
@@ -913,6 +1083,25 @@ void discover_pipeline_executable_support(State& s) {
 
 void load_pipeline_executable_functions(State& s) {
     if (s.device == VK_NULL_HANDLE) return;
+    if (s.pipeline_binary_extension_enabled) {
+        s.get_pipeline_key =
+            reinterpret_cast<PFN_vkGetPipelineKeyKHR>(
+                vkGetDeviceProcAddr(s.device, "vkGetPipelineKeyKHR"));
+        s.create_pipeline_binaries =
+            reinterpret_cast<PFN_vkCreatePipelineBinariesKHR>(
+                vkGetDeviceProcAddr(s.device, "vkCreatePipelineBinariesKHR"));
+        s.get_pipeline_binary_data =
+            reinterpret_cast<PFN_vkGetPipelineBinaryDataKHR>(
+                vkGetDeviceProcAddr(s.device, "vkGetPipelineBinaryDataKHR"));
+        s.destroy_pipeline_binary =
+            reinterpret_cast<PFN_vkDestroyPipelineBinaryKHR>(
+                vkGetDeviceProcAddr(s.device, "vkDestroyPipelineBinaryKHR"));
+        s.pipeline_binary_functions_loaded =
+            s.get_pipeline_key != nullptr &&
+            s.create_pipeline_binaries != nullptr &&
+            s.get_pipeline_binary_data != nullptr &&
+            s.destroy_pipeline_binary != nullptr;
+    }
     if (s.executable_extension_enabled) {
         s.get_executable_properties =
             reinterpret_cast<PFN_vkGetPipelineExecutablePropertiesKHR>(
@@ -945,6 +1134,7 @@ void collect_pipeline_executable_diagnostics(
     if (!s.executable_functions_loaded || s.device == VK_NULL_HANDLE) return;
 
     VkComputePipelineCreateInfo capture_info = base_pipeline_info;
+    capture_info.pNext = nullptr;
     capture_info.flags |=
         VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR |
         VK_PIPELINE_CREATE_CAPTURE_INTERNAL_REPRESENTATIONS_BIT_KHR;
@@ -977,6 +1167,10 @@ void collect_pipeline_executable_diagnostics(
 
     s.executable_records.clear();
     s.executable_records.reserve(executable_count);
+    s.executable_payload_exported_bytes = 0U;
+    s.executable_payload_exported_count = 0U;
+    std::size_t representation_capture_bytes = 0U;
+    std::size_t representation_export_bytes = 0U;
     s.executable_properties_available = true;
     for (std::uint32_t executable_index = 0U;
          executable_index < executable_count; ++executable_index) {
@@ -1042,17 +1236,25 @@ void collect_pipeline_executable_diagnostics(
                 s.executable_representations_result == VK_INCOMPLETE) {
                 std::vector<std::vector<std::uint8_t>> representation_data(
                     representation_count);
+                std::vector<std::uint8_t> capture_skipped(
+                    representation_count, 0U);
                 for (std::uint32_t i = 0U; i < representation_count; ++i) {
                     const std::uint64_t required_size =
                         representations[i].dataSize;
+                    const std::size_t remaining_capture_bytes =
+                        kMaxRepresentationCaptureBytes - representation_capture_bytes;
                     if (required_size > 0U &&
-                        required_size <= kMaxRepresentationCaptureBytes) {
-                        representation_data[i].resize(
-                            static_cast<std::size_t>(required_size));
+                        required_size <=
+                            static_cast<std::uint64_t>(remaining_capture_bytes)) {
+                        const std::size_t capture_size =
+                            static_cast<std::size_t>(required_size);
+                        representation_data[i].resize(capture_size);
                         representations[i].pData =
                             representation_data[i].data();
                         representations[i].dataSize = required_size;
+                        representation_capture_bytes += capture_size;
                     } else {
+                        capture_skipped[i] = required_size > 0U ? 1U : 0U;
                         representations[i].pData = nullptr;
                     }
                 }
@@ -1074,10 +1276,30 @@ void collect_pipeline_executable_diagnostics(
                         item.is_text = representations[i].isText == VK_TRUE;
                         item.data_size = representations[i].dataSize;
                         item.data_retrieved = !representation_data[i].empty();
+                        item.capture_truncated = capture_skipped[i] != 0U;
+                        const std::size_t available = std::min(
+                            static_cast<std::size_t>(item.data_size),
+                            representation_data[i].size());
+                        if (item.data_retrieved && available > 0U) {
+                            const std::size_t remaining_export_bytes =
+                                kMaxRepresentationExportBytes - representation_export_bytes;
+                            const std::size_t export_size =
+                                std::min(available, remaining_export_bytes);
+                            if (export_size > 0U) {
+                                item.data_base64 = base64_encode(
+                                    representation_data[i].data(), export_size);
+                                item.data_exported = !item.data_base64.empty();
+                                item.data_exported_bytes = export_size;
+                                representation_export_bytes += export_size;
+                                s.executable_payload_exported_bytes +=
+                                    static_cast<std::uint64_t>(export_size);
+                                if (item.data_exported) {
+                                    ++s.executable_payload_exported_count;
+                                }
+                            }
+                            item.data_export_truncated = export_size < available;
+                        }
                         if (item.is_text && item.data_retrieved) {
-                            const std::size_t available = std::min(
-                                static_cast<std::size_t>(item.data_size),
-                                representation_data[i].size());
                             const std::size_t preview_size = std::min(
                                 available, kMaxRepresentationPreviewBytes);
                             item.text_preview.assign(
@@ -1097,6 +1319,155 @@ void collect_pipeline_executable_diagnostics(
             }
         }
         s.executable_records.push_back(std::move(record));
+    }
+}
+
+
+void collect_pipeline_binary_diagnostics(
+    State& s, const VkComputePipelineCreateInfo& base_pipeline_info) {
+    if (!s.pipeline_binary_extension_enabled ||
+        !s.pipeline_binary_functions_loaded ||
+        s.device == VK_NULL_HANDLE ||
+        s.pipeline_binary_capture_pipeline == VK_NULL_HANDLE) return;
+
+    s.pipeline_binary_capture_attempted = true;
+    VkComputePipelineCreateInfo compute_info = base_pipeline_info;
+    VkPipelineCreateInfoKHR generic_info{};
+    generic_info.sType = VK_STRUCTURE_TYPE_PIPELINE_CREATE_INFO_KHR;
+    generic_info.pNext = &compute_info;
+
+    const auto key_to_hex = [](const VkPipelineBinaryKeyKHR& key) {
+        std::ostringstream hex;
+        hex << std::hex << std::setfill('0');
+        const std::uint32_t count =
+            std::min(key.keySize, VK_MAX_PIPELINE_BINARY_KEY_SIZE_KHR);
+        for (std::uint32_t i = 0U; i < count; ++i)
+            hex << std::setw(2) << static_cast<unsigned>(key.key[i]);
+        return hex.str();
+    };
+
+    VkPipelineBinaryKeyKHR pipeline_key{};
+    pipeline_key.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_KEY_KHR;
+    s.pipeline_binary_key_result =
+        s.get_pipeline_key(s.device, &generic_info, &pipeline_key);
+    if (s.pipeline_binary_key_result != VK_SUCCESS ||
+        pipeline_key.keySize == 0U ||
+        pipeline_key.keySize > VK_MAX_PIPELINE_BINARY_KEY_SIZE_KHR) return;
+    s.pipeline_binary_key_hex = key_to_hex(pipeline_key);
+
+    // Query the number first: a single pipeline may produce several binary
+    // objects, so assuming one handle would silently discard valid payloads.
+    VkPipelineBinaryCreateInfoKHR create_info{};
+    create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_CREATE_INFO_KHR;
+    create_info.pipeline = s.pipeline_binary_capture_pipeline;
+    create_info.pPipelineCreateInfo = nullptr;
+
+    VkPipelineBinaryHandlesInfoKHR count_info{};
+    count_info.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_HANDLES_INFO_KHR;
+    count_info.pipelineBinaryCount = 0U;
+    count_info.pPipelineBinaries = nullptr;
+    s.pipeline_binary_count_result = s.create_pipeline_binaries(
+        s.device, &create_info, nullptr, &count_info);
+    s.pipeline_binary_reported_count = count_info.pipelineBinaryCount;
+    if (s.pipeline_binary_count_result != VK_SUCCESS ||
+        count_info.pipelineBinaryCount == 0U) return;
+
+    constexpr std::uint32_t kMaxPipelineBinaryHandles = 16U;
+    const std::uint32_t requested_handles =
+        std::min(count_info.pipelineBinaryCount, kMaxPipelineBinaryHandles);
+    if (requested_handles < count_info.pipelineBinaryCount) {
+        s.pipeline_binary_payload_truncated = true;
+    }
+    s.pipeline_binaries.resize(requested_handles, VK_NULL_HANDLE);
+
+    VkPipelineBinaryHandlesInfoKHR handles{};
+    handles.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_HANDLES_INFO_KHR;
+    handles.pipelineBinaryCount = requested_handles;
+    handles.pPipelineBinaries = s.pipeline_binaries.data();
+    s.pipeline_binary_create_result = s.create_pipeline_binaries(
+        s.device, &create_info, nullptr, &handles);
+    if (s.pipeline_binary_create_result != VK_SUCCESS &&
+        s.pipeline_binary_create_result != VK_INCOMPLETE) {
+        s.pipeline_binaries.clear();
+        return;
+    }
+    if (handles.pipelineBinaryCount > s.pipeline_binaries.size()) {
+        handles.pipelineBinaryCount =
+            static_cast<std::uint32_t>(s.pipeline_binaries.size());
+        s.pipeline_binary_payload_truncated = true;
+    }
+    s.pipeline_binaries.resize(handles.pipelineBinaryCount);
+    s.pipeline_binaries.erase(
+        std::remove(
+            s.pipeline_binaries.begin(), s.pipeline_binaries.end(),
+            VK_NULL_HANDLE),
+        s.pipeline_binaries.end());
+    s.pipeline_binary_created = !s.pipeline_binaries.empty();
+    if (s.pipeline_binary_create_result == VK_INCOMPLETE) {
+        s.pipeline_binary_payload_truncated = true;
+    }
+    if (!s.pipeline_binary_created) return;
+
+    std::size_t exported_total = 0U;
+    s.pipeline_binary_records.clear();
+    s.pipeline_binary_records.reserve(s.pipeline_binaries.size());
+    for (const VkPipelineBinaryKHR binary : s.pipeline_binaries) {
+        PipelineBinaryRecord record{};
+        VkPipelineBinaryDataInfoKHR data_info{};
+        data_info.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_DATA_INFO_KHR;
+        data_info.pipelineBinary = binary;
+
+        VkPipelineBinaryKeyKHR binary_key{};
+        binary_key.sType = VK_STRUCTURE_TYPE_PIPELINE_BINARY_KEY_KHR;
+        std::size_t required_size = 0U;
+        record.size_result = s.get_pipeline_binary_data(
+            s.device, &data_info, &binary_key, &required_size, nullptr);
+        record.reported_size = required_size;
+        record.key_hex = key_to_hex(binary_key);
+        if (required_size <=
+            std::numeric_limits<std::size_t>::max() - s.pipeline_binary_reported_size) {
+            s.pipeline_binary_reported_size += required_size;
+        } else {
+            record.truncated = true;
+            s.pipeline_binary_payload_truncated = true;
+        }
+
+        if (record.size_result == VK_SUCCESS && required_size > 0U) {
+            const std::size_t remaining =
+                kMaxPipelineBinaryCaptureBytes - exported_total;
+            if (required_size > remaining) {
+                record.truncated = true;
+                s.pipeline_binary_payload_truncated = true;
+            } else {
+                record.data.resize(required_size);
+                std::size_t actual_size = record.data.size();
+                record.data_result = s.get_pipeline_binary_data(
+                    s.device, &data_info, &binary_key,
+                    &actual_size, record.data.data());
+                if (record.data_result == VK_SUCCESS ||
+                    record.data_result == VK_INCOMPLETE) {
+                    if (actual_size > record.data.size()) {
+                        actual_size = record.data.size();
+                        record.truncated = true;
+                    }
+                    if (record.data_result == VK_INCOMPLETE) {
+                        record.truncated = true;
+                    }
+                    record.data.resize(actual_size);
+                    exported_total += actual_size;
+                    s.pipeline_binary_exported_bytes += actual_size;
+                    s.pipeline_binary_data_captured =
+                        s.pipeline_binary_data_captured || !record.data.empty();
+                    s.pipeline_binary_data_key_hex = key_to_hex(binary_key);
+                } else {
+                    record.data.clear();
+                }
+            }
+        }
+        if (record.truncated) {
+            s.pipeline_binary_payload_truncated = true;
+        }
+        s.pipeline_binary_records.push_back(std::move(record));
     }
 }
 
@@ -1211,12 +1582,17 @@ bool execute(State& s) {
     if (s.instance_version_result != VK_SUCCESS) {
         loader_api_version = VK_API_VERSION_1_1;
     }
+    const bool loader_supports_core_14 =
+        VK_VERSION_MAJOR(loader_api_version) > 1U ||
+        (VK_VERSION_MAJOR(loader_api_version) == 1U &&
+         VK_VERSION_MINOR(loader_api_version) >= 4U);
     const bool loader_supports_core_13 =
         VK_VERSION_MAJOR(loader_api_version) > 1U ||
         (VK_VERSION_MAJOR(loader_api_version) == 1U &&
          VK_VERSION_MINOR(loader_api_version) >= 3U);
-    s.instance_api_version =
-        loader_supports_core_13 ? VK_API_VERSION_1_3 : VK_API_VERSION_1_1;
+    s.instance_api_version = loader_supports_core_14
+        ? VK_MAKE_VERSION(1U, 4U, 0U)
+        : (loader_supports_core_13 ? VK_API_VERSION_1_3 : VK_API_VERSION_1_1);
 
     VkApplicationInfo app{};
     app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
@@ -1271,6 +1647,9 @@ bool execute(State& s) {
     device_info.pEnabledFeatures = &features;
     VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR
         enabled_executable_feature{};
+    VkPhysicalDevicePipelineBinaryFeaturesKHR enabled_pipeline_binary_feature{};
+    VkPhysicalDeviceMaintenance5FeaturesKHR enabled_maintenance5_feature{};
+    VkPhysicalDeviceExtendedFlagsFeaturesKHR enabled_extended_flags_feature{};
     VkPhysicalDeviceSubgroupSizeControlFeatures enabled_subgroup_size_feature{};
     VkPhysicalDeviceShaderIntegerDotProductFeatures enabled_dot_product_feature{};
     void* enabled_feature_chain = nullptr;
@@ -1290,6 +1669,34 @@ bool execute(State& s) {
         VK_VERSION_MAJOR(s.instance_api_version) > 1U ||
         (VK_VERSION_MAJOR(s.instance_api_version) == 1U &&
          VK_VERSION_MINOR(s.instance_api_version) >= 3U);
+    const bool instance_core_14 =
+        VK_VERSION_MAJOR(s.instance_api_version) > 1U ||
+        (VK_VERSION_MAJOR(s.instance_api_version) == 1U &&
+         VK_VERSION_MINOR(s.instance_api_version) >= 4U);
+    if (s.compiler_requested && s.pipeline_binary_dependency_satisfied &&
+        instance_core_14) {
+        enabled_maintenance5_feature.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR;
+        enabled_maintenance5_feature.maintenance5 = VK_TRUE;
+        enabled_maintenance5_feature.pNext = enabled_feature_chain;
+        enabled_feature_chain = &enabled_maintenance5_feature;
+
+        enabled_extended_flags_feature.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_FLAGS_FEATURES_KHR;
+        enabled_extended_flags_feature.extendedFlags = VK_TRUE;
+        enabled_extended_flags_feature.pNext = enabled_feature_chain;
+        enabled_feature_chain = &enabled_extended_flags_feature;
+        enabled_extensions.push_back(VK_KHR_EXTENDED_FLAGS_EXTENSION_NAME);
+        s.extended_flags_extension_enabled = true;
+
+        enabled_pipeline_binary_feature.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_BINARY_FEATURES_KHR;
+        enabled_pipeline_binary_feature.pipelineBinaries = VK_TRUE;
+        enabled_pipeline_binary_feature.pNext = enabled_feature_chain;
+        enabled_feature_chain = &enabled_pipeline_binary_feature;
+        enabled_extensions.push_back(VK_KHR_PIPELINE_BINARY_EXTENSION_NAME);
+        s.pipeline_binary_extension_enabled = true;
+    }
     if (s.compiler_parallel_invocations &&
         s.subgroup_size_control_supported) {
         enabled_subgroup_size_feature.sType =
@@ -1581,10 +1988,25 @@ bool execute(State& s) {
         s.pipeline_result == VK_SUCCESS && s.pipeline != VK_NULL_HANDLE;
     if (!s.pipeline_created) return false;
     if (s.compiler_requested) {
-        // This capture-only duplicate is never submitted. The original
-        // pipeline remains the sole pipeline used by the timed workload.
         collect_pipeline_executable_diagnostics(s, pipeline_info);
         collect_amd_shader_info(s);
+    }
+    if (s.compiler_requested && s.pipeline_binary_extension_enabled) {
+        VkPipelineCreateFlags2CreateInfoKHR capture_data_flags{};
+        capture_data_flags.sType =
+            VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO_KHR;
+        capture_data_flags.flags = VK_PIPELINE_CREATE_2_CAPTURE_DATA_BIT_KHR;
+        VkComputePipelineCreateInfo binary_capture_info = pipeline_info;
+        binary_capture_info.pNext = &capture_data_flags;
+        s.pipeline_binary_capture_pipeline_result = vkCreateComputePipelines(
+            s.device, VK_NULL_HANDLE, 1U, &binary_capture_info, nullptr,
+            &s.pipeline_binary_capture_pipeline);
+        s.pipeline_binary_capture_pipeline_created =
+            s.pipeline_binary_capture_pipeline_result == VK_SUCCESS &&
+            s.pipeline_binary_capture_pipeline != VK_NULL_HANDLE;
+        if (s.pipeline_binary_capture_pipeline_created) {
+            collect_pipeline_binary_diagnostics(s, binary_capture_info);
+        }
     }
 
     std::uint32_t successful_sweep_variants = 0U;
@@ -2085,8 +2507,18 @@ void cleanup(State& s) noexcept {
             vkDestroyFence(s.device, s.fence, nullptr);
         if (s.timestamp_query_pool != VK_NULL_HANDLE)
             vkDestroyQueryPool(s.device, s.timestamp_query_pool, nullptr);
+        if (s.destroy_pipeline_binary != nullptr) {
+            for (const VkPipelineBinaryKHR binary : s.pipeline_binaries) {
+                if (binary != VK_NULL_HANDLE) {
+                    s.destroy_pipeline_binary(s.device, binary, nullptr);
+                }
+            }
+            s.pipeline_binaries.clear();
+        }
         if (s.executable_capture_pipeline != VK_NULL_HANDLE)
             vkDestroyPipeline(s.device, s.executable_capture_pipeline, nullptr);
+        if (s.pipeline_binary_capture_pipeline != VK_NULL_HANDLE)
+            vkDestroyPipeline(s.device, s.pipeline_binary_capture_pipeline, nullptr);
         for (const SubgroupSweepRecord& record : s.subgroup_sweep_records) {
             if (record.pipeline != VK_NULL_HANDLE)
                 vkDestroyPipeline(s.device, record.pipeline, nullptr);
@@ -2142,6 +2574,19 @@ std::string make_report(const State& s) {
                   1'000'000'000.0L /
                   static_cast<long double>(s.gpu_elapsed_ns_sum))
             : 0U;
+    const bool source_spirv_available =
+        s.compiler_requested && !s.shader_words.empty();
+    const std::size_t source_spirv_word_count =
+        source_spirv_available ? s.shader_words.size() : 0U;
+    const std::size_t source_spirv_byte_count =
+        source_spirv_word_count * sizeof(std::uint32_t);
+    const std::string source_spirv_base64 = source_spirv_available
+        ? base64_encode(
+              reinterpret_cast<const std::uint8_t*>(s.shader_words.data()),
+              source_spirv_byte_count)
+        : std::string{};
+    const char* const source_spirv_byte_order =
+        std::endian::native == std::endian::little ? "little" : "big";
     std::ostringstream o;
     o << "{\"schema\":\"rift-vulkan-compute-probe-v1\""
       << ",\"stage\":\"" << s.stage << "\""
@@ -2493,7 +2938,23 @@ std::string make_report(const State& s) {
       << ",\"properties_available\":"
       << b(s.executable_properties_available)
       << ",\"executable_count\":" << s.executable_records.size()
-      << ",\"executables\":[";
+      << ",\"payload_export_budget_bytes\":"
+      << kMaxRepresentationExportBytes
+      << ",\"payload_exported_bytes\":"
+      << s.executable_payload_exported_bytes
+      << ",\"payload_exported_count\":"
+      << s.executable_payload_exported_count
+      << ",\"capture_role\":\"offline_reference_only_not_runtime_dependency\"";
+    if (source_spirv_available) {
+        o << ",\"source_spirv\":{\"encoding\":\"base64\""
+          << ",\"byte_order\":\"" << source_spirv_byte_order << "\""
+          << ",\"word_count\":" << source_spirv_word_count
+          << ",\"byte_count\":" << source_spirv_byte_count
+          << ",\"payload_base64\":\"" << source_spirv_base64 << "\"}";
+    } else {
+        o << ",\"source_spirv\":null";
+    }
+    o << ",\"executables\":[";
     for (std::size_t executable_index = 0U;
          executable_index < s.executable_records.size(); ++executable_index) {
         if (executable_index != 0U) o << ",";
@@ -2527,6 +2988,14 @@ std::string make_report(const State& s) {
               << "\",\"is_text\":" << b(representation.is_text)
               << ",\"data_size_bytes\":" << representation.data_size
               << ",\"data_retrieved\":" << b(representation.data_retrieved)
+              << ",\"capture_truncated\":" << b(representation.capture_truncated)
+              << ",\"data_exported\":" << b(representation.data_exported)
+              << ",\"data_exported_bytes\":"
+              << representation.data_exported_bytes
+              << ",\"data_export_truncated\":"
+              << b(representation.data_export_truncated)
+              << ",\"data_encoding\":\"base64\""
+              << ",\"data_base64\":\"" << representation.data_base64 << "\""
               << ",\"preview_truncated\":"
               << b(representation.preview_truncated)
               << ",\"text_preview\":\""
@@ -2538,6 +3007,72 @@ std::string make_report(const State& s) {
       << ",\"capture_pipeline_submitted\":false"
       << ",\"capture_pipeline_used_for_timing\":false"
       << ",\"native_machine_code_exposed\":\"driver_dependent_not_assumed\"}"
+
+      << ",\"pipeline_binary_diagnostics\":{\"applicable\":"
+      << b(s.compiler_requested)
+      << ",\"extension_supported\":" << b(s.pipeline_binary_extension_supported)
+      << ",\"feature_supported\":" << b(s.pipeline_binary_feature_supported)
+      << ",\"extended_flags_supported\":" << b(s.extended_flags_extension_supported)
+      << ",\"extended_flags_feature_supported\":" << b(s.extended_flags_feature_supported)
+      << ",\"extended_flags_enabled\":" << b(s.extended_flags_extension_enabled)
+      << ",\"pipeline_binary_dependency_satisfied\":"
+      << b(s.pipeline_binary_dependency_satisfied)
+      << ",\"maintenance5_supported\":" << b(s.maintenance5_extension_supported)
+      << ",\"maintenance5_feature_supported\":" << b(s.maintenance5_feature_supported)
+      << ",\"extension_enabled\":" << b(s.pipeline_binary_extension_enabled)
+      << ",\"functions_loaded\":" << b(s.pipeline_binary_functions_loaded)
+      << ",\"capture_attempted\":" << b(s.pipeline_binary_capture_attempted)
+      << ",\"capture_pipeline_created\":"
+      << b(s.pipeline_binary_capture_pipeline_created)
+      << ",\"capture_pipeline_result\":"
+      << static_cast<int>(s.pipeline_binary_capture_pipeline_result)
+      << ",\"capture_pipeline_submitted\":false"
+      << ",\"key_result\":" << static_cast<int>(s.pipeline_binary_key_result)
+      << ",\"pipeline_key_hex\":\"" << s.pipeline_binary_key_hex << "\""
+      << ",\"count_query_result\":"
+      << static_cast<int>(s.pipeline_binary_count_result)
+      << ",\"reported_binary_count\":" << s.pipeline_binary_reported_count
+      << ",\"create_result\":" << static_cast<int>(s.pipeline_binary_create_result)
+      << ",\"created_binary_count\":" << s.pipeline_binaries.size()
+      << ",\"binary_created\":" << b(s.pipeline_binary_created)
+      << ",\"payload_capture_limit_bytes\":" << kMaxPipelineBinaryCaptureBytes
+      << ",\"reported_payload_bytes\":" << s.pipeline_binary_reported_size
+      << ",\"exported_payload_bytes\":" << s.pipeline_binary_exported_bytes
+      << ",\"data_captured\":" << b(s.pipeline_binary_data_captured)
+      << ",\"payload_truncated\":" << b(s.pipeline_binary_payload_truncated)
+      << ",\"payload_encoding\":\"base64\""
+      << ",\"binaries\":[";
+    for (std::size_t i = 0U; i < s.pipeline_binary_records.size(); ++i) {
+        if (i != 0U) o << ",";
+        const PipelineBinaryRecord& record = s.pipeline_binary_records[i];
+        o << "{\"key_hex\":\"" << record.key_hex
+          << "\",\"size_result\":" << static_cast<int>(record.size_result)
+          << ",\"reported_size_bytes\":" << record.reported_size
+          << ",\"data_result\":" << static_cast<int>(record.data_result)
+          << ",\"payload_bytes\":" << record.data.size()
+          << ",\"payload_truncated\":" << b(record.truncated)
+          << ",\"payload_base64\":\""
+          << (record.data.empty()
+                  ? std::string{}
+                  : base64_encode(record.data.data(), record.data.size()))
+          << "\"}";
+    }
+    o << "]"
+      << ",\"properties\":{\"internal_cache\":"
+      << b(s.pipeline_binary_properties_internal_cache)
+      << ",\"internal_cache_control\":"
+      << b(s.pipeline_binary_properties_internal_cache_control)
+      << ",\"prefers_internal_cache\":"
+      << b(s.pipeline_binary_properties_prefers_internal_cache)
+      << ",\"precompiled_internal_cache\":"
+      << b(s.pipeline_binary_properties_precompiled_internal_cache)
+      << ",\"compressed_data\":"
+      << b(s.pipeline_binary_properties_compressed_data) << "}"
+      << ",\"semantics\":\"opaque_driver_specific_pipeline_binary_not_assumed_native_isa\""
+      << ",\"capture_source\":\"existing_pipeline_created_with_capture_data_flag\""
+      << ",\"runtime_dependency\":false"
+      << ",\"capture_pipeline_submitted\":false"
+      << ",\"capture_pipeline_used_for_timing\":false}"
       << ",\"amd_shader_info\":{\"extension_supported\":"
       << b(s.amd_shader_info_supported)
       << ",\"extension_enabled\":" << b(s.amd_shader_info_enabled)
@@ -2651,6 +3186,34 @@ bool same_dot_product_device(const State& lhs, const State& rhs) noexcept {
         lhs.timestamp_period_ns == rhs.timestamp_period_ns;
 }
 
+void append_timestamp_quality_json(
+    std::ostringstream& o,
+    const std::vector<std::uint64_t>& samples) {
+    const rift::platform::TimestampSummary summary =
+        rift::platform::summarize_gpu_timestamps(samples);
+    o << "{\"mean_gpu_elapsed_ns\":" << summary.mean_ns
+      << ",\"median_absolute_deviation_ns\":"
+      << summary.median_absolute_deviation_ns
+      << ",\"coefficient_of_variation_basis_points\":"
+      << summary.coefficient_of_variation_basis_points
+      << ",\"robust_outlier_threshold_ns\":"
+      << summary.robust_outlier_threshold_ns
+      << ",\"suspicious_outlier_count\":"
+      << summary.suspicious_outlier_count
+      << ",\"suspicious_outlier_sample_indices\":[";
+    bool first = true;
+    for (std::size_t index = 0U; index < samples.size(); ++index) {
+        if (!rift::platform::is_suspicious_timestamp_outlier(
+                samples[index], summary)) {
+            continue;
+        }
+        if (!first) o << ",";
+        o << index;
+        first = false;
+    }
+    o << "]}";
+}
+
 std::string make_dot_product_comparison_run_json(
     const State& s,
     const rift::platform::DotProductVariant variant,
@@ -2675,7 +3238,9 @@ std::string make_dot_product_comparison_run_json(
     o << "],\"gpu_elapsed_ns_min\":" << s.gpu_elapsed_ns_min
       << ",\"gpu_elapsed_ns_median\":" << s.gpu_elapsed_ns
       << ",\"gpu_elapsed_ns_max\":" << s.gpu_elapsed_ns_max
-      << ",\"host_submit_wait_ns\":" << s.host_submit_wait_ns
+      << ",\"sample_quality\":";
+    append_timestamp_quality_json(o, s.gpu_elapsed_ns_samples);
+    o << ",\"host_submit_wait_ns\":" << s.host_submit_wait_ns
       << ",\"feature_enabled\":" << b(s.integer_dot_product_enabled)
       << ",\"integer_dot_product_supported\":"
       << b(s.integer_dot_product_supported)
@@ -2737,7 +3302,9 @@ std::string make_dot_product_comparison_variant_json(
     o << "],\"min_gpu_elapsed_ns\":" << summary.min_ns
       << ",\"median_gpu_elapsed_ns\":" << summary.median_ns
       << ",\"max_gpu_elapsed_ns\":" << summary.max_ns
-      << ",\"equivalent_dot_products_per_sample\":"
+      << ",\"sample_quality\":";
+    append_timestamp_quality_json(o, samples);
+    o << ",\"equivalent_dot_products_per_sample\":"
       << equivalent_dot_products_per_sample
       << ",\"equivalent_dot_products_per_second\":"
       << (summary.valid && summary.median_ns > 0U
@@ -2863,6 +3430,8 @@ std::string make_dot_product_comparison_report(
       << ",\"timing_includes_inter_dispatch_barriers\":true"
       << ",\"timing_excludes_sample_boundary_barriers\":true"
       << ",\"timing_excludes_pipeline_creation_and_host_readback\":true"
+      << ",\"sample_quality_policy\":\"flag when distance from median exceeds max(6*1.4826*MAD, 2% of median); never discard samples\""
+      << ",\"coefficient_of_variation_unit\":\"basis_points; 100 = 1 percent\""
       << ",\"each_run_uses_a_fresh_vulkan_instance_and_device\":true"
       << ",\"all_runs_completed_and_verified\":" << b(runs_complete) << "}"
       << ",\"packed_udot\":"

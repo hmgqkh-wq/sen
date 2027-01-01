@@ -123,9 +123,13 @@ When available, the app builds a separate capture-only duplicate of the
 benchmark compute pipeline with executable-statistics and internal-
 representations capture flags. It queries executable names, descriptions,
 shader-stage masks, subgroup sizes, supported statistics, and internal
-representation metadata. Text representations are returned as bounded
-previews (up to 8 KiB); individual representation capture is capped at
-512 KiB. Binary representation payloads are not included in the JSON report.
+representation metadata. Text representations are returned as bounded previews (up to 8 KiB). Total
+capture is capped at 512 KiB and Base64 export at 256 KiB; retrieved text and
+binary payloads are included in the JSON report with explicit exported-byte
+and truncation fields. The offline tool
+`tools/extract_pipeline_representations.py` can write these opaque payloads to
+files and produce a provenance manifest. It does not identify a payload as
+native Adreno ISA and its outputs are not runtime inputs.
 
 The diagnostic pipeline is never submitted and never used for GPU timing. The
 original pipeline remains the only pipeline in the benchmark command buffer.
@@ -342,3 +346,160 @@ dispatches and their seven internal compute dependencies; they exclude pipeline
 creation, sample-boundary dependencies, host readback, and host fence-wait time.
 This remains a compute microbenchmark, not game FPS or native instruction
 throughput.
+
+
+## RIFT v0.21.0 — direct KGSL command-processor smoke test
+
+The KGSL action is gated to the exact Adreno 840 chip ID. It builds a
+seven-dword Gen8 Type-7 stream containing exactly three packets in order:
+`CP_NOP`, `CP_MEM_WRITE`, and `CP_WAIT_MEM_WRITES`. The output address is
+taken from a RIFT-owned KGSL allocation; the strict validator rejects other
+packet sequences and writes that fall outside that allocation.
+
+The runtime submits the command buffer through `KGSL_SUBMIT_COMMANDS`, with
+the output allocation declared in the KGSL memory list. It retains the command
+and output allocations until the returned context timestamp retires, then
+invalidates the output range and checks the value against the sentinel.
+The JSON separates packet construction, validation, submission acceptance,
+context-faulted acceptance, timestamp retirement, cache invalidation, and
+readback match.
+
+This is only a command-processor and GPU-memory write/readback smoke test. It
+does not compile or execute a shader, create a Vulkan device, issue a draw or
+dispatch, or measure game performance. CI success proves compilation and
+host-side checks, not hardware execution on the phone.
+
+
+### Explicit CPU/GPU cache ownership in v0.21.1
+
+`KgslContext::submit` does not implicitly clean every allocation in its
+memory list. Callers must invoke `sync_to_gpu` for the CPU-written ranges of
+command and resource buffers before submission. After the completion timestamp
+retires, callers must invoke `sync_from_gpu` on GPU-written ranges before
+CPU readback. This avoids cleaning stale CPU cache lines over newer GPU output.
+
+
+## Offline reference extraction
+
+After exporting the probe JSON from the app, extract any returned KHR pipeline
+executable payloads on a development machine from the repository root:
+
+```sh
+python3 tools/extract_pipeline_representations.py probe-report.json --out ./rift-reference
+```
+
+The output directory contains the exact RIFT-emitted `.spv` module paired
+with the capture, numbered vendor `.bin`/`.txt` representations, and a
+`manifest.json` with JSON pointers, byte counts, truncation flags and SHA-256
+for every extracted file. The extractor intentionally labels every payload
+as an opaque vendor internal representation; it does not claim that a binary
+payload is native Adreno ISA. The extractor is an offline research utility,
+not a library or tool required by the shipped RIFT runtime.
+
+
+### EPROTO and device-kernel identity in v0.21.2
+
+The report records the running kernel's `uname` identity (`sysname`,
+`release`, `version`, `machine`) so KGSL behavior can be matched against
+the exact vendor source branch instead of inferred from the phone model alone.
+
+`kgsl_drawobj_accepted` means the KGSL ioctl transferred ownership of the
+draw object to the driver's software dispatch/retirement path. A context-faulted
+`EPROTO` can satisfy this condition while the hardware command processor skips
+the workload. `kgsl_timestamp_wait_succeeded` records only that the KGSL
+timestamp wait completed. The sentinel readback match is the evidence that the
+CP memory-write packet actually executed.
+
+
+## RIFT v0.21.6 — one-shot device characterization
+
+The probe UI is consolidated into one action and one combined JSON report.
+It gathers, in a fixed sequence:
+
+1. Direct KGSL device/kernel identity, firmware and memory/context/submission
+   information, including the bounded command-processor readback smoke test.
+2. A baseline Vulkan compute execution and its timestamp/readback results.
+3. A RIFT-generated serial shader run with SPIR-V, device capabilities,
+   pipeline statistics and any implementation-exposed internal representations.
+4. A RIFT-generated parallel ALU/StorageBuffer run with full output verification,
+   subgroup information and the same compiler-introspection path.
+
+The report also records Android build/ABI identity, processor count, available
+thermal status and battery temperature, plus best-effort reads of known KGSL
+sysfs clock nodes. Permission-denied or missing sysfs values are explicitly
+reported as unavailable; the app does not request root or special permissions.
+
+Run the single characterization button once, then use **Copy full report**.
+The UDOT paired-comparison action is intentionally not repeated in this
+characterization because previous verified paired reports already establish
+that microbenchmark path. This consolidated report is intended to provide the
+device/kernel/runtime/compiler evidence needed for the next implementation
+stage without asking the user to run individual probe buttons again.
+
+The report is not a claim that RIFT already has a standalone native Adreno
+shader backend. New backend code still needs one targeted device execution
+check when that feature is first delivered.
+
+
+## RIFT v0.21.7 — optional KHR pipeline-binary capture
+
+When the device advertises `VK_KHR_pipeline_binary`, the one-shot probe
+queries the extension feature and cache properties, enables it only when the
+feature and required dependency are available, and dynamically loads its
+device functions. For each RIFT-generated compute pipeline, it requests a
+pipeline key, creates an offline `VkPipelineBinaryKHR` object through the
+generic pipeline-create-info path, and queries the associated binary data.
+
+Capture is bounded to 256 KiB per pipeline. The report includes extension
+and feature status, dependency availability, result codes, key bytes,
+reported payload size, truncation status and Base64 payload when available.
+The captured handle is destroyed during normal cleanup. The benchmark pipeline
+and command stream are unchanged; captured data is never submitted or timed.
+
+`VK_KHR_pipeline_binary` is a pipeline-cache interface. Returned bytes are
+implementation- and driver-specific opaque pipeline data, not a standardized
+shader ISA or disassembly. The probe therefore labels the payload as opaque,
+does not feed it into the KGSL runtime, and does not infer that it contains
+native Adreno instructions. Unsupported or incomplete capture is non-fatal
+to the existing correctness and timing probes.
+
+
+## RIFT v0.21.8 — capture binaries from the executed pipeline
+
+The pipeline-binary path now follows the Vulkan capture-data contract instead
+of probing the driver's optional internal cache. When supported, the actual
+benchmark compute pipeline is created with
+`VK_PIPELINE_CREATE_2_CAPTURE_DATA_BIT_KHR`. After creation,
+`vkCreatePipelineBinariesKHR` receives that pipeline handle, and the probe
+enumerates all returned binary handles before querying each binary's key and
+data. It no longer treats a cache miss as a failure to capture the compiled
+pipeline.
+
+The capture is bounded to 16 handles and 256 KiB of exported data in total.
+Each binary has independent size/data result codes and truncation metadata.
+Captured handles are destroyed before the parent pipeline. The binary-capture
+pipeline is still the exact pipeline used by the benchmark; extraction is
+post-creation and no capture pipeline is submitted or timed.
+
+This provides a reliable driver-export path for further investigation, but
+the returned binary bytes remain implementation-specific. They are not assumed
+to be disassembled native Adreno ISA and are not passed to KGSL.
+
+
+## RIFT v0.21.9 — enforce pipeline-binary extension dependencies
+
+The Vulkan instance now requests API 1.4 when the loader supports it; otherwise
+the ordinary probes continue at the highest supported level up to 1.3. The
+optional pipeline-binary capture is enabled only when the physical device also
+supports Vulkan 1.4, advertises `VK_KHR_extended_flags` and
+`VK_KHR_pipeline_binary`, and reports the required extended-flags,
+Maintenance5 and pipeline-binary features as supported. The extension and
+feature chain is enabled together. When any dependency is absent, capture is
+skipped without affecting the ordinary benchmark.
+
+The benchmark pipeline remains unmodified and is the only pipeline submitted
+or timed. A separate duplicate with the same shader, stage and layout is
+created with `VK_PIPELINE_CREATE_2_CAPTURE_DATA_BIT_KHR`; only this duplicate
+is passed to the pipeline-binary extraction path and it is never submitted.
+The captured objects are driver-specific opaque pipeline data, not assumed
+native Adreno ISA or runtime inputs.

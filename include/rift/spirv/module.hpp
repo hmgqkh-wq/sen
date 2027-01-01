@@ -73,9 +73,32 @@ struct DescriptorBindingInfo final {
     bool writable{true};
 };
 
+enum class BuiltInUniformity : std::uint8_t {
+    subgroup_uniform,
+    subgroup_divergent,
+    unknown
+};
+
+inline constexpr std::uint32_t kNoBuiltInMember = 0xffffffffU;
+
+struct BuiltInInfo final {
+    std::uint32_t variable_id{0U};
+    std::uint32_t builtin_raw{0U};
+    std::uint32_t storage_class{0U};
+    // kNoBuiltInMember denotes OpDecorate on the OpVariable. Otherwise this
+    // is the OpMemberDecorate member index in the variable's interface block.
+    std::uint32_t member_index{kNoBuiltInMember};
+    // Conservative classification across invocations in one subgroup.
+    // Unknown built-ins must never be treated as uniform.
+    BuiltInUniformity uniformity{BuiltInUniformity::unknown};
+};
+
 struct PushConstantInfo final {
     std::uint32_t variable_id{0U};
     std::uint32_t type_id{0U};
+    // The base pointer is common to all invocations. Dynamic offsets and
+    // values loaded through it still require separate uniformity analysis.
+    bool base_pointer_subgroup_uniform{true};
 };
 
 struct ModuleReport final {
@@ -87,11 +110,13 @@ struct ModuleReport final {
     std::vector<EntryPointInfo> entry_points;
     std::vector<DescriptorBindingInfo> descriptor_bindings;
     std::vector<PushConstantInfo> push_constants;
+    std::vector<BuiltInInfo> built_ins;
     std::vector<Diagnostic> diagnostics;
 };
 
 // Validates a SPIR-V module for Vulkan 1.4 and reflects its declared
-// capabilities, entry points, interface IDs, and LocalSize execution mode.
+// capabilities, entry points, interface IDs, BuiltIn decorations, push
+// constant base-pointer uniformity, and LocalSize execution mode.
 // LocalSizeId values are preserved as IDs and are not evaluated here.
 [[nodiscard]] ModuleReport validate_module(
     std::span<const std::uint32_t> words);
