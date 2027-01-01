@@ -647,6 +647,109 @@ RIFT_TEST(test_spirv_cfg_rejects_unknown_function_name) {
     RIFT_CHECK(lowered.function.blocks.empty());
 }
 
+RIFT_TEST(test_cfg_optimizer_eliminates_u32_algebraic_identities) {
+    using rift::ir::BasicBlock;
+    using rift::ir::GraphFunction;
+    using rift::ir::Opcode;
+    using rift::ir::Terminator;
+    using rift::ir::TerminatorKind;
+    using rift::ir::ValueType;
+
+    GraphFunction identity;
+    identity.name = "u32_identity_chain";
+    identity.parameters = {ValueType::u32};
+    identity.return_type = ValueType::u32;
+    BasicBlock identity_block;
+    identity_block.id = 1U;
+    identity_block.instructions.emplace_back(
+        1U, Opcode::parameter_u32, rift::ir::kInvalidValue,
+        rift::ir::kInvalidValue, 0U);
+    identity_block.instructions.emplace_back(
+        2U, Opcode::constant_u32, rift::ir::kInvalidValue,
+        rift::ir::kInvalidValue, 0U);
+    identity_block.instructions.emplace_back(
+        3U, Opcode::constant_u32, rift::ir::kInvalidValue,
+        rift::ir::kInvalidValue, 1U);
+    identity_block.instructions.emplace_back(
+        4U, Opcode::constant_u32, rift::ir::kInvalidValue,
+        rift::ir::kInvalidValue, UINT32_MAX);
+    identity_block.instructions.emplace_back(
+        5U, Opcode::add_u32, 1U, 2U, 0U);
+    identity_block.instructions.emplace_back(
+        6U, Opcode::multiply_u32, 5U, 3U, 0U);
+    identity_block.instructions.emplace_back(
+        7U, Opcode::and_u32, 6U, 4U, 0U);
+    identity_block.instructions.emplace_back(
+        8U, Opcode::or_u32, 7U, 2U, 0U);
+    identity_block.instructions.emplace_back(
+        9U, Opcode::xor_u32, 8U, 2U, 0U);
+    identity_block.terminator = Terminator{
+        TerminatorKind::return_value, rift::ir::kInvalidBlock,
+        rift::ir::kInvalidBlock, rift::ir::kInvalidBlock,
+        rift::ir::kInvalidValue, 9U};
+    identity.blocks.push_back(std::move(identity_block));
+    RIFT_CHECK(rift::ir::verify_cfg(identity).empty());
+
+    for (const std::uint32_t value :
+         {0U, 1U, 17U, 0x7fffffffU, UINT32_MAX}) {
+        RIFT_CHECK(execute_scalar_cfg(identity, {value}) == value);
+    }
+
+    GraphFunction optimized_identity = identity;
+    rift::ir::CfgOptimizationStats identity_stats;
+    std::vector<rift::ir::CfgDiagnostic> identity_diagnostics;
+    RIFT_CHECK(rift::ir::optimize_cfg(
+        optimized_identity, identity_stats, identity_diagnostics));
+    RIFT_CHECK(identity_diagnostics.empty());
+    RIFT_CHECK(rift::ir::verify_cfg(optimized_identity).empty());
+    RIFT_CHECK(optimized_identity.blocks[0].instructions.size() == 1U);
+    RIFT_CHECK(optimized_identity.blocks[0].instructions[0].opcode ==
+               Opcode::parameter_u32);
+    RIFT_CHECK(optimized_identity.blocks[0].terminator.return_value == 1U);
+    RIFT_CHECK(identity_stats.instructions_removed >= 8U);
+    for (const std::uint32_t value :
+         {0U, 1U, 17U, 0x7fffffffU, UINT32_MAX}) {
+        RIFT_CHECK(execute_scalar_cfg(optimized_identity, {value}) == value);
+    }
+
+    GraphFunction folded;
+    folded.name = "u32_self_xor_constant_fold";
+    folded.parameters = {ValueType::u32};
+    folded.return_type = ValueType::u32;
+    BasicBlock folded_block;
+    folded_block.id = 1U;
+    folded_block.instructions.emplace_back(
+        1U, Opcode::parameter_u32, rift::ir::kInvalidValue,
+        rift::ir::kInvalidValue, 0U);
+    folded_block.instructions.emplace_back(
+        2U, Opcode::xor_u32, 1U, 1U, 0U);
+    folded_block.instructions.emplace_back(
+        3U, Opcode::constant_u32, rift::ir::kInvalidValue,
+        rift::ir::kInvalidValue, 9U);
+    folded_block.instructions.emplace_back(
+        4U, Opcode::add_u32, 2U, 3U, 0U);
+    folded_block.terminator = Terminator{
+        TerminatorKind::return_value, rift::ir::kInvalidBlock,
+        rift::ir::kInvalidBlock, rift::ir::kInvalidBlock,
+        rift::ir::kInvalidValue, 4U};
+    folded.blocks.push_back(std::move(folded_block));
+    RIFT_CHECK(rift::ir::verify_cfg(folded).empty());
+
+    GraphFunction optimized_folded = folded;
+    rift::ir::CfgOptimizationStats folded_stats;
+    std::vector<rift::ir::CfgDiagnostic> folded_diagnostics;
+    RIFT_CHECK(rift::ir::optimize_cfg(
+        optimized_folded, folded_stats, folded_diagnostics));
+    RIFT_CHECK(folded_diagnostics.empty());
+    RIFT_CHECK(rift::ir::verify_cfg(optimized_folded).empty());
+    RIFT_CHECK(optimized_folded.blocks[0].terminator.return_value == 4U);
+    RIFT_CHECK(folded_stats.instructions_folded >= 2U);
+    for (const std::uint32_t value : {0U, 7U, 17U, UINT32_MAX}) {
+        RIFT_CHECK(execute_scalar_cfg(folded, {value}) == 9U);
+        RIFT_CHECK(execute_scalar_cfg(optimized_folded, {value}) == 9U);
+    }
+}
+
 RIFT_TEST(test_spirv_cfg_emits_executable_vulkan11_compute_wrapper) {
     using rift::ir::BasicBlock;
     using rift::ir::GraphFunction;

@@ -150,6 +150,157 @@ bool fold_instruction(
     return true;
 }
 
+
+
+ValueId resolve_alias(
+    ValueId value,
+    const std::unordered_map<ValueId, ValueId>& aliases) noexcept {
+    for (std::size_t step = 0U; step < aliases.size(); ++step) {
+        const auto found = aliases.find(value);
+        if (found == aliases.end() || found->second == value) break;
+        value = found->second;
+    }
+    return value;
+}
+
+bool simplify_algebraic_identity(
+    const Instruction& instruction,
+    const std::unordered_map<ValueId, ConstantValue>& constants,
+    ValueId& replacement,
+    ConstantValue& folded,
+    bool& produces_constant) noexcept {
+    replacement = kInvalidValue;
+    produces_constant = false;
+
+    const auto get_constant = [&constants](
+        const ValueId value, const ValueType type, std::uint32_t& bits) {
+        const auto found = constants.find(value);
+        if (found == constants.end() || found->second.type != type) return false;
+        bits = found->second.bits;
+        return true;
+    };
+    const auto alias = [&replacement](const ValueId value) {
+        replacement = value;
+        return true;
+    };
+    const auto constant = [&folded, &produces_constant](
+        const ValueType type, const std::uint32_t bits) {
+        folded = ConstantValue{type, bits};
+        produces_constant = true;
+        return true;
+    };
+
+    std::uint32_t lhs = 0U;
+    std::uint32_t rhs = 0U;
+    const bool lhs_u32 = get_constant(
+        instruction.src0, ValueType::u32, lhs);
+    const bool rhs_u32 = get_constant(
+        instruction.src1, ValueType::u32, rhs);
+
+    switch (instruction.opcode) {
+    case Opcode::add_u32:
+        if (lhs_u32 && lhs == 0U) return alias(instruction.src1);
+        if (rhs_u32 && rhs == 0U) return alias(instruction.src0);
+        break;
+    case Opcode::subtract_u32:
+        if (instruction.src0 == instruction.src1) {
+            return constant(ValueType::u32, 0U);
+        }
+        if (rhs_u32 && rhs == 0U) return alias(instruction.src0);
+        break;
+    case Opcode::multiply_u32:
+        if ((lhs_u32 && lhs == 0U) || (rhs_u32 && rhs == 0U)) {
+            return constant(ValueType::u32, 0U);
+        }
+        if (lhs_u32 && lhs == 1U) return alias(instruction.src1);
+        if (rhs_u32 && rhs == 1U) return alias(instruction.src0);
+        break;
+    case Opcode::xor_u32:
+        if (instruction.src0 == instruction.src1) {
+            return constant(ValueType::u32, 0U);
+        }
+        if (lhs_u32 && lhs == 0U) return alias(instruction.src1);
+        if (rhs_u32 && rhs == 0U) return alias(instruction.src0);
+        break;
+    case Opcode::and_u32:
+        if ((lhs_u32 && lhs == 0U) || (rhs_u32 && rhs == 0U)) {
+            return constant(ValueType::u32, 0U);
+        }
+        if (instruction.src0 == instruction.src1) return alias(instruction.src0);
+        if (lhs_u32 && lhs == UINT32_MAX) return alias(instruction.src1);
+        if (rhs_u32 && rhs == UINT32_MAX) return alias(instruction.src0);
+        break;
+    case Opcode::or_u32:
+        if ((lhs_u32 && lhs == UINT32_MAX) ||
+            (rhs_u32 && rhs == UINT32_MAX)) {
+            return constant(ValueType::u32, UINT32_MAX);
+        }
+        if (instruction.src0 == instruction.src1) return alias(instruction.src0);
+        if (lhs_u32 && lhs == 0U) return alias(instruction.src1);
+        if (rhs_u32 && rhs == 0U) return alias(instruction.src0);
+        break;
+    case Opcode::equal_u32:
+        if (instruction.src0 == instruction.src1) {
+            return constant(ValueType::boolean, 1U);
+        }
+        break;
+    case Opcode::unsigned_less_than_u32:
+        if (instruction.src0 == instruction.src1) {
+            return constant(ValueType::boolean, 0U);
+        }
+        break;
+    case Opcode::logical_and:
+    case Opcode::logical_or: {
+        std::uint32_t lhs_bool = 0U;
+        std::uint32_t rhs_bool = 0U;
+        const bool lhs_known = get_constant(
+            instruction.src0, ValueType::boolean, lhs_bool);
+        const bool rhs_known = get_constant(
+            instruction.src1, ValueType::boolean, rhs_bool);
+        if (instruction.opcode == Opcode::logical_and) {
+            if ((lhs_known && lhs_bool == 0U) ||
+                (rhs_known && rhs_bool == 0U)) {
+                return constant(ValueType::boolean, 0U);
+            }
+            if (lhs_known && lhs_bool != 0U) return alias(instruction.src1);
+            if (rhs_known && rhs_bool != 0U) return alias(instruction.src0);
+        } else {
+            if ((lhs_known && lhs_bool != 0U) ||
+                (rhs_known && rhs_bool != 0U)) {
+                return constant(ValueType::boolean, 1U);
+            }
+            if (lhs_known && lhs_bool == 0U) return alias(instruction.src1);
+            if (rhs_known && rhs_bool == 0U) return alias(instruction.src0);
+        }
+        if (instruction.src0 == instruction.src1) return alias(instruction.src0);
+        break;
+    }
+    case Opcode::select_u32: {
+        if (instruction.src1 == instruction.src2) {
+            return alias(instruction.src1);
+        }
+        std::uint32_t condition = 0U;
+        if (get_constant(instruction.src0, ValueType::boolean, condition)) {
+            return alias(condition != 0U
+                ? instruction.src1 : instruction.src2);
+        }
+        break;
+    }
+    case Opcode::parameter_u32:
+    case Opcode::parameter_bool:
+    case Opcode::constant_u32:
+    case Opcode::constant_bool:
+    case Opcode::parameter_f32:
+    case Opcode::constant_f32:
+    case Opcode::add_f32:
+    case Opcode::subtract_f32:
+    case Opcode::multiply_f32:
+    case Opcode::negate_f32:
+        break;
+    }
+    return false;
+}
+
 } // namespace
 
 bool eliminate_dead_values(
@@ -332,6 +483,7 @@ bool optimize_cfg(
     std::unordered_map<ValueId, ConstantValue> constants;
     std::unordered_map<ValueId, std::vector<InstructionRef>> users;
     std::vector<ValueId> worklist;
+    std::unordered_map<ValueId, ValueId> aliases;
     std::size_t instruction_count = 0U;
     for (const BasicBlock& block : candidate.blocks) {
         instruction_count += block.instructions.size();
@@ -339,95 +491,157 @@ bool optimize_cfg(
     constants.reserve(instruction_count);
     users.reserve(instruction_count);
     worklist.reserve(instruction_count);
-
-    const auto add_user = [&users](const ValueId value,
-                                   const InstructionRef reference) {
-        if (value != kInvalidValue) {
-            users[value].push_back(reference);
-        }
-    };
-
-    for (std::size_t block_index = 0U;
-         block_index < candidate.blocks.size(); ++block_index) {
-        const BasicBlock& block = candidate.blocks[block_index];
-        for (std::size_t instruction_index = 0U;
-             instruction_index < block.instructions.size();
-             ++instruction_index) {
-            const Instruction& instruction = block.instructions[instruction_index];
-            if (instruction.opcode == Opcode::constant_u32 ||
-                instruction.opcode == Opcode::constant_bool) {
-                ValueType type = instruction.opcode == Opcode::constant_u32
-                    ? ValueType::u32 : ValueType::boolean;
-                constants.emplace(instruction.result,
-                                  ConstantValue{type, instruction.immediate});
-                worklist.push_back(instruction.result);
-                continue;
-            }
-
-            const InstructionRef reference{block_index, instruction_index};
-            switch (instruction.opcode) {
-            case Opcode::add_u32:
-            case Opcode::subtract_u32:
-            case Opcode::multiply_u32:
-            case Opcode::xor_u32:
-            case Opcode::and_u32:
-            case Opcode::or_u32:
-            case Opcode::equal_u32:
-            case Opcode::unsigned_less_than_u32:
-            case Opcode::logical_and:
-            case Opcode::logical_or:
-            case Opcode::add_f32:
-            case Opcode::subtract_f32:
-            case Opcode::multiply_f32:
-                add_user(instruction.src0, reference);
-                add_user(instruction.src1, reference);
-                break;
-            case Opcode::logical_not:
-            case Opcode::negate_f32:
-                add_user(instruction.src0, reference);
-                break;
-            case Opcode::select_u32:
-                add_user(instruction.src0, reference);
-                add_user(instruction.src1, reference);
-                add_user(instruction.src2, reference);
-                break;
-            case Opcode::parameter_u32:
-            case Opcode::parameter_bool:
-            case Opcode::constant_u32:
-            case Opcode::constant_bool:
-            case Opcode::parameter_f32:
-            case Opcode::constant_f32:
-                break;
-            }
-        }
-    }
+    aliases.reserve(instruction_count);
 
     std::size_t folded_count = 0U;
-    while (!worklist.empty()) {
-        const ValueId newly_constant = worklist.back();
-        worklist.pop_back();
-        const auto found_users = users.find(newly_constant);
-        if (found_users == users.end()) {
-            continue;
+    // Iterate constant propagation and exact u32 identities to a fixed point.
+    // Aliases always point to an already-dominating operand, so replacing a
+    // use preserves SSA semantics and allows DCE to remove the old operation.
+    for (std::size_t iteration = 0U;
+         iteration <= instruction_count; ++iteration) {
+        constants.clear();
+        users.clear();
+        worklist.clear();
+
+        for (std::size_t block_index = 0U;
+             block_index < candidate.blocks.size(); ++block_index) {
+            const BasicBlock& block = candidate.blocks[block_index];
+            for (std::size_t instruction_index = 0U;
+                 instruction_index < block.instructions.size();
+                 ++instruction_index) {
+                const Instruction& instruction = block.instructions[instruction_index];
+                if (aliases.contains(instruction.result)) continue;
+
+                if (instruction.opcode == Opcode::constant_u32 ||
+                    instruction.opcode == Opcode::constant_bool) {
+                    const ValueType type = instruction.opcode == Opcode::constant_u32
+                        ? ValueType::u32 : ValueType::boolean;
+                    constants.insert_or_assign(
+                        instruction.result,
+                        ConstantValue{type, instruction.immediate});
+                    worklist.push_back(instruction.result);
+                    continue;
+                }
+
+                const InstructionRef reference{block_index, instruction_index};
+                switch (instruction.opcode) {
+                case Opcode::add_u32:
+                case Opcode::subtract_u32:
+                case Opcode::multiply_u32:
+                case Opcode::xor_u32:
+                case Opcode::and_u32:
+                case Opcode::or_u32:
+                case Opcode::equal_u32:
+                case Opcode::unsigned_less_than_u32:
+                case Opcode::logical_and:
+                case Opcode::logical_or:
+                case Opcode::add_f32:
+                case Opcode::subtract_f32:
+                case Opcode::multiply_f32:
+                    users[instruction.src0].push_back(reference);
+                    users[instruction.src1].push_back(reference);
+                    break;
+                case Opcode::logical_not:
+                case Opcode::negate_f32:
+                    users[instruction.src0].push_back(reference);
+                    break;
+                case Opcode::select_u32:
+                    users[instruction.src0].push_back(reference);
+                    users[instruction.src1].push_back(reference);
+                    users[instruction.src2].push_back(reference);
+                    break;
+                case Opcode::parameter_u32:
+                case Opcode::parameter_bool:
+                case Opcode::constant_u32:
+                case Opcode::constant_bool:
+                case Opcode::parameter_f32:
+                case Opcode::constant_f32:
+                    break;
+                }
+            }
         }
 
-        for (const InstructionRef reference : found_users->second) {
-            Instruction& instruction =
-                candidate.blocks[reference.block_index]
-                    .instructions[reference.instruction_index];
-            if (is_constant(instruction.opcode) ||
-                is_parameter(instruction.opcode)) {
-                continue;
-            }
+        while (!worklist.empty()) {
+            const ValueId newly_constant = worklist.back();
+            worklist.pop_back();
+            const auto found_users = users.find(newly_constant);
+            if (found_users == users.end()) continue;
 
-            ConstantValue folded{};
-            if (!fold_instruction(instruction, constants, folded)) {
-                continue;
-            }
+            for (const InstructionRef reference : found_users->second) {
+                Instruction& instruction =
+                    candidate.blocks[reference.block_index]
+                        .instructions[reference.instruction_index];
+                if (aliases.contains(instruction.result) ||
+                    is_constant(instruction.opcode) ||
+                    is_parameter(instruction.opcode)) {
+                    continue;
+                }
 
-            constants.insert_or_assign(instruction.result, folded);
-            worklist.push_back(instruction.result);
-            ++folded_count;
+                ConstantValue folded{};
+                if (!fold_instruction(instruction, constants, folded)) continue;
+                constants.insert_or_assign(instruction.result, folded);
+                worklist.push_back(instruction.result);
+                ++folded_count;
+            }
+        }
+
+        bool simplified_any = false;
+        for (BasicBlock& block : candidate.blocks) {
+            for (Instruction& instruction : block.instructions) {
+                if (aliases.contains(instruction.result) ||
+                    is_constant(instruction.opcode) ||
+                    is_parameter(instruction.opcode)) {
+                    continue;
+                }
+                instruction.src0 = resolve_alias(instruction.src0, aliases);
+                instruction.src1 = resolve_alias(instruction.src1, aliases);
+                instruction.src2 = resolve_alias(instruction.src2, aliases);
+
+                ValueId replacement = kInvalidValue;
+                ConstantValue folded{};
+                bool produces_constant = false;
+                if (!simplify_algebraic_identity(
+                        instruction, constants, replacement, folded,
+                        produces_constant)) {
+                    continue;
+                }
+
+                if (produces_constant) {
+                    instruction.opcode = folded.type == ValueType::u32
+                        ? Opcode::constant_u32 : Opcode::constant_bool;
+                    instruction.src0 = kInvalidValue;
+                    instruction.src1 = kInvalidValue;
+                    instruction.src2 = kInvalidValue;
+                    instruction.immediate = folded.bits;
+                    ++folded_count;
+                } else if (replacement != kInvalidValue) {
+                    aliases.emplace(instruction.result, replacement);
+                } else {
+                    continue;
+                }
+                simplified_any = true;
+            }
+        }
+
+        if (!simplified_any) break;
+
+        for (BasicBlock& block : candidate.blocks) {
+            for (PhiNode& phi : block.phis) {
+                for (PhiIncoming& incoming : phi.incoming) {
+                    incoming.value = resolve_alias(incoming.value, aliases);
+                }
+            }
+            for (Instruction& instruction : block.instructions) {
+                instruction.src0 = resolve_alias(instruction.src0, aliases);
+                instruction.src1 = resolve_alias(instruction.src1, aliases);
+                instruction.src2 = resolve_alias(instruction.src2, aliases);
+            }
+            block.terminator.condition =
+                resolve_alias(block.terminator.condition, aliases);
+            block.terminator.selector =
+                resolve_alias(block.terminator.selector, aliases);
+            block.terminator.return_value =
+                resolve_alias(block.terminator.return_value, aliases);
         }
     }
 
