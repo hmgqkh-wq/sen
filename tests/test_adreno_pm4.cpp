@@ -92,3 +92,38 @@ RIFT_TEST(test_adreno_type7_stream_validator_rejects_truncation_and_bad_headers)
     RIFT_CHECK(!validate_adreno_type7_stream(
         std::span<const std::uint32_t>{}));
 }
+
+
+RIFT_TEST(test_adreno_type7_cp_mem_write_packet) {
+    using namespace rift::platform;
+
+    std::array<std::uint32_t, 4U> packet{};
+    std::size_t written = 99U;
+    constexpr std::uint64_t address = 0x0000001212345678ULL;
+    constexpr std::uint32_t value = 0xA840C0DEU;
+
+    RIFT_CHECK(emit_adreno_type7_cp_mem_write(
+        packet, written, address, value));
+    RIFT_CHECK(written == 4U);
+    RIFT_CHECK(packet[0] == 0x703D8003U);
+    RIFT_CHECK(packet[1] == 0x12345678U);
+    RIFT_CHECK(packet[2] == 0x00000012U);
+    RIFT_CHECK(packet[3] == value);
+    RIFT_CHECK(validate_adreno_type7_stream(packet));
+
+    std::array<std::uint32_t, 3U> too_small{};
+    written = 99U;
+    RIFT_CHECK(!emit_adreno_type7_cp_mem_write(
+        too_small, written, address, value));
+    RIFT_CHECK(written == 0U);
+
+    written = 99U;
+    RIFT_CHECK(!emit_adreno_type7_cp_mem_write(
+        packet, written, 0U, value));
+    RIFT_CHECK(written == 0U);
+
+    written = 99U;
+    RIFT_CHECK(!emit_adreno_type7_cp_mem_write(
+        packet, written, address + 1U, value));
+    RIFT_CHECK(written == 0U);
+}
