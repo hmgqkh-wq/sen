@@ -9,7 +9,9 @@ RIFT_TEST(test_kgsl_context_flag_composition) {
     using namespace rift::platform;
 
     const KgslContextOptions defaults{};
-    RIFT_CHECK(kgsl_context_flags(defaults) == 0x00500012U);
+    // Production contexts allow the kernel to manage GMEM as required by
+    // graphics workloads; NO_GMEM_ALLOC is opt-in for probe-only contexts.
+    RIFT_CHECK(kgsl_context_flags(defaults) == 0x00500010U);
 
     const KgslContextOptions compute_like{
         false, false, false};
@@ -18,6 +20,10 @@ RIFT_TEST(test_kgsl_context_flag_composition) {
     const KgslContextOptions no_preamble{
         true, false, true};
     RIFT_CHECK(kgsl_context_flags(no_preamble) == 0x00500002U);
+
+    const KgslContextOptions probe_only{
+        true, true, true};
+    RIFT_CHECK(kgsl_context_flags(probe_only) == 0x00500012U);
 }
 
 RIFT_TEST(test_host_kgsl_context_is_platform_gated) {
