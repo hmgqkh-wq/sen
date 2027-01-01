@@ -76,6 +76,8 @@ private:
     void* mapping_{nullptr};
 };
 
+class KgslContext;
+
 class KgslDevice final {
 public:
     KgslDevice() noexcept = default;
@@ -102,6 +104,7 @@ public:
     void reset() noexcept;
 
 private:
+    friend class KgslContext;
     int descriptor_{-1};
 };
 
