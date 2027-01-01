@@ -312,8 +312,11 @@ RIFT_TEST(test_adreno840_type4_compute_register_stream_fail_closed) {
     RIFT_CHECK(!validate_adreno840_type4_compute_register_stream(
         good, 0x44050A30U));
 
-    const std::array<std::uint32_t, 2U> global_register{
-        0x40AB0001U, 0x00000001U};
+    std::uint32_t non_compute_header = 0U;
+    RIFT_CHECK(make_adreno_type4_header(0x08500U, 1U, non_compute_header));
+    const std::array<std::uint32_t, 2U> non_compute_register{
+        non_compute_header, 0x00000001U};
+    RIFT_CHECK(validate_adreno_type4_header(non_compute_header));
     RIFT_CHECK(!validate_adreno840_type4_compute_register_stream(
-        global_register, kAdreno840ChipId));
+        non_compute_register, kAdreno840ChipId));
 }
