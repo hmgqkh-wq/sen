@@ -6,6 +6,7 @@
 #include <spirv-tools/libspirv.hpp>
 #include <spirv/unified1/spirv.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -158,6 +159,187 @@ void add_diagnostic(CfgLoweringResult& result,
                     const std::size_t instruction_index,
                     std::string message) {
     result.diagnostics.push_back({instruction_index, std::move(message)});
+}
+
+struct MemoryEffectRef final {
+    std::size_t source_instruction_index{0U};
+    bool is_load{false};
+    std::size_t access_index{0U};
+};
+
+bool build_memory_effect_ssa(
+    CfgLoweringResult& result,
+    std::string& diagnostic) {
+    const std::vector<BasicBlock>& blocks = result.function.blocks;
+    if (blocks.empty()) {
+        diagnostic = "memory effects cannot be attached to an empty CFG";
+        return false;
+    }
+
+    std::unordered_map<BlockId, std::size_t> block_indices;
+    block_indices.reserve(blocks.size());
+    for (std::size_t index = 0U; index < blocks.size(); ++index) {
+        if (!block_indices.emplace(blocks[index].id, index).second) {
+            diagnostic = "memory-effect CFG contains duplicate block IDs";
+            return false;
+        }
+    }
+
+    std::vector<std::vector<std::size_t>> predecessors(blocks.size());
+    const auto add_predecessor = [&](const std::size_t source,
+                                     const BlockId target) {
+        const auto found = block_indices.find(target);
+        if (found == block_indices.end()) {
+            diagnostic = "memory-effect CFG contains an unknown branch target";
+            return false;
+        }
+        auto& incoming = predecessors[found->second];
+        if (std::find(incoming.begin(), incoming.end(), source) == incoming.end())
+            incoming.push_back(source);
+        return true;
+    };
+
+    for (std::size_t source = 0U; source < blocks.size(); ++source) {
+        const rift::ir::Terminator& terminator = blocks[source].terminator;
+        switch (terminator.kind) {
+        case TerminatorKind::branch:
+            if (!add_predecessor(source, terminator.target)) return false;
+            break;
+        case TerminatorKind::conditional_branch:
+            if (!add_predecessor(source, terminator.true_target) ||
+                !add_predecessor(source, terminator.false_target)) return false;
+            break;
+        case TerminatorKind::switch_branch:
+            if (!add_predecessor(source, terminator.target)) return false;
+            for (const rift::ir::SwitchCase& item : terminator.switch_cases)
+                if (!add_predecessor(source, item.target)) return false;
+            break;
+        case TerminatorKind::return_value:
+        case TerminatorKind::return_void:
+        case TerminatorKind::unreachable:
+            break;
+        }
+    }
+
+    if (!predecessors.front().empty()) {
+        diagnostic = "memory-effect entry block unexpectedly has predecessors";
+        return false;
+    }
+
+    std::vector<std::vector<MemoryEffectRef>> effects_by_block(blocks.size());
+    const auto append_ref = [&](const BlockId block,
+                                const std::size_t source_index,
+                                const bool is_load,
+                                const std::size_t access_index) {
+        const auto found = block_indices.find(block);
+        if (found == block_indices.end()) {
+            diagnostic = "memory operation references an unknown source block";
+            return false;
+        }
+        effects_by_block[found->second].push_back(
+            {source_index, is_load, access_index});
+        return true;
+    };
+
+    for (std::size_t index = 0U; index < result.buffer_loads.size(); ++index) {
+        const BufferLoadInfo& load = result.buffer_loads[index];
+        if (!append_ref(load.source_block, load.source_instruction_index,
+                        true, index)) return false;
+    }
+    for (std::size_t index = 0U; index < result.buffer_stores.size(); ++index) {
+        const BufferStoreInfo& store = result.buffer_stores[index];
+        if (!append_ref(store.source_block, store.source_instruction_index,
+                        false, index)) return false;
+    }
+
+    result.memory_effect_phis.clear();
+    result.block_memory_effects.clear();
+    result.block_memory_effects.resize(blocks.size());
+    MemoryEffectTokenId next_token = 1U;
+    const auto allocate_token = [&next_token](MemoryEffectTokenId& token) {
+        if (next_token == kInvalidMemoryEffectToken) return false;
+        token = next_token++;
+        return true;
+    };
+
+    // Explicit phis make loop back-edges independent of textual block order.
+    for (std::size_t index = 0U; index < blocks.size(); ++index) {
+        BlockMemoryEffect& block_effect = result.block_memory_effects[index];
+        block_effect.block = blocks[index].id;
+        if (index == 0U) {
+            block_effect.entry = kInitialMemoryEffectToken;
+        } else {
+            if (predecessors[index].empty()) {
+                diagnostic = "non-entry block has no predecessor for its memory-effect phi";
+                return false;
+            }
+            MemoryEffectPhi phi;
+            phi.block = blocks[index].id;
+            if (!allocate_token(phi.result)) {
+                diagnostic = "memory-effect token ID space is exhausted";
+                return false;
+            }
+            block_effect.entry = phi.result;
+            result.memory_effect_phis.push_back(std::move(phi));
+        }
+    }
+
+    for (std::size_t block_index = 0U;
+         block_index < blocks.size(); ++block_index) {
+        auto& refs = effects_by_block[block_index];
+        std::sort(refs.begin(), refs.end(),
+                  [](const MemoryEffectRef& lhs, const MemoryEffectRef& rhs) {
+                      return lhs.source_instruction_index <
+                             rhs.source_instruction_index;
+                  });
+        for (std::size_t index = 1U; index < refs.size(); ++index) {
+            if (refs[index - 1U].source_instruction_index ==
+                refs[index].source_instruction_index) {
+                diagnostic = "two memory effects share one source instruction index";
+                return false;
+            }
+        }
+
+        MemoryEffectTokenId current = result.block_memory_effects[block_index].entry;
+        for (const MemoryEffectRef& ref : refs) {
+            MemoryEffectTokenId output = kInvalidMemoryEffectToken;
+            if (!allocate_token(output)) {
+                diagnostic = "memory-effect token ID space is exhausted";
+                return false;
+            }
+            if (ref.is_load) {
+                BufferLoadInfo& load = result.buffer_loads[ref.access_index];
+                load.effect_in = current;
+                load.effect_out = output;
+            } else {
+                BufferStoreInfo& store = result.buffer_stores[ref.access_index];
+                store.effect_in = current;
+                store.effect_out = output;
+            }
+            current = output;
+        }
+        result.block_memory_effects[block_index].exit = current;
+    }
+
+    // Fill predecessor tokens after all block exits are known. This supports
+    // loop-carried effects and multi-predecessor control-flow joins.
+    for (MemoryEffectPhi& phi : result.memory_effect_phis) {
+        const auto block = block_indices.find(phi.block);
+        if (block == block_indices.end()) {
+            diagnostic = "memory-effect phi references an unknown block";
+            return false;
+        }
+        for (const std::size_t predecessor : predecessors[block->second]) {
+            phi.incoming.push_back({
+                blocks[predecessor].id,
+                result.block_memory_effects[predecessor].exit});
+        }
+        if (phi.incoming.size() != predecessors[block->second].size()) {
+            diagnostic = "memory-effect phi is missing a predecessor token";
+            return false;
+        }
+    }
+    return true;
 }
 
 } // namespace
