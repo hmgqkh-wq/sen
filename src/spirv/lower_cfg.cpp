@@ -161,6 +161,15 @@ void add_diagnostic(CfgLoweringResult& result,
     result.diagnostics.push_back({instruction_index, std::move(message)});
 }
 
+void clear_partial_result(CfgLoweringResult& result) {
+    result.function = GraphFunction{};
+    result.parameter_uniformity.clear();
+    result.buffer_loads.clear();
+    result.buffer_stores.clear();
+    result.memory_effect_phis.clear();
+    result.block_memory_effects.clear();
+}
+
 struct MemoryEffectRef final {
     std::size_t source_instruction_index{0U};
     bool is_load{false};
@@ -1665,16 +1674,34 @@ CfgLoweringResult lower_scalar_cfg_function(
         return result;
     }
 
-    if (!result.buffer_loads.empty()) {
+    for (const BufferStoreInfo& store : result.buffer_stores) {
+        const auto value_type = lowered_types.find(store.stored_value);
+        const auto dynamic_type = store.dynamic_index == kInvalidValue
+            ? lowered_types.end() : lowered_types.find(store.dynamic_index);
+        const bool invalid_dynamic =
+            store.dynamic_index == kInvalidValue
+                ? store.array_stride_bytes != 0U
+                : (store.array_stride_bytes == 0U ||
+                   dynamic_type == lowered_types.end() ||
+                   dynamic_type->second != ValueType::u32);
+        if (value_type == lowered_types.end() ||
+            value_type->second != ValueType::u32 ||
+            store.access_size_bytes != 4U || invalid_dynamic) {
+            add_diagnostic(result, instruction_index,
+                           "buffer-store provenance is inconsistent with lowered SSA values or address");
+            clear_partial_result(result);
+            return result;
+        }
+    }
+
+    if (!result.buffer_loads.empty() || !result.buffer_stores.empty()) {
         const rift::ir::UniformityResult uniformity =
             rift::ir::analyze_uniformity(
                 result.function, result.parameter_uniformity);
         if (!uniformity.valid) {
             add_diagnostic(result, instruction_index,
-                           "could not classify descriptor-backed load addresses");
-            result.function = GraphFunction{};
-            result.parameter_uniformity.clear();
-            result.buffer_loads.clear();
+                           "could not classify descriptor-backed memory addresses");
+            clear_partial_result(result);
             return result;
         }
         for (BufferLoadInfo& load : result.buffer_loads) {
@@ -1682,6 +1709,21 @@ CfgLoweringResult lower_scalar_cfg_function(
                 load.dynamic_index == kInvalidValue
                     ? rift::ir::Uniformity::uniform
                     : uniformity.value_of(load.dynamic_index);
+        }
+        for (BufferStoreInfo& store : result.buffer_stores) {
+            store.address_uniformity =
+                store.dynamic_index == kInvalidValue
+                    ? rift::ir::Uniformity::uniform
+                    : uniformity.value_of(store.dynamic_index);
+        }
+
+        std::string effect_diagnostic;
+        if (!build_memory_effect_ssa(result, effect_diagnostic)) {
+            add_diagnostic(result, instruction_index,
+                           "memory-effect SSA construction failed: " +
+                               effect_diagnostic);
+            clear_partial_result(result);
+            return result;
         }
     }
 
