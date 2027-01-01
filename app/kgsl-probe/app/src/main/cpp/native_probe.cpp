@@ -14,6 +14,8 @@
 
 namespace {
 
+constexpr std::uint32_t kAdreno840ChipId = 0x44050A31U;
+
 const char* json_bool(const bool value) noexcept {
     return value ? "true" : "false";
 }
@@ -92,6 +94,8 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
     std::size_t nop_packet_dwords = 0U;
     const bool nop_packet_built =
         rift::platform::emit_adreno_type7_cp_nop(nop_packet, nop_packet_dwords);
+    const bool nop_target_gate_passed =
+        result.device_info_valid && info.chip_id == kAdreno840ChipId;
     rift::platform::KgslBuffer runtime_command_buffer;
     rift::platform::KgslMemoryResult runtime_command_alloc{};
     bool runtime_command_mapped = false;
@@ -99,7 +103,7 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
     bool runtime_nop_timestamp_retired = false;
     rift::platform::KgslSubmissionResult runtime_nop_submit{};
     rift::platform::KgslContextResult runtime_nop_wait{};
-    if (runtime_context_create && nop_packet_built) {
+    if (runtime_context_create && nop_packet_built && nop_target_gate_passed) {
         runtime_command_alloc = runtime_device.allocate_buffer(
             4096U, runtime_command_buffer, true,
             rift::platform::KgslMemoryUsage::command);
@@ -313,8 +317,12 @@ Java_org_a840forge_riftprobe_MainActivity_nativeProbeJson(
         runtime_context_create.system_error,
         json_bool(static_cast<bool>(runtime_context_destroy)),
         runtime_context_destroy.system_error,
+        json_bool(nop_target_gate_passed),
         json_bool(nop_packet_built),
+        static_cast<unsigned int>(nop_packet[0]),
+        static_cast<unsigned long long>(nop_packet_dwords),
         json_bool(static_cast<bool>(runtime_command_alloc)),
+        runtime_command_alloc.system_error,
         json_bool(runtime_command_mapped),
         json_bool(runtime_nop_submit_attempted),
         json_bool(static_cast<bool>(runtime_nop_submit)),
