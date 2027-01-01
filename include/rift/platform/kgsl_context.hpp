@@ -2,8 +2,8 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <span>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace rift::platform {
@@ -139,11 +139,21 @@ private:
         std::vector<std::shared_ptr<void>> resources;
     };
 
+    // Allocated before the KGSL context is created. If GPU retirement cannot
+    // be confirmed during destruction, this pre-existing node takes ownership
+    // of the fd, context ID and pending resource leases without allocating.
+    struct QuarantinedContext final {
+        int descriptor{-1};
+        std::uint32_t context_id{0U};
+        std::vector<PendingSubmission> submissions;
+    };
+
     int descriptor_{-1};
     std::uint64_t owner_token_{0U};
     std::uint32_t id_{0U};
     std::uint32_t flags_{0U};
     std::vector<PendingSubmission> pending_submissions_;
+    std::unique_ptr<QuarantinedContext> quarantine_reserve_;
 };
 
 } // namespace rift::platform
