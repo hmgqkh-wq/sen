@@ -323,6 +323,8 @@ OpName %main "main"
 OpName %load_element "load_element"
 OpName %load_element_divergent "load_element_divergent"
 OpName %load_element_unknown "load_element_unknown"
+OpName %modify_element "modify_element"
+OpName %store_diamond "store_diamond"
 OpDecorate %buffer DescriptorSet 2
 OpDecorate %buffer Binding 7
 OpDecorate %workgroup_id BuiltIn WorkgroupId
@@ -331,6 +333,7 @@ OpDecorate %block Block
 OpMemberDecorate %block 0 Offset 16
 OpDecorate %runtime_u32 ArrayStride 4
 %void = OpTypeVoid
+%bool = OpTypeBool
 %u32 = OpTypeInt 32 0
 %v3u32 = OpTypeVector %u32 3
 %ptr_input_v3u32 = OpTypePointer Input %v3u32
@@ -342,6 +345,8 @@ OpDecorate %runtime_u32 ArrayStride 4
 %void_fn = OpTypeFunction %void
 %load_fn = OpTypeFunction %u32
 %load_param_fn = OpTypeFunction %u32 %u32
+%modify_fn = OpTypeFunction %u32 %u32
+%store_diamond_fn = OpTypeFunction %void %bool %u32
 %zero = OpConstant %u32 0
 %buffer = OpVariable %ptr_storage_block StorageBuffer
 %workgroup_id = OpVariable %ptr_input_v3u32 Input
@@ -378,6 +383,37 @@ OpFunctionEnd
 %unknown_element_ptr = OpAccessChain %ptr_storage_u32 %buffer %zero %external_index
 %unknown_element = OpLoad %u32 %unknown_element_ptr
 OpReturnValue %unknown_element
+OpFunctionEnd
+
+; A write and a later read must be connected by one effect-token chain.
+%modify_element = OpFunction %u32 None %modify_fn
+%payload = OpFunctionParameter %u32
+%modify_entry = OpLabel
+%modify_index_ptr = OpAccessChain %ptr_input_u32 %workgroup_id %zero
+%modify_index = OpLoad %u32 %modify_index_ptr
+%modify_pointer = OpAccessChain %ptr_storage_u32 %buffer %zero %modify_index
+OpStore %modify_pointer %payload
+%modified_value = OpLoad %u32 %modify_pointer
+OpReturnValue %modified_value
+OpFunctionEnd
+
+; The join's memory-effect phi must merge both mutually exclusive store paths.
+%store_diamond = OpFunction %void None %store_diamond_fn
+%condition = OpFunctionParameter %bool
+%diamond_payload = OpFunctionParameter %u32
+%diamond_entry = OpLabel
+OpSelectionMerge %diamond_merge None
+OpBranchConditional %condition %store_left %store_right
+%store_left = OpLabel
+%left_pointer = OpAccessChain %ptr_storage_u32 %buffer %zero %zero
+OpStore %left_pointer %diamond_payload
+OpBranch %diamond_merge
+%store_right = OpLabel
+%right_pointer = OpAccessChain %ptr_storage_u32 %buffer %zero %zero
+OpStore %right_pointer %diamond_payload
+OpBranch %diamond_merge
+%diamond_merge = OpLabel
+OpReturn
 OpFunctionEnd
 )";
 
@@ -1395,6 +1431,81 @@ RIFT_TEST(test_spirv_cfg_extracts_storage_buffer_load_provenance) {
     RIFT_CHECK(unknown.buffer_loads[0U].address_uniformity ==
                rift::ir::Uniformity::unknown);
 }
+RIFT_TEST(test_spirv_cfg_builds_ordered_memory_effect_chain) {
+    const std::vector<std::uint32_t> words = assemble(kStorageBufferLoadModule);
+    RIFT_CHECK(!words.empty());
+    const auto lowered =
+        rift::spirv::lower_scalar_cfg_function(words, "modify_element");
+    if (!lowered.success) {
+        for (const auto& diagnostic : lowered.diagnostics) {
+            std::cerr << "memory effect chain lowering diagnostic: "
+                      << diagnostic.message << '\\n';
+        }
+    }
+    RIFT_CHECK(lowered.success);
+    RIFT_CHECK(lowered.buffer_stores.size() == 1U);
+    RIFT_CHECK(lowered.buffer_loads.size() == 1U);
+    const auto& store = lowered.buffer_stores[0U];
+    const auto& load = lowered.buffer_loads[0U];
+    RIFT_CHECK(store.stored_value ==
+               lowered.function.blocks.front().instructions[0U].result);
+    RIFT_CHECK(store.descriptor_set == 2U);
+    RIFT_CHECK(store.binding == 7U);
+    RIFT_CHECK(store.resource_class ==
+               rift::spirv::BufferResourceClass::storage_buffer);
+    RIFT_CHECK(store.base_offset_bytes == 16U);
+    RIFT_CHECK(store.address_uniformity == rift::ir::Uniformity::uniform);
+    RIFT_CHECK(store.effect_in == rift::spirv::kInitialMemoryEffectToken);
+    RIFT_CHECK(store.effect_out != rift::spirv::kInvalidMemoryEffectToken);
+    RIFT_CHECK(load.effect_in == store.effect_out);
+    RIFT_CHECK(load.effect_out != rift::spirv::kInvalidMemoryEffectToken);
+    RIFT_CHECK(lowered.block_memory_effects.size() == 1U);
+    RIFT_CHECK(lowered.block_memory_effects[0U].entry ==
+               rift::spirv::kInitialMemoryEffectToken);
+    RIFT_CHECK(lowered.block_memory_effects[0U].exit == load.effect_out);
+    RIFT_CHECK(store.source_instruction_index < load.source_instruction_index);
+    RIFT_CHECK(load.result != store.stored_value);
+}
+
+RIFT_TEST(test_spirv_cfg_merges_memory_effects_at_control_flow_join) {
+    const std::vector<std::uint32_t> words = assemble(kStorageBufferLoadModule);
+    RIFT_CHECK(!words.empty());
+    const auto lowered =
+        rift::spirv::lower_scalar_cfg_function(words, "store_diamond");
+    if (!lowered.success) {
+        for (const auto& diagnostic : lowered.diagnostics) {
+            std::cerr << "memory effect phi lowering diagnostic: "
+                      << diagnostic.message << '\\n';
+        }
+    }
+    RIFT_CHECK(lowered.success);
+    RIFT_CHECK(lowered.buffer_stores.size() == 2U);
+    RIFT_CHECK(lowered.buffer_loads.empty());
+    RIFT_CHECK(lowered.memory_effect_phis.size() == 3U);
+    RIFT_CHECK(lowered.block_memory_effects.size() == 4U);
+
+    const auto find_phi = [&lowered](const rift::ir::BlockId block) {
+        for (const auto& phi : lowered.memory_effect_phis)
+            if (phi.block == block) return &phi;
+        return static_cast<const rift::spirv::MemoryEffectPhi*>(nullptr);
+    };
+    const auto* join_phi = find_phi(lowered.function.blocks[3U].id);
+    RIFT_CHECK(join_phi != nullptr);
+    RIFT_CHECK(join_phi->incoming.size() == 2U);
+    RIFT_CHECK(lowered.buffer_stores[0U].effect_out !=
+               lowered.buffer_stores[1U].effect_out);
+    bool saw_left = false;
+    bool saw_right = false;
+    for (const auto& incoming : join_phi->incoming) {
+        if (incoming.predecessor == lowered.buffer_stores[0U].source_block)
+            saw_left = incoming.token == lowered.buffer_stores[0U].effect_out;
+        if (incoming.predecessor == lowered.buffer_stores[1U].source_block)
+            saw_right = incoming.token == lowered.buffer_stores[1U].effect_out;
+    }
+    RIFT_CHECK(saw_left);
+    RIFT_CHECK(saw_right);
+}
+
 RIFT_TEST(test_spirv_cfg_extracts_uniform_buffer_load_provenance) {
     const std::vector<std::uint32_t> words = assemble(kUniformBufferLoadModule);
     RIFT_CHECK(!words.empty());

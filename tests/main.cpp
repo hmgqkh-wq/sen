@@ -108,6 +108,8 @@ void test_spirv_cfg_switch_distinct_literals_share_one_phi_predecessor();
 void test_spirv_cfg_emission_rejects_invalid_graph();
 void test_spirv_cfg_lowers_compute_builtin_components_with_uniformity_seeds();
 void test_spirv_cfg_extracts_storage_buffer_load_provenance();
+void test_spirv_cfg_builds_ordered_memory_effect_chain();
+void test_spirv_cfg_merges_memory_effects_at_control_flow_join();
 void test_spirv_cfg_extracts_uniform_buffer_load_provenance();
 
 int main() {
@@ -135,6 +137,8 @@ int main() {
  RIFT_RUN(test_spirv_cfg_emission_rejects_invalid_graph);
  RIFT_RUN(test_spirv_cfg_lowers_compute_builtin_components_with_uniformity_seeds);
  RIFT_RUN(test_spirv_cfg_extracts_storage_buffer_load_provenance);
+ RIFT_RUN(test_spirv_cfg_builds_ordered_memory_effect_chain);
+ RIFT_RUN(test_spirv_cfg_merges_memory_effects_at_control_flow_join);
  RIFT_RUN(test_spirv_cfg_extracts_uniform_buffer_load_provenance);
  RIFT_RUN(test_cfg_accepts_diamond_with_typed_phi);
  RIFT_RUN(test_cfg_rejects_phi_missing_predecessor_input);
