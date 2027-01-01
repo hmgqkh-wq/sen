@@ -65,3 +65,9 @@ This is a host-tested execution-fabric contract, not yet a QNN backend, shared-m
 The runtime execution planner compiles nodes into a deterministic DAG. Explicit dependencies are combined with byte-range hazards: read-after-write, write-after-read and write-after-write. Read/read pairs and disjoint byte ranges remain independent. Cross-domain dependencies carry visibility metadata and request a transfer when neither side uses the shared-memory domain. A stable Kahn traversal emits parallel waves; cyclic or malformed graphs fail closed.
 
 The current implementation is a host-side planning primitive. It does not yet record Vulkan command buffers, invoke QNN, allocate/import shared buffers, or execute waves. Backend dispatch remains the responsibility of the provider/runtime integration. Resource IDs are opaque logical identities and must be assigned consistently by a future Vulkan/resource frontend.
+
+## Strict CPU / translator boundary
+
+RIFT is not an x86/x86-64-to-ARM dynamic binary translator and will not reproduce FEX, Box64, Cross86, Wine, Proton, or a native game CPU runtime. No game guest instruction stream is accepted or translated by the RIFT CPU backend. Existing platform translators remain responsible for game CPU execution and are not replaced or forked by this project.
+
+The RIFT CPU backend is restricted to RIFT-owned host work: shader parsing/compilation, graph analysis, scheduling, cache management, workload preparation and validation. Graphics execution is handled through the RIFT Vulkan/GPU path. Optional NPU providers may run suitable auxiliary inference workloads, not guest CPU instructions or rasterization. This boundary is a project invariant.

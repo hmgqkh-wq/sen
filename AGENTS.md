@@ -82,3 +82,7 @@ For every GPU timestamp interval, specify exactly which dispatches, buffer acces
 - Pinned SPIRV-Tools/SPIR-V-Headers and target definitions: root `CMakeLists.txt`.
 
 When reporting completion, include the commit, CI run, artifact identity, validation performed, and remaining device-only checks. Be direct about blockers. Never promise background work.
+
+## Explicit non-goal: guest CPU translation
+
+Do not implement, prototype, or propose an RIFT x86/x86-64/ARM guest CPU translator or a parallel replacement for FEX, Box64, Cross86, or a host's native CPU translation. The RIFT CPU backend is only for RIFT-owned compiler/runtime/scheduler/cache/validation work. Existing host CPU execution remains untouched. Keep engineering effort on the independent graphics compiler, Vulkan execution layer/ICD, Adreno backend, resource graph, and optional auxiliary accelerator providers.

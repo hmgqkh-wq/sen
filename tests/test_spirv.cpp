@@ -23,6 +23,29 @@ OpReturn
 OpFunctionEnd
 )";
 
+
+constexpr std::string_view kDescriptorArrayReflection = R"(
+OpCapability Shader
+OpMemoryModel Logical GLSL450
+OpEntryPoint GLCompute %main "main"
+OpExecutionMode %main LocalSize 1 1 1
+OpDecorate %images DescriptorSet 2
+OpDecorate %images Binding 5
+%void = OpTypeVoid
+%function = OpTypeFunction %void
+%float = OpTypeFloat 32
+%u32 = OpTypeInt 32 0
+%three = OpConstant %u32 3
+%image = OpTypeImage %float 2D 0 0 0 1 Unknown
+%array = OpTypeArray %image %three
+%ptr = OpTypePointer UniformConstant %array
+%images = OpVariable %ptr UniformConstant
+%main = OpFunction %void None %function
+%label = OpLabel
+OpReturn
+OpFunctionEnd
+)";
+
 constexpr std::string_view kStorageBufferAndPushConstantReflection = R"(
 OpCapability Shader
 OpMemoryModel Logical GLSL450
@@ -171,4 +194,22 @@ RIFT_TEST(test_spirv_reflects_storage_buffer_binding_and_push_constants) {
     RIFT_CHECK(descriptor.readable);
     RIFT_CHECK(!descriptor.writable);
     RIFT_CHECK(report.push_constants.size() == 1U);
+}
+
+RIFT_TEST(test_spirv_reflects_descriptor_array_shape_and_image_kind) {
+    spvtools::SpirvTools assembler(SPV_ENV_VULKAN_1_4);
+    std::vector<std::uint32_t> binary;
+    RIFT_CHECK(assembler.Assemble(
+        kDescriptorArrayReflection.data(),
+        kDescriptorArrayReflection.size(), &binary));
+    const auto report = rift::spirv::validate_module(binary);
+    RIFT_CHECK(report.valid);
+    RIFT_CHECK(report.descriptor_bindings.size() == 1U);
+    const auto& descriptor = report.descriptor_bindings.front();
+    RIFT_CHECK(descriptor.descriptor_set == 2U);
+    RIFT_CHECK(descriptor.binding == 5U);
+    RIFT_CHECK(descriptor.kind == rift::spirv::DescriptorKind::sampled_image);
+    RIFT_CHECK(descriptor.array_rank == 1U);
+    RIFT_CHECK(descriptor.descriptor_count == 3U);
+    RIFT_CHECK(!descriptor.runtime_sized);
 }
