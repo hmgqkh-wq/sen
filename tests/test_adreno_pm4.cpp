@@ -530,3 +530,148 @@ RIFT_TEST(test_adreno840_compute_program_image_plan_requires_shader_base_alignme
     RIFT_CHECK(!validate_adreno840_compute_program_image_stream(
         corrupted, kAdreno840ChipId, aligned, 128U, 128U));
 }
+
+
+RIFT_TEST(test_adreno840_u32_uav_descriptor_encodes_a8xx_desc_buffer) {
+    using namespace rift::platform;
+
+    const Adreno840U32UavBuffer buffer{
+        0x0000001212345678ULL, 1024U};
+    Adreno840U32UavDescriptor descriptor{};
+    RIFT_CHECK(make_adreno840_u32_uav_descriptor(
+        kAdreno840ChipId, buffer, descriptor));
+    RIFT_CHECK(descriptor.words[0U] == 0x12345678U);
+    RIFT_CHECK(descriptor.words[1U] == 0x00180012U);
+    RIFT_CHECK(descriptor.words[2U] == 256U);
+    RIFT_CHECK(descriptor.words[3U] == 0x00112C4BU);
+    RIFT_CHECK(descriptor.words[4U] == 0U);
+    for (std::size_t i = 5U; i < descriptor.words.size(); ++i) {
+        RIFT_CHECK(descriptor.words[i] == 0U);
+    }
+    RIFT_CHECK(validate_adreno840_u32_uav_descriptor(
+        descriptor, kAdreno840ChipId, buffer));
+}
+
+RIFT_TEST(test_adreno840_u32_uav_descriptor_rejects_bad_buffer_ranges) {
+    using namespace rift::platform;
+
+    Adreno840U32UavDescriptor descriptor{};
+    RIFT_CHECK(!make_adreno840_u32_uav_descriptor(
+        0x44050A30U, {0x12345678ULL, 64U}, descriptor));
+    RIFT_CHECK(!make_adreno840_u32_uav_descriptor(
+        kAdreno840ChipId, {0U, 64U}, descriptor));
+    RIFT_CHECK(!make_adreno840_u32_uav_descriptor(
+        kAdreno840ChipId, {0x1234567AULL, 64U}, descriptor));
+    RIFT_CHECK(!make_adreno840_u32_uav_descriptor(
+        kAdreno840ChipId, {0x12345678ULL, 0U}, descriptor));
+    RIFT_CHECK(!make_adreno840_u32_uav_descriptor(
+        kAdreno840ChipId, {0x12345678ULL, 66U}, descriptor));
+    RIFT_CHECK(!make_adreno840_u32_uav_descriptor(
+        kAdreno840ChipId, {(std::uint64_t{1U} << 49U), 64U}, descriptor));
+    RIFT_CHECK(!make_adreno840_u32_uav_descriptor(
+        kAdreno840ChipId, {(std::uint64_t{1U} << 49U) - 3U, 8U}, descriptor));
+}
+
+RIFT_TEST(test_adreno840_u32_uav_descriptor_table_emits_atomically) {
+    using namespace rift::platform;
+
+    const std::array<Adreno840U32UavBuffer, 2U> buffers{{
+        {0x0000001212345678ULL, 1024U},
+        {0x0000001223456780ULL, 64U}
+    }};
+    std::array<std::uint32_t, 32U> table{};
+    std::size_t written = 0U;
+    RIFT_CHECK(emit_adreno840_u32_uav_descriptor_table(
+        table, written, kAdreno840ChipId, buffers));
+    RIFT_CHECK(written == table.size());
+    RIFT_CHECK(table[0U] == 0x12345678U);
+    RIFT_CHECK(table[2U] == 256U);
+    RIFT_CHECK(table[16U] == 0x23456780U);
+    RIFT_CHECK(table[18U] == 16U);
+    RIFT_CHECK(validate_adreno840_u32_uav_descriptor_table(
+        table, kAdreno840ChipId, buffers));
+
+    auto damaged = table;
+    damaged[19U] ^= 0x1U;
+    RIFT_CHECK(!validate_adreno840_u32_uav_descriptor_table(
+        damaged, kAdreno840ChipId, buffers));
+
+    std::array<std::uint32_t, 31U> too_small{};
+    too_small.fill(0xDEADBEEFU);
+    written = 99U;
+    RIFT_CHECK(!emit_adreno840_u32_uav_descriptor_table(
+        too_small, written, kAdreno840ChipId, buffers));
+    RIFT_CHECK(written == 0U);
+    RIFT_CHECK(too_small[0U] == 0xDEADBEEFU);
+
+    const std::array<Adreno840U32UavBuffer, 2U> invalid{{
+        {0x12345678ULL, 64U}, {0x1234567AULL, 64U}
+    }};
+    table.fill(0xA5A5A5A5U);
+    written = 99U;
+    RIFT_CHECK(!emit_adreno840_u32_uav_descriptor_table(
+        table, written, kAdreno840ChipId, invalid));
+    RIFT_CHECK(written == 0U);
+    RIFT_CHECK(table[0U] == 0xA5A5A5A5U);
+}
+
+RIFT_TEST(test_adreno840_uav_table_state_fragment_encodes_all_bindings) {
+    using namespace rift::platform;
+
+    constexpr std::uint64_t table_address = 0x0000002276543200ULL;
+    Adreno840UavTableStatePlan plan{};
+    RIFT_CHECK(make_adreno840_uav_table_state_plan(
+        kAdreno840ChipId, table_address, 2U, plan));
+    RIFT_CHECK(plan.descriptor_bytes == 128U);
+    RIFT_CHECK(plan.packet_stream.size() == 15U);
+    RIFT_CHECK(plan.packet_stream[0U] == 0x48AB1F01U);
+    RIFT_CHECK(plan.packet_stream[1U] == 0x60U);
+    RIFT_CHECK(plan.packet_stream[2U] == 0x48AB1F01U);
+    RIFT_CHECK(plan.packet_stream[3U] == 0U);
+    RIFT_CHECK(plan.packet_stream[4U] == 0x40A9F802U);
+    RIFT_CHECK(plan.packet_stream[5U] == 0x76543200U);
+    RIFT_CHECK(plan.packet_stream[6U] == 0x22U);
+    RIFT_CHECK(plan.packet_stream[7U] == 0x48AA0001U);
+    RIFT_CHECK(plan.packet_stream[8U] == 2U);
+    RIFT_CHECK(plan.packet_stream[9U] == 0x48A9BB01U);
+    RIFT_CHECK(plan.packet_stream[10U] == 0x00800100U);
+    RIFT_CHECK(plan.packet_stream[11U] == 0x70348003U);
+    RIFT_CHECK(plan.packet_stream[12U] == 0x00B6C000U);
+    RIFT_CHECK(plan.packet_stream[13U] == 0x76543200U);
+    RIFT_CHECK(plan.packet_stream[14U] == 0x22U);
+    RIFT_CHECK(validate_adreno840_uav_table_state_plan(
+        plan, kAdreno840ChipId));
+
+    std::array<std::uint32_t, 15U> emitted{};
+    std::size_t written = 0U;
+    RIFT_CHECK(emit_adreno840_uav_table_state_fragment(
+        emitted, written, kAdreno840ChipId, plan));
+    RIFT_CHECK(written == emitted.size());
+    RIFT_CHECK(emitted == plan.packet_stream);
+    RIFT_CHECK(validate_adreno840_uav_table_state_fragment(
+        emitted, kAdreno840ChipId, table_address, 2U));
+
+    auto wrong_count = emitted;
+    wrong_count[8U] += 1U;
+    RIFT_CHECK(!validate_adreno840_uav_table_state_fragment(
+        wrong_count, kAdreno840ChipId, table_address, 2U));
+}
+
+RIFT_TEST(test_adreno840_uav_table_state_plan_fails_closed) {
+    using namespace rift::platform;
+
+    Adreno840UavTableStatePlan plan{};
+    constexpr std::uint64_t aligned = 0x0000002276543200ULL;
+    RIFT_CHECK(!make_adreno840_uav_table_state_plan(
+        0x44050A30U, aligned, 1U, plan));
+    RIFT_CHECK(!make_adreno840_uav_table_state_plan(
+        kAdreno840ChipId, aligned, 0U, plan));
+    RIFT_CHECK(!make_adreno840_uav_table_state_plan(
+        kAdreno840ChipId, aligned, 128U, plan));
+    RIFT_CHECK(!make_adreno840_uav_table_state_plan(
+        kAdreno840ChipId, aligned + 4U, 1U, plan));
+    RIFT_CHECK(!make_adreno840_uav_table_state_plan(
+        kAdreno840ChipId, (std::uint64_t{1U} << 49U), 1U, plan));
+    RIFT_CHECK(!make_adreno840_uav_table_state_plan(
+        kAdreno840ChipId, (std::uint64_t{1U} << 49U) - 63U, 2U, plan));
+}

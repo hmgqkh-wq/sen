@@ -629,6 +629,295 @@ bool validate_adreno840_compute_program_image_stream(
 }
 
 
+
+namespace {
+
+constexpr std::uint64_t kAdreno840GpuAddressLimit = (std::uint64_t{1U} << 49U) - 1U;
+constexpr std::uint32_t kAdreno840UavBufferType = 0x4U; // A6XX_TEX_BUFFER
+constexpr std::uint32_t kAdreno840R32UintFormat = 0x4BU; // FMT6_32_UINT
+constexpr std::uint32_t kAdreno840SwizzleZero = 0x1U;
+constexpr std::uint32_t kAdreno840SwizzleOne = 0x2U;
+constexpr std::uint32_t kAdreno840SwizzleX = 0x3U;
+constexpr std::uint32_t kAdreno840TileLinear = 0x0U;
+constexpr std::uint32_t kAdreno840StructSizeTexels = 1U;
+
+constexpr std::uint32_t kAdreno840SpUpdateCntlRegister = 0x0AB1FU;
+constexpr std::uint32_t kAdreno840SpCsConfigRegister = 0x0A9BBU;
+constexpr std::uint32_t kAdreno840SpCsUavBaseRegister = 0x0A9F8U;
+constexpr std::uint32_t kAdreno840SpCsUsizeRegister = 0x0AA00U;
+constexpr std::uint32_t kAdreno840SpUpdateCsState = 1U << 5U;
+constexpr std::uint32_t kAdreno840SpUpdateCsUav = 1U << 6U;
+constexpr std::uint32_t kAdreno840SpCsConfigEnabled = 1U << 8U;
+constexpr std::uint32_t kAdreno840SpCsConfigNuavShift = 22U;
+
+constexpr bool valid_adreno840_gpu_range(
+    const std::uint64_t address,
+    const std::uint64_t size) noexcept {
+    return address != 0U && size != 0U &&
+        address <= kAdreno840GpuAddressLimit &&
+        size - 1U <= kAdreno840GpuAddressLimit - address;
+}
+
+} // namespace
+
+bool make_adreno840_u32_uav_descriptor(
+    const std::uint32_t chip_id,
+    const Adreno840U32UavBuffer& buffer,
+    Adreno840U32UavDescriptor& output) noexcept {
+    output = {};
+    if (chip_id != kAdreno840ChipId ||
+        (buffer.gpu_address & 0x3U) != 0U ||
+        buffer.size_bytes == 0U ||
+        (buffer.size_bytes & 0x3U) != 0U ||
+        !valid_adreno840_gpu_range(buffer.gpu_address, buffer.size_bytes)) {
+        return false;
+    }
+
+    const std::uint32_t element_count = buffer.size_bytes / 4U;
+    if (element_count == 0U) return false;
+
+    output.words[0U] =
+        static_cast<std::uint32_t>(buffer.gpu_address & 0xFFFFFFFFU);
+    output.words[1U] =
+        static_cast<std::uint32_t>((buffer.gpu_address >> 32U) & 0x1FFFFU) |
+        (kAdreno840UavBufferType << 17U) |
+        (kAdreno840StructSizeTexels << 20U);
+    output.words[2U] = element_count;
+    output.words[3U] =
+        kAdreno840R32UintFormat |
+        (kAdreno840SwizzleX << 10U) |
+        (kAdreno840SwizzleZero << 13U) |
+        (kAdreno840SwizzleZero << 16U) |
+        (kAdreno840SwizzleOne << 19U);
+    output.words[4U] = kAdreno840TileLinear;
+    return true;
+}
+
+bool validate_adreno840_u32_uav_descriptor(
+    const Adreno840U32UavDescriptor& descriptor,
+    const std::uint32_t chip_id,
+    const Adreno840U32UavBuffer& buffer) noexcept {
+    Adreno840U32UavDescriptor expected{};
+    if (!make_adreno840_u32_uav_descriptor(chip_id, buffer, expected)) {
+        return false;
+    }
+    return descriptor.words == expected.words;
+}
+
+bool emit_adreno840_u32_uav_descriptor_table(
+    const std::span<std::uint32_t> destination,
+    std::size_t& written_dwords,
+    const std::uint32_t chip_id,
+    const std::span<const Adreno840U32UavBuffer> buffers) noexcept {
+    written_dwords = 0U;
+    if (chip_id != kAdreno840ChipId || buffers.empty() ||
+        buffers.size() > kAdreno840MaxUavDescriptors ||
+        buffers.size() >
+            std::numeric_limits<std::size_t>::max() /
+                kAdreno840UavDescriptorDwords) {
+        return false;
+    }
+    const std::size_t required_dwords =
+        buffers.size() * kAdreno840UavDescriptorDwords;
+    if (destination.size() < required_dwords) return false;
+
+    // Validate every entry before modifying the caller's descriptor table.
+    for (const Adreno840U32UavBuffer& buffer : buffers) {
+        Adreno840U32UavDescriptor candidate{};
+        if (!make_adreno840_u32_uav_descriptor(chip_id, buffer, candidate)) {
+            return false;
+        }
+    }
+
+    std::size_t cursor = 0U;
+    for (const Adreno840U32UavBuffer& buffer : buffers) {
+        Adreno840U32UavDescriptor descriptor{};
+        if (!make_adreno840_u32_uav_descriptor(chip_id, buffer, descriptor)) {
+            return false;
+        }
+        for (const std::uint32_t word : descriptor.words) {
+            destination[cursor++] = word;
+        }
+    }
+    written_dwords = cursor;
+    return cursor == required_dwords;
+}
+
+bool validate_adreno840_u32_uav_descriptor_table(
+    const std::span<const std::uint32_t> table,
+    const std::uint32_t chip_id,
+    const std::span<const Adreno840U32UavBuffer> buffers) noexcept {
+    if (chip_id != kAdreno840ChipId || buffers.empty() ||
+        buffers.size() > kAdreno840MaxUavDescriptors ||
+        buffers.size() >
+            std::numeric_limits<std::size_t>::max() /
+                kAdreno840UavDescriptorDwords) {
+        return false;
+    }
+    const std::size_t required_dwords =
+        buffers.size() * kAdreno840UavDescriptorDwords;
+    if (table.size() != required_dwords) return false;
+
+    std::size_t cursor = 0U;
+    for (const Adreno840U32UavBuffer& buffer : buffers) {
+        Adreno840U32UavDescriptor expected{};
+        if (!make_adreno840_u32_uav_descriptor(chip_id, buffer, expected)) {
+            return false;
+        }
+        for (const std::uint32_t word : expected.words) {
+            if (table[cursor++] != word) return false;
+        }
+    }
+    return cursor == table.size();
+}
+
+bool make_adreno840_uav_table_state_plan(
+    const std::uint32_t chip_id,
+    const std::uint64_t table_gpu_address,
+    const std::uint32_t descriptor_count,
+    Adreno840UavTableStatePlan& output) noexcept {
+    output = {};
+    if (chip_id != kAdreno840ChipId ||
+        descriptor_count == 0U ||
+        descriptor_count > kAdreno840MaxUavDescriptors ||
+        (table_gpu_address & 0x3FU) != 0U) {
+        return false;
+    }
+
+    const std::uint64_t descriptor_bytes =
+        static_cast<std::uint64_t>(descriptor_count) *
+        kAdreno840UavDescriptorBytes;
+    if (descriptor_bytes > std::numeric_limits<std::uint32_t>::max() ||
+        !valid_adreno840_gpu_range(table_gpu_address, descriptor_bytes)) {
+        return false;
+    }
+
+    std::array<std::uint32_t, 15U> stream{};
+    std::size_t cursor = 0U;
+    std::size_t written = 0U;
+
+    const std::array<std::uint32_t, 1U> dirty_cs_state{
+        kAdreno840SpUpdateCsState | kAdreno840SpUpdateCsUav};
+    if (!emit_adreno840_type4_compute_context_register_write(
+            std::span<std::uint32_t>{stream}.subspan(cursor), written,
+            chip_id, kAdreno840SpUpdateCntlRegister, dirty_cs_state) ||
+        written != 2U) {
+        return false;
+    }
+    cursor += written;
+
+    const std::array<std::uint32_t, 1U> clear_cs_state{0U};
+    if (!emit_adreno840_type4_compute_context_register_write(
+            std::span<std::uint32_t>{stream}.subspan(cursor), written,
+            chip_id, kAdreno840SpUpdateCntlRegister, clear_cs_state) ||
+        written != 2U) {
+        return false;
+    }
+    cursor += written;
+
+    const std::array<std::uint32_t, 2U> table_address_words{
+        static_cast<std::uint32_t>(table_gpu_address & 0xFFFFFFFFU),
+        static_cast<std::uint32_t>(table_gpu_address >> 32U)};
+    if (!emit_adreno840_type4_compute_context_register_write(
+            std::span<std::uint32_t>{stream}.subspan(cursor), written,
+            chip_id, kAdreno840SpCsUavBaseRegister, table_address_words) ||
+        written != 3U) {
+        return false;
+    }
+    cursor += written;
+
+    const std::array<std::uint32_t, 1U> uav_count{descriptor_count};
+    if (!emit_adreno840_type4_compute_context_register_write(
+            std::span<std::uint32_t>{stream}.subspan(cursor), written,
+            chip_id, kAdreno840SpCsUsizeRegister, uav_count) ||
+        written != 2U) {
+        return false;
+    }
+    cursor += written;
+
+    const std::uint32_t config =
+        kAdreno840SpCsConfigEnabled |
+        (descriptor_count << kAdreno840SpCsConfigNuavShift);
+    const std::array<std::uint32_t, 1U> config_value{config};
+    if (!emit_adreno840_type4_compute_context_register_write(
+            std::span<std::uint32_t>{stream}.subspan(cursor), written,
+            chip_id, kAdreno840SpCsConfigRegister, config_value) ||
+        written != 2U) {
+        return false;
+    }
+    cursor += written;
+
+    std::uint32_t load_header = 0U;
+    if (!make_adreno_type7_header(
+            kAdrenoCpLoadState6FragOpcode, 3U, load_header)) {
+        return false;
+    }
+    constexpr std::uint32_t kStateTypeUav = 3U;
+    constexpr std::uint32_t kStateSourceIndirect = 2U;
+    const std::uint32_t load_state_word =
+        (kStateTypeUav << 14U) |
+        (kStateSourceIndirect << 16U) |
+        (kAdrenoCsShaderStateBlock << 18U) |
+        (descriptor_count << 22U);
+    stream[cursor++] = load_header;
+    stream[cursor++] = load_state_word;
+    stream[cursor++] =
+        static_cast<std::uint32_t>(table_gpu_address & 0xFFFFFFFFU);
+    stream[cursor++] = static_cast<std::uint32_t>(table_gpu_address >> 32U);
+
+    if (cursor != stream.size()) return false;
+    output.table_gpu_address = table_gpu_address;
+    output.descriptor_count = descriptor_count;
+    output.descriptor_bytes = static_cast<std::uint32_t>(descriptor_bytes);
+    output.packet_stream = stream;
+    return true;
+}
+
+bool validate_adreno840_uav_table_state_plan(
+    const Adreno840UavTableStatePlan& plan,
+    const std::uint32_t chip_id) noexcept {
+    Adreno840UavTableStatePlan expected{};
+    if (!make_adreno840_uav_table_state_plan(
+            chip_id, plan.table_gpu_address, plan.descriptor_count, expected)) {
+        return false;
+    }
+    return plan.descriptor_bytes == expected.descriptor_bytes &&
+        plan.packet_stream == expected.packet_stream;
+}
+
+bool emit_adreno840_uav_table_state_fragment(
+    const std::span<std::uint32_t> destination,
+    std::size_t& written_dwords,
+    const std::uint32_t chip_id,
+    const Adreno840UavTableStatePlan& plan) noexcept {
+    written_dwords = 0U;
+    if (destination.size() < plan.packet_stream.size() ||
+        !validate_adreno840_uav_table_state_plan(plan, chip_id)) {
+        return false;
+    }
+    for (std::size_t i = 0U; i < plan.packet_stream.size(); ++i) {
+        destination[i] = plan.packet_stream[i];
+    }
+    written_dwords = plan.packet_stream.size();
+    return true;
+}
+
+bool validate_adreno840_uav_table_state_fragment(
+    const std::span<const std::uint32_t> stream,
+    const std::uint32_t chip_id,
+    const std::uint64_t table_gpu_address,
+    const std::uint32_t descriptor_count) noexcept {
+    if (stream.size() != 15U) return false;
+    Adreno840UavTableStatePlan expected{};
+    if (!make_adreno840_uav_table_state_plan(
+            chip_id, table_gpu_address, descriptor_count, expected)) {
+        return false;
+    }
+    return std::equal(stream.begin(), stream.end(),
+                      expected.packet_stream.begin(), expected.packet_stream.end());
+}
+
+
 bool make_adreno840_compute_geometry_plan(
     const std::uint32_t chip_id,
     const std::uint32_t dimension,

@@ -128,6 +128,75 @@ struct Adreno840ShaderImageLoad final {
     std::uint32_t image_bytes,
     std::uint32_t allocation_bytes) noexcept;
 
+
+inline constexpr std::size_t kAdreno840UavDescriptorDwords = 16U;
+inline constexpr std::size_t kAdreno840UavDescriptorBytes = 64U;
+inline constexpr std::uint32_t kAdreno840MaxUavDescriptors = 127U;
+
+struct Adreno840U32UavBuffer final {
+    std::uint64_t gpu_address{0U};
+    std::uint32_t size_bytes{0U};
+};
+
+struct Adreno840U32UavDescriptor final {
+    std::array<std::uint32_t, kAdreno840UavDescriptorDwords> words{};
+};
+
+// Strict A8XX DESC_BUFFER view for one R32_UINT buffer. The buffer base is a
+// byte address (INSTANCE_DESC_BASE_LO/HI); size is expressed in 32-bit elements.
+[[nodiscard]] bool make_adreno840_u32_uav_descriptor(
+    std::uint32_t chip_id,
+    const Adreno840U32UavBuffer& buffer,
+    Adreno840U32UavDescriptor& output) noexcept;
+
+[[nodiscard]] bool validate_adreno840_u32_uav_descriptor(
+    const Adreno840U32UavDescriptor& descriptor,
+    std::uint32_t chip_id,
+    const Adreno840U32UavBuffer& buffer) noexcept;
+
+[[nodiscard]] bool emit_adreno840_u32_uav_descriptor_table(
+    std::span<std::uint32_t> destination,
+    std::size_t& written_dwords,
+    std::uint32_t chip_id,
+    std::span<const Adreno840U32UavBuffer> buffers) noexcept;
+
+[[nodiscard]] bool validate_adreno840_u32_uav_descriptor_table(
+    std::span<const std::uint32_t> table,
+    std::uint32_t chip_id,
+    std::span<const Adreno840U32UavBuffer> buffers) noexcept;
+
+struct Adreno840UavTableStatePlan final {
+    std::uint64_t table_gpu_address{0U};
+    std::uint32_t descriptor_count{0U};
+    std::uint32_t descriptor_bytes{0U};
+    std::array<std::uint32_t, 15U> packet_stream{};
+};
+
+// Builds the state fragment for a 64-byte-aligned array of A8XX DESC_BUFFER
+// entries: marks CS/UAV state dirty, binds SP_CS_UAV_BASE/USIZE/CONFIG, then
+// loads ST_UAV from SB6_CS_SHADER. It is not a full compute dispatch.
+[[nodiscard]] bool make_adreno840_uav_table_state_plan(
+    std::uint32_t chip_id,
+    std::uint64_t table_gpu_address,
+    std::uint32_t descriptor_count,
+    Adreno840UavTableStatePlan& output) noexcept;
+
+[[nodiscard]] bool validate_adreno840_uav_table_state_plan(
+    const Adreno840UavTableStatePlan& plan,
+    std::uint32_t chip_id) noexcept;
+
+[[nodiscard]] bool emit_adreno840_uav_table_state_fragment(
+    std::span<std::uint32_t> destination,
+    std::size_t& written_dwords,
+    std::uint32_t chip_id,
+    const Adreno840UavTableStatePlan& plan) noexcept;
+
+[[nodiscard]] bool validate_adreno840_uav_table_state_fragment(
+    std::span<const std::uint32_t> stream,
+    std::uint32_t chip_id,
+    std::uint64_t table_gpu_address,
+    std::uint32_t descriptor_count) noexcept;
+
 inline constexpr std::uint32_t kAdrenoCpExecCsOpcode = 0x33U;
 
 

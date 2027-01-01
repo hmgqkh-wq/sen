@@ -41,6 +41,12 @@ void test_adreno840_compute_shader_image_load_fails_closed();
 void test_adreno840_compute_shader_image_load_packet_validation();
 void test_adreno840_compute_program_image_plan_binds_all_code_sizes();
 void test_adreno840_compute_program_image_plan_requires_shader_base_alignment();
+
+void test_adreno840_u32_uav_descriptor_encodes_a8xx_desc_buffer();
+void test_adreno840_u32_uav_descriptor_rejects_bad_buffer_ranges();
+void test_adreno840_u32_uav_descriptor_table_emits_atomically();
+void test_adreno840_uav_table_state_fragment_encodes_all_bindings();
+void test_adreno840_uav_table_state_plan_fails_closed();
 void test_adreno_type7_header_validator_rejects_bad_fields();
 void test_adreno_type7_cp_nop_emission();
 void test_adreno_type7_cp_mem_write_packet();
@@ -250,6 +256,12 @@ int main() {
  RIFT_RUN(test_adreno840_compute_shader_image_load_packet_validation);
  RIFT_RUN(test_adreno840_compute_program_image_plan_binds_all_code_sizes);
  RIFT_RUN(test_adreno840_compute_program_image_plan_requires_shader_base_alignment);
+
+ RIFT_RUN(test_adreno840_u32_uav_descriptor_encodes_a8xx_desc_buffer);
+ RIFT_RUN(test_adreno840_u32_uav_descriptor_rejects_bad_buffer_ranges);
+ RIFT_RUN(test_adreno840_u32_uav_descriptor_table_emits_atomically);
+ RIFT_RUN(test_adreno840_uav_table_state_fragment_encodes_all_bindings);
+ RIFT_RUN(test_adreno840_uav_table_state_plan_fails_closed);
  RIFT_RUN(test_kgsl_errno_classification);
  RIFT_RUN(test_kgsl_memory_range_validation);
  RIFT_RUN(test_kgsl_context_flag_composition);

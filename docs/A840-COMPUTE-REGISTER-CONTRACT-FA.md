@@ -122,3 +122,46 @@ register ABI، scratch/stack و صحت اجرای shader را ثابت نمی‌
 register footprint، thread size، constant RAM، private stack، UAV/descriptor،
 hazard و synchronization همچنان بیرون از آن‌اند؛ بنابراین dispatch یا submission
 از این plan به‌تنهایی مجاز نیست.
+
+
+## A8XX DESC_BUFFER برای یک UAV از نوع R32_UINT
+
+مرحلهٔ بعد، encoder محدودی برای descriptorهای buffer اضافه می‌کند. قرارداد فعلی
+فقط **R32_UINT** با یک عنصر چهار‌بایتی را پوشش می‌دهد تا حداقل مسیر SSBO قابل
+آزمون باشد.
+
+هر descriptor دقیقاً ۶۴ بایت (۱۶ dword) دارد:
+- DW0: `INSTANCE_DESC_BASE_LO`؛ byte address پایین.
+- DW1: `INSTANCE_DESC_BASE_HI | TYPE=TEX_BUFFER | STRUCTSIZETEXELS=1`.
+- DW2: `NUM_ELEMENTS = size_bytes / 4`؛ فیلد ۳۲بیتی مستقل، نه WIDTH/HEIGHT.
+- DW3: `FMT=FMT6_32_UINT`, `SWAP=WZYX` و swizzle برابر X/0/0/1.
+- DW4: `TILE_MODE=LINEAR`; DW5..15 صفر.
+
+این تفاوت مهم است: variant مربوط به `DESC_BUFFER` در A8XX، DW0 را با
+`INSTANCE_DESC_BASE_LO` به‌صورت byte address تفسیر می‌کند؛ بافر را نباید
+به اشتباه با فیلد BASE_LO مخصوص texture که ۶۴‌بایتی align می‌شود encode کرد.
+برای نوع دادهٔ R32، encoder به‌صورت محافظه‌کارانه آدرس buffer را حداقل ۴‌بایتی
+align می‌کند و بازهٔ GPU را در فضای آدرس ۴۹بیتی کنترل می‌کند.
+
+State fragment شامل:
+1. `SP_UPDATE_CNTL`: علامت‌گذاری CS_STATE و CS_UAV و سپس پاک‌کردن update bits.
+2. `SP_CS_UAV_BASE`, `SP_CS_USIZE` و `SP_CS_CONFIG.NUAV/ENABLED`.
+3. `CP_LOAD_STATE6_FRAG` با `ST_UAV + SS6_INDIRECT + SB6_CS_SHADER`
+   و count برابر تعداد descriptorها.
+
+تعداد descriptorها فعلاً ۱ تا ۱۲۷ محدود است، مطابق فیلد ۷بیتی
+`SP_CS_USIZE` و `SP_CS_CONFIG.NUAV`. descriptor table باید ۶۴‌بایتی
+align باشد و تمام entryها در allocation ثبت‌شدهٔ KGSL قرار بگیرند؛ خود
+encoder تنها آدرس/اندازه را کنترل می‌کند و مالکیت allocation را runtime باید
+تضمین کند.
+
+این implementation مستقل در RIFT نوشته شده و به Mesa/Turnip وابستگی ندارد.
+ساختار فیلدها از metadata عمومی A8XX descriptor XML و تجربهٔ تست Adreno 840
+برای اهمیت `NUM_ELEMENTS` به دست آمده؛ این کد هنوز روی گوشی submit یا با
+shader بومی مصرف نشده است. در این نقطه فقط descriptor encoding و PM4 binding
+قابل‌اعتبارسنجی host-side هستند.
+
+مراجع metadata:
+- https://github.com/beagleboard/linux/blob/e771677c937da5808f7b6c1f0e4a97ec1a84f8a8/drivers/gpu/drm/msm/registers/adreno/a8xx_descriptors.xml
+- https://github.com/Snapintosh/Snapintosh/blob/main/gpu/adreno-kext/include/AdrenoA8xxRegs.h
+- https://github.com/The412Banner/Banners-Turnip/blob/7e8d9f82c9b197ca6beb939d17ae61577f58885d/patches/one/dd/fdl/0001-fdl-a8xx-buffer-num-elements.patch
