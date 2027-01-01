@@ -191,3 +191,31 @@ The AMD shader-info compile-time member name was aligned with the Vulkan NDK
 header: `scratchMemUsageInBytes`. AMD binary, disassembly and statistics query
 types remain optional and driver-defined; lack of support does not invalidate
 the existing compute correctness benchmark.
+
+
+## RIFT v0.14.0 — required subgroup-size control sweep
+
+The probe now requests the loader's highest supported Vulkan instance API
+version up to 1.3, rather than advertising Vulkan 1.1 while querying Vulkan
+1.3 core properties. Core-version functionality is used only when both the
+loader/instance and selected physical device support that version.
+
+When `subgroupSizeControl` is supported and compute appears in
+`requiredSubgroupSizeStages`, RIFT creates separate compute pipelines with
+required subgroup sizes from the device's reported power-of-two range.
+Candidates must divide the 64-invocation workgroup and satisfy
+`maxComputeWorkgroupSubgroups`. The `computeFullSubgroups` feature and
+pipeline-stage flag are enabled only when supported.
+
+The original default-size pipeline and its five baseline timestamp samples
+remain unchanged. Each successfully-created required-size variant then gets
+one warm-up dispatch and five separate eight-dispatch samples with independent
+query pairs. The final readback is checked against the CPU oracle after the
+baseline and all variants. The integer-chain transform is bijective over u32
+(odd multiply, addition, xor), so an incorrect intermediate result cannot be
+repaired by a later variant's same transform.
+
+The report keeps baseline timings separate from per-size timings and includes
+the pipeline creation status for every requested size. Unsupported devices
+skip this sweep without aborting the baseline benchmark. Host fence-wait time
+includes all sweep work; baseline GPU timestamp intervals remain isolated.

@@ -66,6 +66,18 @@ struct ExecutableRecord final {
     std::vector<ExecutableRepresentationRecord> representations{};
 };
 
+struct SubgroupSweepRecord final {
+    std::uint32_t required_size{0U};
+    VkResult pipeline_result{VK_NOT_READY};
+    VkPipeline pipeline{VK_NULL_HANDLE};
+    std::uint32_t query_pair_base{0U};
+    std::vector<std::uint64_t> sample_elapsed_ns{};
+    std::uint64_t min_elapsed_ns{0U};
+    std::uint64_t median_elapsed_ns{0U};
+    std::uint64_t max_elapsed_ns{0U};
+    bool timestamps_valid{false};
+};
+
 const char* b(const bool value) noexcept { return value ? "true" : "false"; }
 
 std::string json_escape(const std::string& value) {
@@ -169,6 +181,7 @@ struct State final {
     VkResult invalidate_result{VK_NOT_READY};
     VkResult timestamp_pool_result{VK_NOT_READY};
     VkResult timestamp_result{VK_NOT_READY};
+    VkResult instance_version_result{VK_NOT_READY};
     VkResult executable_extension_enumeration_result{VK_NOT_READY};
     VkResult executable_capture_pipeline_result{VK_NOT_READY};
     VkResult executable_properties_result{VK_NOT_READY};
@@ -182,6 +195,7 @@ struct State final {
 
     std::uint32_t physical_count{0U};
     std::uint32_t queue_family{UINT32_MAX};
+    std::uint32_t instance_api_version{VK_API_VERSION_1_1};
     std::uint32_t timestamp_valid_bits{0U};
     std::uint32_t memory_type{UINT32_MAX};
     std::vector<std::uint64_t> timestamp_values{};
@@ -189,6 +203,7 @@ struct State final {
     std::vector<std::uint64_t> gpu_elapsed_ns_samples{};
     std::vector<ExecutableRecord> executable_records{};
     std::vector<DeviceExtensionRecord> device_extensions{};
+    std::vector<SubgroupSweepRecord> subgroup_sweep_records{};
     PFN_vkGetPipelineExecutablePropertiesKHR get_executable_properties{};
     PFN_vkGetPipelineExecutableStatisticsKHR get_executable_statistics{};
     PFN_vkGetPipelineExecutableInternalRepresentationsKHR
@@ -240,10 +255,14 @@ struct State final {
     bool timestamp_query_pool_created{false};
     bool timestamp_result_available{false};
     bool subgroup_size_control_query_available{false};
+    bool subgroup_size_control_extension_supported{false};
     bool subgroup_size_control_supported{false};
+    bool subgroup_size_control_enabled{false};
     bool compute_full_subgroups_supported{false};
     bool integer_dot_product_query_available{false};
+    bool integer_dot_product_extension_supported{false};
     bool integer_dot_product_supported{false};
+    bool integer_dot_product_enabled{false};
     bool executable_extension_supported{false};
     bool executable_feature_supported{false};
     bool executable_extension_enabled{false};
@@ -624,8 +643,6 @@ void discover_pipeline_executable_support(State& s) {
         if (s.executable_extension_enumeration_result != VK_SUCCESS) return;
     }
 
-    bool has_subgroup_size_control_extension = false;
-    bool has_integer_dot_product_extension = false;
     s.device_extensions.clear();
     s.device_extensions.reserve(extensions.size());
     for (const VkExtensionProperties& extension : extensions) {
@@ -640,11 +657,11 @@ void discover_pipeline_executable_support(State& s) {
         }
         if (std::strcmp(extension.extensionName,
                 VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME) == 0) {
-            has_subgroup_size_control_extension = true;
+            s.subgroup_size_control_extension_supported = true;
         }
         if (std::strcmp(extension.extensionName,
                 VK_KHR_SHADER_INTEGER_DOT_PRODUCT_EXTENSION_NAME) == 0) {
-            has_integer_dot_product_extension = true;
+            s.integer_dot_product_extension_supported = true;
         }
 #if defined(VK_AMD_shader_info)
         if (std::strcmp(extension.extensionName,
@@ -655,14 +672,20 @@ void discover_pipeline_executable_support(State& s) {
     }
 
     const std::uint32_t api_version = s.properties.apiVersion;
-    const bool core_13_or_newer =
+    const bool physical_core_13_or_newer =
         VK_VERSION_MAJOR(api_version) > 1U ||
         (VK_VERSION_MAJOR(api_version) == 1U &&
          VK_VERSION_MINOR(api_version) >= 3U);
+    const bool instance_core_13_or_newer =
+        VK_VERSION_MAJOR(s.instance_api_version) > 1U ||
+        (VK_VERSION_MAJOR(s.instance_api_version) == 1U &&
+         VK_VERSION_MINOR(s.instance_api_version) >= 3U);
+    const bool core_13_or_newer =
+        physical_core_13_or_newer && instance_core_13_or_newer;
     s.subgroup_size_control_query_available =
-        core_13_or_newer || has_subgroup_size_control_extension;
+        core_13_or_newer || s.subgroup_size_control_extension_supported;
     s.integer_dot_product_query_available =
-        core_13_or_newer || has_integer_dot_product_extension;
+        core_13_or_newer || s.integer_dot_product_extension_supported;
 
     // Query core/extension properties only when the structure is valid for
     // this physical device. The original subgroup properties are always core.
@@ -731,6 +754,34 @@ void discover_pipeline_executable_support(State& s) {
     s.executable_feature_supported =
         s.executable_extension_supported &&
         executable_feature.pipelineExecutableInfo == VK_TRUE;
+
+    s.subgroup_sweep_records.clear();
+    const bool required_compute_size_supported =
+        s.compiler_parallel_invocations &&
+        s.subgroup_size_control_supported &&
+        (s.subgroup_size_control_properties.requiredSubgroupSizeStages &
+         VK_SHADER_STAGE_COMPUTE_BIT) != 0U;
+    if (required_compute_size_supported) {
+        const std::uint32_t minimum =
+            s.subgroup_size_control_properties.minSubgroupSize;
+        const std::uint32_t maximum =
+            s.subgroup_size_control_properties.maxSubgroupSize;
+        for (std::uint32_t size = minimum;
+             size > 0U && size <= maximum && size <= s.compiler_workgroup_size;
+             size <<= 1U) {
+            const std::uint32_t subgroup_count =
+                s.compiler_workgroup_size % size == 0U
+                    ? s.compiler_workgroup_size / size : UINT32_MAX;
+            if (subgroup_count > 0U &&
+                subgroup_count <= s.subgroup_size_control_properties
+                                      .maxComputeWorkgroupSubgroups) {
+                SubgroupSweepRecord record;
+                record.required_size = size;
+                s.subgroup_sweep_records.push_back(std::move(record));
+            }
+            if (size > maximum / 2U) break;
+        }
+    }
 }
 
 void load_pipeline_executable_functions(State& s) {
@@ -1027,13 +1078,26 @@ void collect_amd_shader_info(State& s) {
 
 bool execute(State& s) {
     s.stage = "create_instance";
+    std::uint32_t loader_api_version = VK_API_VERSION_1_1;
+    s.instance_version_result =
+        vkEnumerateInstanceVersion(&loader_api_version);
+    if (s.instance_version_result != VK_SUCCESS) {
+        loader_api_version = VK_API_VERSION_1_1;
+    }
+    const bool loader_supports_core_13 =
+        VK_VERSION_MAJOR(loader_api_version) > 1U ||
+        (VK_VERSION_MAJOR(loader_api_version) == 1U &&
+         VK_VERSION_MINOR(loader_api_version) >= 3U);
+    s.instance_api_version =
+        loader_supports_core_13 ? VK_API_VERSION_1_3 : VK_API_VERSION_1_1;
+
     VkApplicationInfo app{};
     app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
     app.pApplicationName = "RIFT A840 bounded compute probe";
     app.applicationVersion = VK_MAKE_VERSION(0, 4, 0);
     app.pEngineName = "RIFT";
     app.engineVersion = VK_MAKE_VERSION(0, 4, 0);
-    app.apiVersion = VK_API_VERSION_1_1;
+    app.apiVersion = s.instance_api_version;
 
     VkInstanceCreateInfo instance_info{};
     instance_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
@@ -1073,17 +1137,56 @@ bool execute(State& s) {
     device_info.pEnabledFeatures = &features;
     VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR
         enabled_executable_feature{};
+    VkPhysicalDeviceSubgroupSizeControlFeatures enabled_subgroup_size_feature{};
+    VkPhysicalDeviceShaderIntegerDotProductFeatures enabled_dot_product_feature{};
+    void* enabled_feature_chain = nullptr;
     std::vector<const char*> enabled_extensions;
     if (s.compiler_requested && s.executable_extension_supported &&
         s.executable_feature_supported) {
         enabled_executable_feature.sType =
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR;
         enabled_executable_feature.pipelineExecutableInfo = VK_TRUE;
-        device_info.pNext = &enabled_executable_feature;
+        enabled_executable_feature.pNext = enabled_feature_chain;
+        enabled_feature_chain = &enabled_executable_feature;
         enabled_extensions.push_back(
             VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
         s.executable_extension_enabled = true;
     }
+    const bool instance_core_13 =
+        VK_VERSION_MAJOR(s.instance_api_version) > 1U ||
+        (VK_VERSION_MAJOR(s.instance_api_version) == 1U &&
+         VK_VERSION_MINOR(s.instance_api_version) >= 3U);
+    if (s.compiler_parallel_invocations &&
+        s.subgroup_size_control_supported) {
+        enabled_subgroup_size_feature.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES;
+        enabled_subgroup_size_feature.subgroupSizeControl = VK_TRUE;
+        enabled_subgroup_size_feature.computeFullSubgroups =
+            s.compute_full_subgroups_supported ? VK_TRUE : VK_FALSE;
+        enabled_subgroup_size_feature.pNext = enabled_feature_chain;
+        enabled_feature_chain = &enabled_subgroup_size_feature;
+        s.subgroup_size_control_enabled = true;
+        if (!instance_core_13 &&
+            s.subgroup_size_control_extension_supported) {
+            enabled_extensions.push_back(
+                VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME);
+        }
+    }
+    if (s.compiler_parallel_invocations &&
+        s.integer_dot_product_supported) {
+        enabled_dot_product_feature.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_INTEGER_DOT_PRODUCT_FEATURES;
+        enabled_dot_product_feature.shaderIntegerDotProduct = VK_TRUE;
+        enabled_dot_product_feature.pNext = enabled_feature_chain;
+        enabled_feature_chain = &enabled_dot_product_feature;
+        s.integer_dot_product_enabled = true;
+        if (!instance_core_13 &&
+            s.integer_dot_product_extension_supported) {
+            enabled_extensions.push_back(
+                VK_KHR_SHADER_INTEGER_DOT_PRODUCT_EXTENSION_NAME);
+        }
+    }
+    device_info.pNext = enabled_feature_chain;
 #if defined(VK_AMD_shader_info)
     if (s.compiler_requested && s.amd_shader_info_supported) {
         enabled_extensions.push_back(VK_AMD_SHADER_INFO_EXTENSION_NAME);
@@ -1274,6 +1377,44 @@ bool execute(State& s) {
         collect_amd_shader_info(s);
     }
 
+    std::uint32_t successful_sweep_variants = 0U;
+    for (SubgroupSweepRecord& record : s.subgroup_sweep_records) {
+        VkPipelineShaderStageRequiredSubgroupSizeCreateInfo required_size_info{};
+        required_size_info.sType =
+            VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO;
+        required_size_info.requiredSubgroupSize = record.required_size;
+        VkPipelineShaderStageCreateInfo subgroup_stage = stage;
+        subgroup_stage.pNext = &required_size_info;
+        subgroup_stage.flags = s.compute_full_subgroups_supported
+            ? VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT
+            : 0U;
+
+        VkComputePipelineCreateInfo subgroup_pipeline_info = pipeline_info;
+        subgroup_pipeline_info.stage = subgroup_stage;
+        record.pipeline_result = vkCreateComputePipelines(
+            s.device, VK_NULL_HANDLE, 1U, &subgroup_pipeline_info,
+            nullptr, &record.pipeline);
+        if (record.pipeline_result == VK_SUCCESS &&
+            record.pipeline != VK_NULL_HANDLE) {
+            ++successful_sweep_variants;
+            for (std::uint32_t dispatch = 0U;
+                 dispatch < s.compiler_total_dispatch_count; ++dispatch) {
+                for (std::uint32_t i = 0U;
+                     i < s.compiler_invocation_count; ++i) {
+                    std::uint32_t& expected = s.compiler_expected_values[i];
+                    for (std::uint32_t operation = 0U;
+                         operation < 64U; ++operation) {
+                        expected = expected * 1664525U;
+                        expected = expected + 1013904223U;
+                        expected = expected ^ 0x9e3779b9U;
+                    }
+                }
+            }
+        }
+    }
+    s.expected_value = s.compiler_expected_values.empty()
+        ? s.expected_value : s.compiler_expected_values.front();
+
     s.stage = "record_compute_command";
     VkCommandPoolCreateInfo command_pool_info{};
     command_pool_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
@@ -1303,7 +1444,9 @@ bool execute(State& s) {
         VkQueryPoolCreateInfo query_info{};
         query_info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
         query_info.queryType = VK_QUERY_TYPE_TIMESTAMP;
-        query_info.queryCount = 2U * s.compiler_timestamp_sample_count;
+        query_info.queryCount =
+            2U * s.compiler_timestamp_sample_count *
+            (1U + successful_sweep_variants);
         s.timestamp_values.resize(query_info.queryCount);
         s.timestamp_pool_result = vkCreateQueryPool(
             s.device, &query_info, nullptr, &s.timestamp_query_pool);
@@ -1357,7 +1500,7 @@ bool execute(State& s) {
     if (s.timestamp_query_pool_created) {
         vkCmdResetQueryPool(
             s.command_buffer, s.timestamp_query_pool, 0U,
-            2U * s.compiler_timestamp_sample_count);
+            static_cast<std::uint32_t>(s.timestamp_values.size()));
     }
 
     const std::uint32_t timed_dispatches =
@@ -1418,7 +1561,54 @@ bool execute(State& s) {
                 record_compute_dependency();
             }
         }
-        // Host visibility is deliberately outside the per-sample timestamps.
+        // Required-size variants are measured after the baseline, each with
+        // their own five timestamp pairs. No variant changes baseline timing.
+        std::uint32_t sweep_variant_index = 0U;
+        for (SubgroupSweepRecord& record : s.subgroup_sweep_records) {
+            if (record.pipeline == VK_NULL_HANDLE) continue;
+            record_compute_dependency();
+            vkCmdBindPipeline(
+                s.command_buffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+                record.pipeline);
+            vkCmdBindDescriptorSets(
+                s.command_buffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+                s.pipeline_layout, 0U, 1U, &s.descriptor_set, 0U, nullptr);
+            vkCmdDispatch(s.command_buffer, s.compiler_group_count, 1U, 1U);
+            record_compute_dependency();
+
+            const std::uint32_t pair_base =
+                2U * s.compiler_timestamp_sample_count *
+                (1U + sweep_variant_index);
+            record.query_pair_base = pair_base;
+            for (std::uint32_t sample = 0U;
+                 sample < s.compiler_timestamp_sample_count; ++sample) {
+                const std::uint32_t query_start = pair_base + 2U * sample;
+                if (s.timestamp_query_pool_created) {
+                    vkCmdWriteTimestamp(
+                        s.command_buffer,
+                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                        s.timestamp_query_pool, query_start);
+                }
+                for (std::uint32_t dispatch = 0U;
+                     dispatch < timed_dispatches; ++dispatch) {
+                    vkCmdDispatch(
+                        s.command_buffer, s.compiler_group_count, 1U, 1U);
+                    if (dispatch + 1U < timed_dispatches) {
+                        record_compute_dependency();
+                    }
+                }
+                if (s.timestamp_query_pool_created) {
+                    vkCmdWriteTimestamp(
+                        s.command_buffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                        s.timestamp_query_pool, query_start + 1U);
+                }
+                if (sample + 1U < s.compiler_timestamp_sample_count) {
+                    record_compute_dependency();
+                }
+            }
+            ++sweep_variant_index;
+        }
+        // Host visibility is deliberately outside all timestamp windows.
         record_host_visibility();
     } else {
         if (s.timestamp_query_pool_created) {
@@ -1472,7 +1662,7 @@ bool execute(State& s) {
     if (!s.fence_completed) return false;
 
     if (s.timestamp_query_pool_created &&
-        s.timestamp_values.size() ==
+        s.timestamp_values.size() >=
             2U * s.compiler_timestamp_sample_count) {
         s.timestamp_result = vkGetQueryPoolResults(
             s.device, s.timestamp_query_pool, 0U,
@@ -1525,6 +1715,46 @@ bool execute(State& s) {
             } else {
                 s.gpu_elapsed_ticks_samples.clear();
                 s.gpu_elapsed_ns_samples.clear();
+            }
+        }
+
+        const std::uint64_t sweep_mask =
+            s.timestamp_valid_bits >= 64U
+                ? UINT64_MAX
+                : ((std::uint64_t{1U} << s.timestamp_valid_bits) - 1U);
+        for (SubgroupSweepRecord& record : s.subgroup_sweep_records) {
+            if (record.pipeline == VK_NULL_HANDLE) continue;
+            bool valid = true;
+            for (std::uint32_t sample = 0U;
+                 sample < s.compiler_timestamp_sample_count; ++sample) {
+                const std::uint32_t query =
+                    record.query_pair_base + 2U * sample;
+                const std::uint64_t ticks =
+                    (s.timestamp_values[query + 1U] -
+                     s.timestamp_values[query]) & sweep_mask;
+                const long double elapsed_ns =
+                    static_cast<long double>(ticks) *
+                    static_cast<long double>(s.timestamp_period_ns);
+                if (!std::isfinite(static_cast<double>(elapsed_ns)) ||
+                    elapsed_ns <= 0.0L ||
+                    elapsed_ns > static_cast<long double>(UINT64_MAX)) {
+                    valid = false;
+                    break;
+                }
+                record.sample_elapsed_ns.push_back(
+                    static_cast<std::uint64_t>(elapsed_ns));
+            }
+            if (valid && record.sample_elapsed_ns.size() ==
+                    s.compiler_timestamp_sample_count) {
+                std::vector<std::uint64_t> sorted =
+                    record.sample_elapsed_ns;
+                std::sort(sorted.begin(), sorted.end());
+                record.min_elapsed_ns = sorted.front();
+                record.median_elapsed_ns = sorted[sorted.size() / 2U];
+                record.max_elapsed_ns = sorted.back();
+                record.timestamps_valid = true;
+            } else {
+                record.sample_elapsed_ns.clear();
             }
         }
     }
@@ -1591,6 +1821,10 @@ void cleanup(State& s) noexcept {
             vkDestroyQueryPool(s.device, s.timestamp_query_pool, nullptr);
         if (s.executable_capture_pipeline != VK_NULL_HANDLE)
             vkDestroyPipeline(s.device, s.executable_capture_pipeline, nullptr);
+        for (const SubgroupSweepRecord& record : s.subgroup_sweep_records) {
+            if (record.pipeline != VK_NULL_HANDLE)
+                vkDestroyPipeline(s.device, record.pipeline, nullptr);
+        }
         if (s.command_pool != VK_NULL_HANDLE)
             vkDestroyCommandPool(s.device, s.command_pool, nullptr);
         if (s.pipeline != VK_NULL_HANDLE)
@@ -1654,7 +1888,10 @@ std::string make_report(const State& s) {
       << ",\"device_id\":" << s.properties.deviceID
       << ",\"driver_version\":" << s.properties.driverVersion
       << ",\"compute_queue_found\":" << b(s.compute_queue_found)
-      << ",\"queue_family_index\":" << s.queue_family << "}"
+      << ",\"queue_family_index\":" << s.queue_family
+      << ",\"instance_api_version\":" << s.instance_api_version
+      << ",\"instance_version_result\":"
+      << static_cast<int>(s.instance_version_result) << "}"
       << ",\"device_capabilities\":{\"extension_count\":"
       << s.device_extensions.size() << ",\"extensions\":[";
     for (std::size_t i = 0U; i < s.device_extensions.size(); ++i) {
@@ -1687,6 +1924,9 @@ std::string make_report(const State& s) {
       << s.properties.limits.maxStorageBufferRange << "},\"subgroup_size_control\":{"
       << "\"query_available\":" << b(s.subgroup_size_control_query_available)
       << ",\"feature_supported\":" << b(s.subgroup_size_control_supported)
+      << ",\"feature_enabled\":" << b(s.subgroup_size_control_enabled)
+      << ",\"extension_supported\":"
+      << b(s.subgroup_size_control_extension_supported)
       << ",\"compute_full_subgroups\":" << b(s.compute_full_subgroups_supported)
       << ",\"min_size\":" << s.subgroup_size_control_properties.minSubgroupSize
       << ",\"max_size\":" << s.subgroup_size_control_properties.maxSubgroupSize
@@ -1697,6 +1937,9 @@ std::string make_report(const State& s) {
       << "},\"integer_dot_product\":{"
       << "\"query_available\":" << b(s.integer_dot_product_query_available)
       << ",\"feature_supported\":" << b(s.integer_dot_product_supported)
+      << ",\"feature_enabled\":" << b(s.integer_dot_product_enabled)
+      << ",\"extension_supported\":"
+      << b(s.integer_dot_product_extension_supported)
       << ",\"8bit_unsigned_accelerated\":"
       << b(s.integer_dot_product_properties.integerDotProduct8BitUnsignedAccelerated == VK_TRUE)
       << ",\"8bit_signed_accelerated\":"
@@ -1966,6 +2209,35 @@ std::string make_report(const State& s) {
       << b(s.amd_shader_info_disassembly_truncated)
       << ",\"disassembly_preview\":\""
       << json_escape(s.amd_shader_disassembly_preview) << "\"}"
+      << ",\"subgroup_size_sweep\":{\"feature_enabled\":"
+      << b(s.subgroup_size_control_enabled)
+      << ",\"compute_full_subgroups_enabled\":"
+      << b(s.compute_full_subgroups_supported)
+      << ",\"variant_count\":" << s.subgroup_sweep_records.size()
+      << ",\"dispatches_per_variant\":"
+      << (1U + s.compiler_timestamp_sample_count *
+                    s.compiler_timed_dispatch_count)
+      << ",\"combined_readback_verified\":" << b(s.verified)
+      << ",\"variants\":[";
+    for (std::size_t i = 0U; i < s.subgroup_sweep_records.size(); ++i) {
+        if (i != 0U) o << ",";
+        const SubgroupSweepRecord& record = s.subgroup_sweep_records[i];
+        o << "{\"required_subgroup_size\":" << record.required_size
+          << ",\"pipeline_result\":" << static_cast<int>(record.pipeline_result)
+          << ",\"pipeline_created\":"
+          << b(record.pipeline != VK_NULL_HANDLE)
+          << ",\"timestamps_valid\":" << b(record.timestamps_valid)
+          << ",\"sample_gpu_elapsed_ns\":[";
+        for (std::size_t sample = 0U;
+             sample < record.sample_elapsed_ns.size(); ++sample) {
+            if (sample != 0U) o << ",";
+            o << record.sample_elapsed_ns[sample];
+        }
+        o << "],\"min_gpu_elapsed_ns\":" << record.min_elapsed_ns
+          << ",\"median_gpu_elapsed_ns\":" << record.median_elapsed_ns
+          << ",\"max_gpu_elapsed_ns\":" << record.max_elapsed_ns << "}";
+    }
+    o << "]}"
       << ",\"gpu_commands_submitted\":" << b(s.queue_submitted)
       << ",\"user_data_touched\":false"
       << ",\"cleanup_deferred\":" << b(s.cleanup_deferred)
