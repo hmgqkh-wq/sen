@@ -51,3 +51,44 @@ RIFT_TEST(test_adreno_type7_cp_nop_emission) {
     RIFT_CHECK(!emit_adreno_type7_cp_nop(too_small, written));
     RIFT_CHECK(written == 0U);
 }
+
+
+RIFT_TEST(test_adreno_type7_stream_validator_accepts_complete_packets) {
+    using namespace rift::platform;
+
+    std::uint32_t wait_for_idle = 0U;
+    RIFT_CHECK(make_adreno_type7_header(0x26U, 0U, wait_for_idle));
+
+    const std::array<std::uint32_t, 3U> stream{
+        0x70100001U,
+        0U,
+        wait_for_idle};
+    RIFT_CHECK(validate_adreno_type7_stream(stream));
+}
+
+RIFT_TEST(test_adreno_type7_stream_validator_rejects_truncation_and_bad_headers) {
+    using namespace rift::platform;
+
+    const std::array<std::uint32_t, 1U> truncated{
+        0x70100001U};
+    RIFT_CHECK(!validate_adreno_type7_stream(truncated));
+
+    const std::array<std::uint32_t, 2U> bad_parity{
+        0x70108001U,
+        0U};
+    RIFT_CHECK(!validate_adreno_type7_stream(bad_parity));
+
+    const std::array<std::uint32_t, 2U> wrong_packet_type{
+        0x40100001U,
+        0U};
+    RIFT_CHECK(!validate_adreno_type7_stream(wrong_packet_type));
+
+    const std::array<std::uint32_t, 3U> trailing_garbage{
+        0x70100001U,
+        0U,
+        0U};
+    RIFT_CHECK(!validate_adreno_type7_stream(trailing_garbage));
+
+    RIFT_CHECK(!validate_adreno_type7_stream(
+        std::span<const std::uint32_t>{}));
+}
