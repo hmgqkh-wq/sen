@@ -104,3 +104,21 @@ register ABI، scratch/stack و صحت اجرای shader را ثابت نمی‌
 مراجع ساختاری:
 - https://github.com/Snapintosh/Snapintosh/blob/940eeb95ba637528dc45ba098e6b8091163dd489/compat/adreno-submit.h
 - https://github.com/tinygrad/tinygrad/blob/869256b096aeeb25b310b1f4c7515265512b7841/tinygrad/runtime/ops_qcom.py
+
+
+## اتصال program base به shader-load packet
+
+یک plan محدودتر، سه state وابسته به یک image واحد را با هم می‌سازد:
+1. `SP_CS_PROGRAM_COUNTER_OFFSET = 0` برای ورود از ابتدای image.
+2. `SP_CS_BASE` با جفت کامل آدرس GPU.
+3. `SP_CS_INSTR_SIZE = ceil(image_bytes/128)`.
+4. `CP_LOAD_STATE6_FRAG` به همان آدرس، با همان تعداد واحد 128بایتی.
+
+برخلاف alignment چهار‌بایتی load-state source، مرجع A8XX برای
+`SP_CS_BASE` alignment برابر 256 بایت اعلام می‌کند؛ plan ترکیبی شرط قوی‌تر
+را اعمال می‌کند تا یک آدرس هم‌زمان برای base و load-state معتبر باشد.
+
+خروجی این plan یازده dword است و فقط image binding را پوشش می‌دهد. stateهای
+register footprint، thread size، constant RAM، private stack، UAV/descriptor،
+hazard و synchronization همچنان بیرون از آن‌اند؛ بنابراین dispatch یا submission
+از این plan به‌تنهایی مجاز نیست.

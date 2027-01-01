@@ -480,3 +480,53 @@ RIFT_TEST(test_adreno840_compute_shader_image_load_packet_validation) {
     RIFT_CHECK(!validate_adreno840_compute_shader_image_load_packet(
         truncated, kAdreno840ChipId, address, 128U, 128U));
 }
+
+
+RIFT_TEST(test_adreno840_compute_program_image_plan_binds_all_code_sizes) {
+    using namespace rift::platform;
+
+    constexpr std::uint64_t address = 0x0000001212345600ULL;
+    Adreno840ComputeProgramImagePlan plan{};
+    RIFT_CHECK(make_adreno840_compute_program_image_plan(
+        kAdreno840ChipId, address, 129U, 256U, plan));
+    RIFT_CHECK(plan.instruction_units == 2U);
+    RIFT_CHECK(plan.packet_stream.size() == 11U);
+    RIFT_CHECK(plan.packet_stream[0U] == 0x40A9B301U);
+    RIFT_CHECK(plan.packet_stream[1U] == 0U);
+    RIFT_CHECK(plan.packet_stream[2U] == 0x40A9B402U);
+    RIFT_CHECK(plan.packet_stream[3U] == 0x12345600U);
+    RIFT_CHECK(plan.packet_stream[4U] == 0x00000012U);
+    RIFT_CHECK(plan.packet_stream[5U] == 0x40A9BC01U);
+    RIFT_CHECK(plan.packet_stream[6U] == 2U);
+    RIFT_CHECK(plan.packet_stream[7U] == 0x70348003U);
+    RIFT_CHECK(validate_adreno840_compute_program_image_plan(
+        plan, kAdreno840ChipId));
+
+    std::array<std::uint32_t, 11U> emitted{};
+    std::size_t written = 0U;
+    RIFT_CHECK(emit_adreno840_compute_program_image_plan(
+        emitted, written, kAdreno840ChipId, plan));
+    RIFT_CHECK(written == emitted.size());
+    RIFT_CHECK(emitted == plan.packet_stream);
+    RIFT_CHECK(validate_adreno840_compute_program_image_stream(
+        emitted, kAdreno840ChipId, address, 129U, 256U));
+}
+
+RIFT_TEST(test_adreno840_compute_program_image_plan_requires_shader_base_alignment) {
+    using namespace rift::platform;
+
+    Adreno840ComputeProgramImagePlan plan{};
+    constexpr std::uint64_t aligned = 0x0000001212345600ULL;
+    RIFT_CHECK(!make_adreno840_compute_program_image_plan(
+        0x44050A30U, aligned, 128U, 128U, plan));
+    RIFT_CHECK(!make_adreno840_compute_program_image_plan(
+        kAdreno840ChipId, aligned + 4U, 128U, 128U, plan));
+    RIFT_CHECK(!make_adreno840_compute_program_image_plan(
+        kAdreno840ChipId, aligned, 129U, 255U, plan));
+    RIFT_CHECK(make_adreno840_compute_program_image_plan(
+        kAdreno840ChipId, aligned, 128U, 128U, plan));
+    auto corrupted = plan.packet_stream;
+    corrupted[3U] += 4U;
+    RIFT_CHECK(!validate_adreno840_compute_program_image_stream(
+        corrupted, kAdreno840ChipId, aligned, 128U, 128U));
+}

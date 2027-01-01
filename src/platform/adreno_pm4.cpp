@@ -511,6 +511,122 @@ bool validate_adreno840_compute_shader_image_load_packet(
 }
 
 
+
+bool make_adreno840_compute_program_image_plan(
+    const std::uint32_t chip_id,
+    const std::uint64_t gpu_address,
+    const std::uint32_t image_bytes,
+    const std::uint32_t allocation_bytes,
+    Adreno840ComputeProgramImagePlan& output) noexcept {
+    output = {};
+    if (chip_id != kAdreno840ChipId ||
+        (gpu_address & 0xFFU) != 0U) {
+        return false;
+    }
+
+    Adreno840ShaderImageLoad shader_load{};
+    if (!make_adreno840_compute_shader_image_load(
+            chip_id, gpu_address, image_bytes, allocation_bytes, shader_load)) {
+        return false;
+    }
+
+    constexpr std::uint32_t kProgramCounterOffsetRegister = 0x0A9B3U;
+    constexpr std::uint32_t kShaderBaseRegister = 0x0A9B4U;
+    constexpr std::uint32_t kInstructionSizeRegister = 0x0A9BCU;
+
+    std::array<std::uint32_t, 11U> stream{};
+    std::size_t cursor = 0U;
+    const std::array<std::uint32_t, 1U> pc_offset{0U};
+    std::size_t written = 0U;
+    if (!emit_adreno840_type4_compute_context_register_write(
+            std::span<std::uint32_t>{stream}.subspan(cursor), written,
+            chip_id, kProgramCounterOffsetRegister, pc_offset) ||
+        written != 2U) {
+        return false;
+    }
+    cursor += written;
+
+    const std::array<std::uint32_t, 2U> base_words{
+        static_cast<std::uint32_t>(gpu_address & 0xFFFFFFFFU),
+        static_cast<std::uint32_t>(gpu_address >> 32U)};
+    if (!emit_adreno840_type4_compute_context_register_write(
+            std::span<std::uint32_t>{stream}.subspan(cursor), written,
+            chip_id, kShaderBaseRegister, base_words) ||
+        written != 3U) {
+        return false;
+    }
+    cursor += written;
+
+    const std::array<std::uint32_t, 1U> instruction_units{
+        shader_load.num_units};
+    if (!emit_adreno840_type4_compute_context_register_write(
+            std::span<std::uint32_t>{stream}.subspan(cursor), written,
+            chip_id, kInstructionSizeRegister, instruction_units) ||
+        written != 2U) {
+        return false;
+    }
+    cursor += written;
+
+    for (const std::uint32_t word : shader_load.packet) {
+        stream[cursor++] = word;
+    }
+    if (cursor != stream.size()) return false;
+
+    output.gpu_address = gpu_address;
+    output.image_bytes = image_bytes;
+    output.allocation_bytes = allocation_bytes;
+    output.instruction_units = shader_load.num_units;
+    output.packet_stream = stream;
+    return validate_adreno840_compute_program_image_plan(output, chip_id);
+}
+
+bool validate_adreno840_compute_program_image_plan(
+    const Adreno840ComputeProgramImagePlan& plan,
+    const std::uint32_t chip_id) noexcept {
+    Adreno840ComputeProgramImagePlan expected{};
+    if (!make_adreno840_compute_program_image_plan(
+            chip_id, plan.gpu_address, plan.image_bytes,
+            plan.allocation_bytes, expected)) {
+        return false;
+    }
+    return plan.instruction_units == expected.instruction_units &&
+        plan.packet_stream == expected.packet_stream;
+}
+
+bool emit_adreno840_compute_program_image_plan(
+    const std::span<std::uint32_t> destination,
+    std::size_t& written_dwords,
+    const std::uint32_t chip_id,
+    const Adreno840ComputeProgramImagePlan& plan) noexcept {
+    written_dwords = 0U;
+    if (destination.size() < plan.packet_stream.size() ||
+        !validate_adreno840_compute_program_image_plan(plan, chip_id)) {
+        return false;
+    }
+    for (std::size_t i = 0U; i < plan.packet_stream.size(); ++i) {
+        destination[i] = plan.packet_stream[i];
+    }
+    written_dwords = plan.packet_stream.size();
+    return true;
+}
+
+bool validate_adreno840_compute_program_image_stream(
+    const std::span<const std::uint32_t> stream,
+    const std::uint32_t chip_id,
+    const std::uint64_t gpu_address,
+    const std::uint32_t image_bytes,
+    const std::uint32_t allocation_bytes) noexcept {
+    if (stream.size() != 11U) return false;
+    Adreno840ComputeProgramImagePlan expected{};
+    if (!make_adreno840_compute_program_image_plan(
+            chip_id, gpu_address, image_bytes, allocation_bytes, expected)) {
+        return false;
+    }
+    return std::equal(stream.begin(), stream.end(),
+                      expected.packet_stream.begin(), expected.packet_stream.end());
+}
+
+
 bool make_adreno840_compute_geometry_plan(
     const std::uint32_t chip_id,
     const std::uint32_t dimension,

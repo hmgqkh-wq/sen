@@ -130,6 +130,43 @@ struct Adreno840ShaderImageLoad final {
 
 inline constexpr std::uint32_t kAdrenoCpExecCsOpcode = 0x33U;
 
+
+struct Adreno840ComputeProgramImagePlan final {
+    std::uint64_t gpu_address{0U};
+    std::uint32_t image_bytes{0U};
+    std::uint32_t allocation_bytes{0U};
+    std::uint32_t instruction_units{0U};
+    // PC offset, SP_CS_BASE (64-bit), SP_CS_INSTR_SIZE, CP_LOAD_STATE6_FRAG.
+    std::array<std::uint32_t, 11U> packet_stream{};
+};
+
+// Binds one shader image consistently to the A8XX compute program base,
+// instruction-size register and indirect CS_SHADER load. SP_CS_BASE requires
+// 256-byte alignment; this is stricter than the 4-byte CP_LOAD_STATE6 pointer.
+[[nodiscard]] bool make_adreno840_compute_program_image_plan(
+    std::uint32_t chip_id,
+    std::uint64_t gpu_address,
+    std::uint32_t image_bytes,
+    std::uint32_t allocation_bytes,
+    Adreno840ComputeProgramImagePlan& output) noexcept;
+
+[[nodiscard]] bool validate_adreno840_compute_program_image_plan(
+    const Adreno840ComputeProgramImagePlan& plan,
+    std::uint32_t chip_id) noexcept;
+
+[[nodiscard]] bool emit_adreno840_compute_program_image_plan(
+    std::span<std::uint32_t> destination,
+    std::size_t& written_dwords,
+    std::uint32_t chip_id,
+    const Adreno840ComputeProgramImagePlan& plan) noexcept;
+
+[[nodiscard]] bool validate_adreno840_compute_program_image_stream(
+    std::span<const std::uint32_t> stream,
+    std::uint32_t chip_id,
+    std::uint64_t gpu_address,
+    std::uint32_t image_bytes,
+    std::uint32_t allocation_bytes) noexcept;
+
 struct Adreno840ComputeRegisterWrite final {
     std::uint32_t register_offset{0U};
     std::uint32_t value{0U};
