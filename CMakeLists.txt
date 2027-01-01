@@ -42,6 +42,7 @@ add_library(rift_core STATIC
  src/platform/kgsl_memory.cpp
  src/platform/kgsl_context.cpp
  src/platform/adreno_pm4.cpp
+ src/platform/adreno_profile.cpp
  src/runtime/execution_graph.cpp
 )
 add_library(RIFT::Core ALIAS rift_core)
@@ -95,6 +96,7 @@ if(RIFT_BUILD_TESTS AND NOT ANDROID)
   tests/test_kgsl_memory.cpp
   tests/test_kgsl_context.cpp
   tests/test_adreno_pm4.cpp
+  tests/test_adreno_profile.cpp
   tests/test_spirv.cpp
   tests/test_vulkan_probe_shader.cpp
   tests/test_spirv_lower.cpp

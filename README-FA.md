@@ -26,6 +26,8 @@ RIFT با هدف ساخت یک پیاده‌سازی مستقل Vulkan برای 
 - [x] استخراج provenance برای خواندن/نوشتن u32 در Uniform/StorageBuffer با descriptor set/binding، Offset، ArrayStride و dynamic index؛ loadها opaque می‌مانند و storeها در effect-SSA جانبی نگه‌داری می‌شوند.
 - [x] effect token chain و memory-phi در CFG، به‌همراه verifier؛ access qualifierهای NonReadable/NonWritable و scope/mask مربوط به OpMemoryBarrier و OpControlBarrier حفظ می‌شوند.
 - [ ] اجرای واقعی memory operationها و barrierها، atomics، alias analysis، robustness و backend مستقل A840 هنوز پیاده‌سازی نشده است.
+- [x] پروفایل هدف مستقل Adreno 840 با قیود Compute/Graphics؛ GMEM فقط از KGSL runtime خوانده می‌شود و ثابت hardcode نشده است.
+- [ ] استفاده از پروفایل در cost model، register-pressure/occupancy و launch scheduling؛ هنوز نیازمند مدل‌سازی و اعتبارسنجی workload است.
 - [ ] Vulkan Frontend/ICD، runtime و backend تولید کد اختصاصی A840؛ هنوز پیاده‌سازی نشده‌اند.
 
 ## ساختار
