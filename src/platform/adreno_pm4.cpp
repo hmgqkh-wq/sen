@@ -1,0 +1,78 @@
+#include "rift/platform/adreno_pm4.hpp"
+
+#include <bit>
+
+namespace rift::platform {
+namespace {
+
+constexpr std::uint32_t kType7Tag = 0x70000000U;
+constexpr std::uint32_t kType7TagMask = 0xF0000000U;
+constexpr std::uint32_t kType7ReservedMask = 0x0F000000U;
+constexpr std::uint32_t kPayloadCountMask = 0x00003FFFU;
+constexpr std::uint32_t kOpcodeMask = 0x0000007FU;
+constexpr std::uint32_t kCountParityShift = 15U;
+constexpr std::uint32_t kOpcodeShift = 16U;
+constexpr std::uint32_t kOpcodeParityShift = 23U;
+
+constexpr std::uint32_t odd_parity_bit(const std::uint32_t value) noexcept {
+    return (std::popcount(value) & 1) == 0 ? 1U : 0U;
+}
+
+} // namespace
+
+bool make_adreno_type7_header(
+    const std::uint32_t opcode,
+    const std::uint32_t payload_dwords,
+    std::uint32_t& output) noexcept {
+    if (opcode > kOpcodeMask || payload_dwords > kPayloadCountMask) {
+        output = 0U;
+        return false;
+    }
+
+    output = kType7Tag |
+        payload_dwords |
+        (odd_parity_bit(payload_dwords) << kCountParityShift) |
+        (opcode << kOpcodeShift) |
+        (odd_parity_bit(opcode) << kOpcodeParityShift);
+    return true;
+}
+
+bool validate_adreno_type7_header(const std::uint32_t header) noexcept {
+    if ((header & kType7TagMask) != kType7Tag ||
+        (header & kType7ReservedMask) != 0U) {
+        return false;
+    }
+
+    const std::uint32_t opcode =
+        (header >> kOpcodeShift) & kOpcodeMask;
+    const std::uint32_t payload_dwords =
+        header & kPayloadCountMask;
+    const std::uint32_t count_parity =
+        (header >> kCountParityShift) & 1U;
+    const std::uint32_t opcode_parity =
+        (header >> kOpcodeParityShift) & 1U;
+
+    return count_parity == odd_parity_bit(payload_dwords) &&
+        opcode_parity == odd_parity_bit(opcode);
+}
+
+bool emit_adreno_type7_cp_nop(
+    const std::span<std::uint32_t> destination,
+    std::size_t& written_dwords) noexcept {
+    written_dwords = 0U;
+    if (destination.size() < 2U) {
+        return false;
+    }
+
+    std::uint32_t header = 0U;
+    if (!make_adreno_type7_header(kAdrenoCpNopOpcode, 1U, header)) {
+        return false;
+    }
+
+    destination[0] = header;
+    destination[1] = 0U;
+    written_dwords = 2U;
+    return true;
+}
+
+} // namespace rift::platform
