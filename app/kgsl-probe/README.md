@@ -484,3 +484,22 @@ post-creation and no capture pipeline is submitted or timed.
 This provides a reliable driver-export path for further investigation, but
 the returned binary bytes remain implementation-specific. They are not assumed
 to be disassembled native Adreno ISA and are not passed to KGSL.
+
+
+## RIFT v0.21.9 — enforce pipeline-binary extension dependencies
+
+The Vulkan instance now requests API 1.4 when the loader supports it; otherwise
+the ordinary probes continue at the highest supported level up to 1.3. The
+optional pipeline-binary capture is enabled only when the physical device also
+supports Vulkan 1.4, advertises `VK_KHR_extended_flags` and
+`VK_KHR_pipeline_binary`, and reports the required extended-flags,
+Maintenance5 and pipeline-binary features as supported. The extension and
+feature chain is enabled together. When any dependency is absent, capture is
+skipped without affecting the ordinary benchmark.
+
+The benchmark pipeline remains unmodified and is the only pipeline submitted
+or timed. A separate duplicate with the same shader, stage and layout is
+created with `VK_PIPELINE_CREATE_2_CAPTURE_DATA_BIT_KHR`; only this duplicate
+is passed to the pipeline-binary extraction path and it is never submitted.
+The captured objects are driver-specific opaque pipeline data, not assumed
+native Adreno ISA or runtime inputs.

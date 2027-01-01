@@ -360,8 +360,12 @@ struct State final {
     bool executable_capture_pipeline_created{false};
     bool executable_properties_available{false};
     bool pipeline_binary_extension_supported{false};
+    bool extended_flags_extension_supported{false};
+    bool extended_flags_feature_supported{false};
+    bool extended_flags_extension_enabled{false};
     bool maintenance5_extension_supported{false};
     bool maintenance5_feature_supported{false};
+    bool pipeline_binary_dependency_satisfied{false};
     bool pipeline_binary_feature_supported{false};
     bool pipeline_binary_extension_enabled{false};
     bool pipeline_binary_functions_loaded{false};
@@ -877,6 +881,10 @@ void discover_pipeline_executable_support(State& s) {
             s.pipeline_binary_extension_supported = true;
         }
         if (std::strcmp(extension.extensionName,
+                VK_KHR_EXTENDED_FLAGS_EXTENSION_NAME) == 0) {
+            s.extended_flags_extension_supported = true;
+        }
+        if (std::strcmp(extension.extensionName,
                 "VK_KHR_maintenance5") == 0) {
             s.maintenance5_extension_supported = true;
         }
@@ -889,6 +897,10 @@ void discover_pipeline_executable_support(State& s) {
     }
 
     const std::uint32_t api_version = s.properties.apiVersion;
+    const bool physical_core_14_or_newer =
+        VK_VERSION_MAJOR(api_version) > 1U ||
+        (VK_VERSION_MAJOR(api_version) == 1U &&
+         VK_VERSION_MINOR(api_version) >= 4U);
     const bool physical_core_13_or_newer =
         VK_VERSION_MAJOR(api_version) > 1U ||
         (VK_VERSION_MAJOR(api_version) == 1U &&
@@ -953,15 +965,26 @@ void discover_pipeline_executable_support(State& s) {
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_BINARY_FEATURES_KHR;
     }
     VkPhysicalDeviceMaintenance5FeaturesKHR maintenance5_feature{};
-    if (s.maintenance5_extension_supported) {
+    const bool maintenance5_query_available =
+        physical_core_14_or_newer || s.maintenance5_extension_supported;
+    if (maintenance5_query_available) {
         maintenance5_feature.sType =
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR;
     }
+    VkPhysicalDeviceExtendedFlagsFeaturesKHR extended_flags_feature{};
+    if (s.extended_flags_extension_supported) {
+        extended_flags_feature.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_FLAGS_FEATURES_KHR;
+    }
 
     void* feature_chain = nullptr;
-    if (s.maintenance5_extension_supported) {
+    if (maintenance5_query_available) {
         maintenance5_feature.pNext = feature_chain;
         feature_chain = &maintenance5_feature;
+    }
+    if (s.extended_flags_extension_supported) {
+        extended_flags_feature.pNext = feature_chain;
+        feature_chain = &extended_flags_feature;
     }
     if (s.pipeline_binary_extension_supported) {
         pipeline_binary_feature.pNext = feature_chain;
@@ -999,11 +1022,21 @@ void discover_pipeline_executable_support(State& s) {
         s.executable_extension_supported &&
         executable_feature.pipelineExecutableInfo == VK_TRUE;
     s.maintenance5_feature_supported =
-        s.maintenance5_extension_supported &&
+        maintenance5_query_available &&
         maintenance5_feature.maintenance5 == VK_TRUE;
+    s.extended_flags_feature_supported =
+        s.extended_flags_extension_supported &&
+        extended_flags_feature.extendedFlags == VK_TRUE;
     s.pipeline_binary_feature_supported =
         s.pipeline_binary_extension_supported &&
         pipeline_binary_feature.pipelineBinaries == VK_TRUE;
+    s.pipeline_binary_dependency_satisfied =
+        physical_core_14_or_newer &&
+        s.pipeline_binary_extension_supported &&
+        s.pipeline_binary_feature_supported &&
+        s.extended_flags_extension_supported &&
+        s.extended_flags_feature_supported &&
+        s.maintenance5_feature_supported;
     s.pipeline_binary_properties_internal_cache =
         pipeline_binary_properties.pipelineBinaryInternalCache == VK_TRUE;
     s.pipeline_binary_properties_internal_cache_control =
@@ -1549,12 +1582,17 @@ bool execute(State& s) {
     if (s.instance_version_result != VK_SUCCESS) {
         loader_api_version = VK_API_VERSION_1_1;
     }
+    const bool loader_supports_core_14 =
+        VK_VERSION_MAJOR(loader_api_version) > 1U ||
+        (VK_VERSION_MAJOR(loader_api_version) == 1U &&
+         VK_VERSION_MINOR(loader_api_version) >= 4U);
     const bool loader_supports_core_13 =
         VK_VERSION_MAJOR(loader_api_version) > 1U ||
         (VK_VERSION_MAJOR(loader_api_version) == 1U &&
          VK_VERSION_MINOR(loader_api_version) >= 3U);
-    s.instance_api_version =
-        loader_supports_core_13 ? VK_API_VERSION_1_3 : VK_API_VERSION_1_1;
+    s.instance_api_version = loader_supports_core_14
+        ? VK_MAKE_VERSION(1U, 4U, 0U)
+        : (loader_supports_core_13 ? VK_API_VERSION_1_3 : VK_API_VERSION_1_1);
 
     VkApplicationInfo app{};
     app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
@@ -1611,6 +1649,7 @@ bool execute(State& s) {
         enabled_executable_feature{};
     VkPhysicalDevicePipelineBinaryFeaturesKHR enabled_pipeline_binary_feature{};
     VkPhysicalDeviceMaintenance5FeaturesKHR enabled_maintenance5_feature{};
+    VkPhysicalDeviceExtendedFlagsFeaturesKHR enabled_extended_flags_feature{};
     VkPhysicalDeviceSubgroupSizeControlFeatures enabled_subgroup_size_feature{};
     VkPhysicalDeviceShaderIntegerDotProductFeatures enabled_dot_product_feature{};
     void* enabled_feature_chain = nullptr;
@@ -1634,25 +1673,28 @@ bool execute(State& s) {
         VK_VERSION_MAJOR(s.instance_api_version) > 1U ||
         (VK_VERSION_MAJOR(s.instance_api_version) == 1U &&
          VK_VERSION_MINOR(s.instance_api_version) >= 4U);
-    if (s.compiler_requested &&
-        s.pipeline_binary_extension_supported &&
-        s.pipeline_binary_feature_supported &&
-        s.maintenance5_extension_supported &&
-        s.maintenance5_feature_supported) {
+    if (s.compiler_requested && s.pipeline_binary_dependency_satisfied &&
+        instance_core_14) {
         enabled_maintenance5_feature.sType =
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR;
         enabled_maintenance5_feature.maintenance5 = VK_TRUE;
         enabled_maintenance5_feature.pNext = enabled_feature_chain;
         enabled_feature_chain = &enabled_maintenance5_feature;
+
+        enabled_extended_flags_feature.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_FLAGS_FEATURES_KHR;
+        enabled_extended_flags_feature.extendedFlags = VK_TRUE;
+        enabled_extended_flags_feature.pNext = enabled_feature_chain;
+        enabled_feature_chain = &enabled_extended_flags_feature;
+        enabled_extensions.push_back(VK_KHR_EXTENDED_FLAGS_EXTENSION_NAME);
+        s.extended_flags_extension_enabled = true;
+
         enabled_pipeline_binary_feature.sType =
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_BINARY_FEATURES_KHR;
         enabled_pipeline_binary_feature.pipelineBinaries = VK_TRUE;
         enabled_pipeline_binary_feature.pNext = enabled_feature_chain;
         enabled_feature_chain = &enabled_pipeline_binary_feature;
         enabled_extensions.push_back(VK_KHR_PIPELINE_BINARY_EXTENSION_NAME);
-        if (!instance_core_14) {
-            enabled_extensions.push_back("VK_KHR_maintenance5");
-        }
         s.pipeline_binary_extension_enabled = true;
     }
     if (s.compiler_parallel_invocations &&
@@ -2970,6 +3012,11 @@ std::string make_report(const State& s) {
       << b(s.compiler_requested)
       << ",\"extension_supported\":" << b(s.pipeline_binary_extension_supported)
       << ",\"feature_supported\":" << b(s.pipeline_binary_feature_supported)
+      << ",\"extended_flags_supported\":" << b(s.extended_flags_extension_supported)
+      << ",\"extended_flags_feature_supported\":" << b(s.extended_flags_feature_supported)
+      << ",\"extended_flags_enabled\":" << b(s.extended_flags_extension_enabled)
+      << ",\"pipeline_binary_dependency_satisfied\":"
+      << b(s.pipeline_binary_dependency_satisfied)
       << ",\"maintenance5_supported\":" << b(s.maintenance5_extension_supported)
       << ",\"maintenance5_feature_supported\":" << b(s.maintenance5_feature_supported)
       << ",\"extension_enabled\":" << b(s.pipeline_binary_extension_enabled)

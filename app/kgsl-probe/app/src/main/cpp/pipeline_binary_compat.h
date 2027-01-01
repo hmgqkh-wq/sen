@@ -106,3 +106,17 @@ typedef struct VkPhysicalDeviceMaintenance5FeaturesKHR {
 #define VK_PIPELINE_CREATE_2_CAPTURE_DATA_BIT_KHR \
     (static_cast<VkFlags64>(0x80000000ULL))
 #endif
+
+
+#ifndef VK_KHR_extended_flags
+#define VK_KHR_extended_flags 1
+#define VK_KHR_EXTENDED_FLAGS_SPEC_VERSION 1
+#define VK_KHR_EXTENDED_FLAGS_EXTENSION_NAME "VK_KHR_extended_flags"
+#define VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_FLAGS_FEATURES_KHR \
+    static_cast<VkStructureType>(1000668004)
+typedef struct VkPhysicalDeviceExtendedFlagsFeaturesKHR {
+    VkStructureType sType;
+    void* pNext;
+    VkBool32 extendedFlags;
+} VkPhysicalDeviceExtendedFlagsFeaturesKHR;
+#endif
