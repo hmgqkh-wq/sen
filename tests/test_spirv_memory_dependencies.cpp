@@ -34,7 +34,6 @@ OpDecorate %runtime_u32 ArrayStride 4
 %ptr_storage_u32 = OpTypePointer StorageBuffer %u32
 %void_fn = OpTypeFunction %void
 %read_pair_fn = OpTypeFunction %u32 %u32 %u32
-%write_fn = OpTypeFunction %u32 %u32 %u32
 %disjoint_fn = OpTypeFunction %u32 %u32
 %zero = OpConstant %u32 0
 %one = OpConstant %u32 1
@@ -60,7 +59,7 @@ OpReturnValue %sum
 OpFunctionEnd
 
 ; An aliasing store, memory barrier, and later load must remain ordered.
-%write_then_read = OpFunction %u32 None %write_fn
+%write_then_read = OpFunction %u32 None %read_pair_fn
 %write_index = OpFunctionParameter %u32
 %payload = OpFunctionParameter %u32
 %write_entry = OpLabel
