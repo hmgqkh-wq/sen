@@ -19,9 +19,10 @@ The KGSL probe checks limited device properties and resource lifecycles; it does
 The direct KGSL runtime now provides:
 - owned GPU allocations, optional CPU mappings, and explicit CPU/GPU cache synchronization using the KGSL UAPI;
 - a move-only Vulkan-typed context lifecycle using DRAWCTXT_CREATE/DESTROY;
-- bounded context/timestamp waits using DEVICE_WAITTIMESTAMP_CTXTID.
+- bounded context/timestamp waits using DEVICE_WAITTIMESTAMP_CTXTID;
+- a typed KGSL_GPU_COMMAND submission adapter that validates context/buffer ownership, indirect-buffer byte ranges, object-list IDs and batch limits, and returns the submitted context timestamp.
 
-This is still not command submission and does not execute shaders. The current context implementation is a lifecycle primitive only. Buffers and contexts must remain alive until all GPU work referencing them has retired; queue/timeline ownership and submission tracking must be implemented before asynchronous use. Vulkan probes must use buffers and shaders owned by the RIFT app, not game-owned data.
+The submission adapter forwards RIFT-owned command buffers to the KGSL kernel; it does not generate or validate Adreno PM4/ISA command words. No on-device GPU_COMMAND submission or shader execution is considered verified until a known-safe RIFT-generated command stream is submitted and its timestamp/readback are checked. Buffers and contexts must remain alive until all GPU work referencing them has retired; the scheduler must retain those references until timestamp completion. Vulkan probes must use buffers and shaders owned by the RIFT app, not game-owned data.
 
 ## Engineering workflow
 
