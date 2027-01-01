@@ -695,17 +695,20 @@ bool prepare_rift_parallel_shader(State& s, const bool packed_dot_product) {
     for (std::uint32_t dispatch = 0U;
          dispatch < s.compiler_total_dispatch_count; ++dispatch) {
         for (std::uint32_t& expected : s.compiler_expected_values) {
-            for (std::uint32_t iteration = 0U;
-                 iteration < chain_repetitions; ++iteration) {
-                if (packed_dot_product) {
-                    std::uint32_t sum = 0U;
-                    for (std::uint32_t dot = 0U;
-                         dot < chain_repetitions; ++dot) {
-                        sum += packed_u8x4_unsigned_dot(
-                            expected, packed_u8x4_weight(dot));
-                    }
-                    expected = sum;
-                } else {
+            if (packed_dot_product) {
+                // One parallel fan-out of 64 UDOT operations plus a 63-add
+                // reduction is emitted per dispatch; it is not a 64-stage
+                // serial chain.
+                std::uint32_t sum = 0U;
+                for (std::uint32_t dot = 0U;
+                     dot < chain_repetitions; ++dot) {
+                    sum += packed_u8x4_unsigned_dot(
+                        expected, packed_u8x4_weight(dot));
+                }
+                expected = sum;
+            } else {
+                for (std::uint32_t iteration = 0U;
+                     iteration < chain_repetitions; ++iteration) {
                     expected = expected * multiplier;
                     expected = expected + increment;
                     expected = expected ^ xor_mask;
@@ -2349,6 +2352,7 @@ std::string make_report(const State& s) {
       << b(s.compiler_dot_product_workload)
       << ",\"operation\":\"OpUDotKHR\",\"packed_vector_format\":\"4x8-bit unsigned\""
       << ",\"weight_scheme\":\"64 deterministic distinct packed u8x4 constants\""
+      << ",\"verification_model\":\"one_64_dot_fanout_plus_63_add_reduction_per_dispatch\""
       << ",\"dot_products_per_invocation\":" << s.compiler_dot_product_count
       << ",\"reduction_adds_per_invocation\":"
       << (s.compiler_dot_product_workload
