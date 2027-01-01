@@ -110,8 +110,9 @@ This proxy does not contain a native Adreno instruction backend and does not rep
 را از یک pipeline تشخیصی جداگانه بخواند. این pipeline نه Submit می‌شود و نه
 برای زمان‌سنجی استفاده می‌شود. payloadهای دریافت‌شده در JSON با سقف مشخص و
 به‌صورت Base64 ذخیره می‌شوند؛ ابزار
-`tools/extract_pipeline_representations.py` آن‌ها را با SHA-256 و مسیر JSON
-به فایل‌های آفلاین تبدیل می‌کند.
+`tools/extract_pipeline_representations.py` علاوه بر payloadهای vendor،
+ماژول SPIR-V دقیق RIFT را نیز کنار آن‌ها استخراج می‌کند و SHA-256 و مسیر JSON
+را در manifest ثبت می‌کند. این اتصال منبع/خروجی برای آزمایش‌های تفاضلی لازم است.
 
 این خروجی‌ها فقط **vendor-provided reference data** هستند. اسم representation،
 نوع متنی/باینری و حتی نام‌هایی مانند assembly به‌تنهایی ثابت نمی‌کنند که

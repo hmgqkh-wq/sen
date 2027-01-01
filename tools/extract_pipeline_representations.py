@@ -46,6 +46,21 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _walk_source_spirv(
+    value: Any, path: tuple[str, ...] = ()
+) -> Iterator[tuple[str, dict[str, Any]]]:
+    """Find exact source SPIR-V modules paired with pipeline diagnostics."""
+    if isinstance(value, dict):
+        source = value.get("source_spirv")
+        if isinstance(source, dict):
+            yield _json_pointer(path + ("source_spirv",)), source
+        for key, child in value.items():
+            yield from _walk_source_spirv(child, path + (str(key),))
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            yield from _walk_source_spirv(child, path + (str(index),))
+
+
 def extract_report(report_path: Path, output_dir: Path) -> dict[str, Any]:
     """Extract exported payloads and write a provenance-preserving manifest."""
     report_bytes = report_path.read_bytes()
@@ -87,6 +102,52 @@ def extract_report(report_path: Path, output_dir: Path) -> dict[str, Any]:
                 )
         decoded_records.append((pointer, representation, payload))
 
+    decoded_spirv: list[tuple[str, dict[str, Any], bytes, str]] = []
+    for pointer, source_spirv in _walk_source_spirv(report):
+        if source_spirv.get("encoding") != "base64":
+            raise ValueError(
+                f"unsupported source SPIR-V encoding at JSON pointer {pointer or '/'}"
+            )
+        encoded = source_spirv.get("payload_base64", "")
+        if not isinstance(encoded, str) or not encoded:
+            raise ValueError(
+                f"missing source SPIR-V payload at JSON pointer {pointer or '/'}"
+            )
+        try:
+            payload = base64.b64decode(encoded, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise ValueError(
+                f"invalid source SPIR-V Base64 at JSON pointer {pointer or '/'}"
+            ) from exc
+
+        try:
+            word_count = int(source_spirv.get("word_count"))
+            byte_count = int(source_spirv.get("byte_count"))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"invalid SPIR-V size metadata at JSON pointer {pointer or '/'}"
+            ) from exc
+        if word_count < 5 or byte_count != len(payload) or byte_count != word_count * 4:
+            raise ValueError(
+                f"SPIR-V size mismatch at JSON pointer {pointer or '/'}"
+            )
+
+        byte_order = source_spirv.get("byte_order")
+        magic = payload[:4]
+        if byte_order == "little":
+            expected_magic = bytes((0x03, 0x02, 0x23, 0x07))
+        elif byte_order == "big":
+            expected_magic = bytes((0x07, 0x23, 0x02, 0x03))
+        else:
+            raise ValueError(
+                f"unsupported SPIR-V byte order at JSON pointer {pointer or '/'}"
+            )
+        if magic != expected_magic:
+            raise ValueError(
+                f"SPIR-V magic/byte-order mismatch at JSON pointer {pointer or '/'}"
+            )
+        decoded_spirv.append((pointer, source_spirv, payload, byte_order))
+
     if output_dir.exists():
         if not output_dir.is_dir():
             raise FileExistsError(f"output path is not a directory: {output_dir}")
@@ -127,6 +188,24 @@ def extract_report(report_path: Path, output_dir: Path) -> dict[str, Any]:
         )
         exported_total += len(payload)
 
+    source_modules: list[dict[str, Any]] = []
+    source_total = 0
+    for pointer, source_spirv, payload, byte_order in decoded_spirv:
+        filename = f"source_spirv_{len(source_modules):04d}.spv"
+        (output_dir / filename).write_bytes(payload)
+        source_modules.append(
+            {
+                "json_pointer": pointer,
+                "word_count": int(source_spirv["word_count"]),
+                "byte_count": len(payload),
+                "byte_order": byte_order,
+                "classification": "exact_rift_emitted_source_module",
+                "file": filename,
+                "sha256": _sha256(payload),
+            }
+        )
+        source_total += len(payload)
+
     manifest = {
         "schema": "rift-offline-vendor-representation-extraction-v1",
         "source_report": report_path.name,
@@ -138,6 +217,9 @@ def extract_report(report_path: Path, output_dir: Path) -> dict[str, Any]:
         "native_isa_identification": "not_assumed",
         "representation_count": len(records),
         "exported_total_bytes": exported_total,
+        "source_spirv_module_count": len(source_modules),
+        "source_spirv_total_bytes": source_total,
+        "source_spirv_modules": source_modules,
         "records": records,
     }
     manifest_path = output_dir / "manifest.json"

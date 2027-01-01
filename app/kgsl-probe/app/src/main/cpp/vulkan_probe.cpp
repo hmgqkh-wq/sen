@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -2214,6 +2215,19 @@ std::string make_report(const State& s) {
                   1'000'000'000.0L /
                   static_cast<long double>(s.gpu_elapsed_ns_sum))
             : 0U;
+    const bool source_spirv_available =
+        s.compiler_requested && !s.shader_words.empty();
+    const std::size_t source_spirv_word_count =
+        source_spirv_available ? s.shader_words.size() : 0U;
+    const std::size_t source_spirv_byte_count =
+        source_spirv_word_count * sizeof(std::uint32_t);
+    const std::string source_spirv_base64 = source_spirv_available
+        ? base64_encode(
+              reinterpret_cast<const std::uint8_t*>(s.shader_words.data()),
+              source_spirv_byte_count)
+        : std::string{};
+    const char* const source_spirv_byte_order =
+        std::endian::native == std::endian::little ? "little" : "big";
     std::ostringstream o;
     o << "{\"schema\":\"rift-vulkan-compute-probe-v1\""
       << ",\"stage\":\"" << s.stage << "\""
@@ -2571,8 +2585,17 @@ std::string make_report(const State& s) {
       << s.executable_payload_exported_bytes
       << ",\"payload_exported_count\":"
       << s.executable_payload_exported_count
-      << ",\"capture_role\":\"offline_reference_only_not_runtime_dependency\""
-      << ",\"executables\":[";
+      << ",\"capture_role\":\"offline_reference_only_not_runtime_dependency\"";
+    if (source_spirv_available) {
+        o << ",\"source_spirv\":{\"encoding\":\"base64\""
+          << ",\"byte_order\":\"" << source_spirv_byte_order << "\""
+          << ",\"word_count\":" << source_spirv_word_count
+          << ",\"byte_count\":" << source_spirv_byte_count
+          << ",\"payload_base64\":\"" << source_spirv_base64 << "\"}";
+    } else {
+        o << ",\"source_spirv\":null";
+    }
+    o << ",\"executables\":[";
     for (std::size_t executable_index = 0U;
          executable_index < s.executable_records.size(); ++executable_index) {
         if (executable_index != 0U) o << ",";

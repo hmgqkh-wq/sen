@@ -3,6 +3,7 @@
 import base64
 import json
 import sys
+import struct
 import tempfile
 import unittest
 from pathlib import Path
@@ -22,10 +23,20 @@ class ExtractPipelineRepresentationsTests(unittest.TestCase):
     def test_extracts_nested_binary_and_text_payloads(self) -> None:
         binary = b"\x01\x02\x03\xff"
         text = b"vendor assembly preview\n"
+        spirv = struct.pack("<5I", 0x07230203, 0x00010600, 0, 1, 0)
         report = {
             "schema": "rift-probe-test",
             "runs": [
                 {
+                    "pipeline_executable_diagnostics": {
+                        "source_spirv": {
+                            "encoding": "base64",
+                            "byte_order": "little",
+                            "word_count": 5,
+                            "byte_count": len(spirv),
+                            "payload_base64": base64.b64encode(spirv).decode("ascii"),
+                        },
+                    },
                     "executables": [
                         {
                             "representations": [
@@ -65,6 +76,8 @@ class ExtractPipelineRepresentationsTests(unittest.TestCase):
 
             self.assertEqual(manifest["representation_count"], 2)
             self.assertEqual(manifest["exported_total_bytes"], len(binary) + len(text))
+            self.assertEqual(manifest["source_spirv_module_count"], 1)
+            self.assertEqual(manifest["source_spirv_total_bytes"], len(spirv))
             self.assertEqual(manifest["source_report_schema"], "rift-probe-test")
             self.assertEqual(
                 manifest["native_isa_identification"], "not_assumed"
@@ -75,11 +88,18 @@ class ExtractPipelineRepresentationsTests(unittest.TestCase):
             self.assertEqual(
                 (output / "representation_0001.txt").read_bytes(), text
             )
+            self.assertEqual(
+                (output / "source_spirv_0000.spv").read_bytes(), spirv
+            )
             loaded = json.loads((output / "manifest.json").read_text())
             self.assertTrue(loaded["records"][0]["data_export_truncated"])
             self.assertEqual(
                 loaded["records"][0]["classification"],
                 "vendor_internal_representation_opaque",
+            )
+            self.assertEqual(
+                loaded["source_spirv_modules"][0]["classification"],
+                "exact_rift_emitted_source_module",
             )
 
     def test_skips_unexported_and_empty_payloads(self) -> None:
@@ -148,6 +168,25 @@ class ExtractPipelineRepresentationsTests(unittest.TestCase):
                     "data_exported": True,
                 },
             ]
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = self._write_report(root, report)
+            output = root / "out"
+            with self.assertRaises(ValueError):
+                extract_report(source, output)
+            self.assertFalse(output.exists())
+
+    def test_rejects_spirv_magic_mismatch(self) -> None:
+        payload = struct.pack("<5I", 0, 0x00010600, 0, 1, 0)
+        report = {
+            "source_spirv": {
+                "encoding": "base64",
+                "byte_order": "little",
+                "word_count": 5,
+                "byte_count": len(payload),
+                "payload_base64": base64.b64encode(payload).decode("ascii"),
+            }
         }
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

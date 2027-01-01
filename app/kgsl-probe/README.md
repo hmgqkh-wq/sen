@@ -388,9 +388,10 @@ executable payloads on a development machine from the repository root:
 python3 tools/extract_pipeline_representations.py probe-report.json --out ./rift-reference
 ```
 
-The output directory contains numbered `.bin`/`.txt` files and a
-`manifest.json` with the source JSON pointer, payload size, truncation flags
-and SHA-256 for each file. The extractor intentionally labels every payload
+The output directory contains the exact RIFT-emitted `.spv` module paired
+with the capture, numbered vendor `.bin`/`.txt` representations, and a
+`manifest.json` with JSON pointers, byte counts, truncation flags and SHA-256
+for every extracted file. The extractor intentionally labels every payload
 as an opaque vendor internal representation; it does not claim that a binary
 payload is native Adreno ISA. The extractor is an offline research utility,
 not a library or tool required by the shipped RIFT runtime.
