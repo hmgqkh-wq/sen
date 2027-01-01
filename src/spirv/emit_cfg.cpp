@@ -1031,12 +1031,12 @@ CfgEmissionResult emit_cfg_compute_array_module(
         if (opcode == SpvOpFunction && first_function_offset == 0U) {
             first_function_offset = offset;
         }
-        if (opcode == SpvOpAccessChain && count == 4U &&
+        if (opcode == SpvOpAccessChain && count == 5U &&
             result.words[offset + 3U] == buffer_variable_id &&
             buffer_variable_id != 0U) {
             output_pointer_type_id = result.words[offset + 1U];
             output_pointer_id = result.words[offset + 2U];
-            member_index_id = result.words[offset + 4U - 1U];
+            member_index_id = result.words[offset + 4U];
             output_access_offset = offset;
         }
         offset += static_cast<std::size_t>(count);
@@ -1227,7 +1227,7 @@ CfgEmissionResult emit_cfg_compute_array_module(
                 return result;
             }
             entry[0] =
-                (static_cast<std::uint32_t>(entry.size() - 1U) << 16U) |
+                (static_cast<std::uint32_t>(entry.size()) << 16U) |
                 static_cast<std::uint32_t>(SpvOpEntryPoint);
             rebuilt.insert(rebuilt.end(), entry.begin(), entry.end());
             entry_point_extended = true;
@@ -1269,7 +1269,7 @@ CfgEmissionResult emit_cfg_compute_array_module(
             // Expand the StorageBuffer access chain from struct-member indexing
             // to struct-member plus runtime-array indexing.
             rebuilt.push_back(
-                (5U << 16U) | static_cast<std::uint32_t>(SpvOpAccessChain));
+                (6U << 16U) | static_cast<std::uint32_t>(SpvOpAccessChain));
             rebuilt.push_back(output_pointer_type_id);
             rebuilt.push_back(output_pointer_id);
             rebuilt.push_back(buffer_variable_id);
