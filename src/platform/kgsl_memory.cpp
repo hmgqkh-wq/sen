@@ -391,9 +391,17 @@ KgslMemoryResult KgslDevice::allocate_buffer(
             return {KgslMemoryStatus::mapping_error, EPROTO};
         }
 
+        if (candidate.mapping_ != nullptr &&
+            info.mmapsize != allocation.mmapsize) {
+            candidate.reset();
+            return {KgslMemoryStatus::mapping_error, EPROTO};
+        }
+
         candidate.gpu_address_ = static_cast<std::uint64_t>(info.gpuaddr);
         candidate.size_ = info.size;
-        candidate.mapping_size_ = info.mmapsize;
+        if (candidate.mapping_ == nullptr) {
+            candidate.mapping_size_ = info.mmapsize;
+        }
     } else {
         const int error = errno;
         if (error != ENOTTY && error != ENOSYS && error != EOPNOTSUPP) {
