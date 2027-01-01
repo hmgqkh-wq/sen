@@ -109,7 +109,8 @@ public:
     // Submit already-built indirect command buffers. The implementation uses
     // KGSL_SUBMIT_COMMANDS first and falls back to KGSL_GPU_COMMAND only when
     // the preferred ioctl is absent. Every referenced allocation must be listed
-    // in memory_objects. Sync CPU writes before submission. The context retains
+    // in memory_objects. Submission bulk-cleans all unique allocations first,
+    // with per-buffer cache-sync fallback on older kernels. The context retains
     // allocation lifetimes until wait_timestamp retires the returned timestamp.
     [[nodiscard]] KgslSubmissionResult submit(
         std::span<const KgslIndirectBuffer> command_buffers,
