@@ -22,6 +22,7 @@ The direct KGSL runtime now provides:
 - bounded context/timestamp waits using DEVICE_WAITTIMESTAMP_CTXTID;
 - a typed KGSL_SUBMIT_COMMANDS adapter (preferred) with a KGSL_GPU_COMMAND legacy fallback; both validate context/buffer ownership and indirect-buffer ranges and return the submitted timestamp;
 - read-only KGSL properties for PFP/PM4 firmware revisions, optional GPMU revision/features, UCHE GMEM virtual address, highest bank bit and GPU address bitness;
+- optional offline shader-compiler reference capture using Vulkan KHR pipeline executable properties; internal representations are exported as base64 in the probe JSON within a 256 KiB per-report budget. This is never an RIFT runtime dependency and does not make the Qualcomm compiler part of the target backend.
 - an independent Type-7 CP_NOP packet encoder with parity validation; the Android probe submits this state-neutral no-op IB only when KGSL reports the exact Adreno 840 chip ID 0x44050A31, then waits for its timestamp (not a shader/draw/compute workload);
 - optional GPUMEM_GET_INFO verification after CPU mapping, with a compatibility fallback for kernels that lack that query.
 
