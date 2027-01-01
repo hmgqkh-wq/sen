@@ -52,22 +52,26 @@ KGSL یک Backend هدف است، نه فرض قطعی. Probe v3 بازکردن 
 ## استقلال از Mesa
 کد RIFT به Mesa/Turnip لینک نمی‌شود و از سورس یا پچ آن کپی نشده است. مشخصات عمومی Vulkan، Android و KGSL مبنای پیاده‌سازی مستقل هستند.
 
-## Heterogeneous compute fabric (initial contract)
+## Vulkan resource execution DAG
 
-RIFT now defines a backend-neutral execution contract for CPU, Vulkan GPU and optional Qualcomm Hexagon/HTP providers. Work is routed by workload compatibility, exact feature requirements, resource sizes and an estimated end-to-end cost including launch, transfer, execution and synchronization. The NPU is not a graphics rasterizer, and graphics work is never silently redirected to it. QNN/QAIRT is a possible provider implementation, not a dependency of the RIFT core.
+The Vulkan runtime planner compiles graphics commands into a deterministic execution DAG. Explicit dependencies are combined with byte-range hazards: read-after-write, write-after-read and write-after-write. Read/read pairs and disjoint byte ranges remain independent. Host/GPU dependencies carry visibility metadata and request a transfer when neither side uses an importable shared-memory allocation. A stable Kahn traversal emits parallel waves; cyclic or malformed graphs fail closed.
 
-Providers must report actual capabilities and estimate costs for the request's concrete memory domains. The router rejects malformed resource handles, incompatible precision/features, unavailable providers, invalid estimates and candidates that miss a hard deadline. Submission is single-shot: a provider error is not automatically retried on another accelerator because the first provider may have partially accepted work.
-
-This is a host-tested execution-fabric contract, not yet a QNN backend, shared-memory importer, Vulkan ICD or proof that the target phone exposes an application-accessible Hexagon runtime. A device provider is marked available only after runtime discovery, permissions, buffer interoperability, execution and correctness checks pass on-device.
-
-## Cross-accelerator execution DAG (first implementation)
-
-The runtime execution planner compiles nodes into a deterministic DAG. Explicit dependencies are combined with byte-range hazards: read-after-write, write-after-read and write-after-write. Read/read pairs and disjoint byte ranges remain independent. Cross-domain dependencies carry visibility metadata and request a transfer when neither side uses the shared-memory domain. A stable Kahn traversal emits parallel waves; cyclic or malformed graphs fail closed.
-
-The current implementation is a host-side planning primitive. It does not yet record Vulkan command buffers, invoke QNN, allocate/import shared buffers, or execute waves. Backend dispatch remains the responsibility of the provider/runtime integration. Resource IDs are opaque logical identities and must be assigned consistently by a future Vulkan/resource frontend.
+The current implementation is a host-side planning primitive. It does not yet record Vulkan command buffers, allocate/import shared buffers, or execute waves. Resource IDs are opaque logical identities and must be assigned consistently by the future Vulkan resource frontend. The planner is scoped to the eventual RIFT ICD; it does not define an NPU API.
 
 ## Strict CPU / translator boundary
 
 RIFT is not an x86/x86-64-to-ARM dynamic binary translator and will not reproduce FEX, Box64, Cross86, Wine, Proton, or a native game CPU runtime. No game guest instruction stream is accepted or translated by the RIFT CPU backend. Existing platform translators remain responsible for game CPU execution and are not replaced or forked by this project.
 
-The RIFT CPU backend is restricted to RIFT-owned host work: shader parsing/compilation, graph analysis, scheduling, cache management, workload preparation and validation. Graphics execution is handled through the RIFT Vulkan/GPU path. Optional NPU providers may run suitable auxiliary inference workloads, not guest CPU instructions or rasterization. This boundary is a project invariant.
+The RIFT CPU backend is restricted to RIFT-owned host work: shader parsing/compilation, graph analysis, scheduling, cache management, workload preparation and validation. Graphics execution is handled through the RIFT Vulkan/GPU path. NPU support is outside the current product scope. Do not implement it unless a target host exposes a verified NPU dispatch contract that RIFT can actually consume. This boundary is a project invariant.
+
+
+## Host-consumable product contract
+
+RIFT ships a complete Vulkan ICD, not merely a Vulkan API layer. A layer alone does not satisfy the custom-driver package contracts used by the target hosts.
+
+- Peanuts Native: Android ARM64/Bionic driver ZIP with root-level meta.json and the exact libraryName shared object. Acceptance requires the host Vulkan 1.3, memory-map, graphics self-test and per-game loading checks.
+- DroidDeck: distinct Android ARM64/Bionic and Linux ARM64/glibc builds, each with the appropriate WSI and metadata, indexed by the host manifest.json. An Android-only driver is not a DroidDeck release.
+- GameHub: no verified public arbitrary-driver ZIP-import contract. Do not advertise compatibility until the exact GameHub build loads the RIFT ICD through its real driver path and reports it active.
+- The probe APK is internal QA only, not a driver deliverable.
+
+CPU guest translation remains with the host (FEX/Box64/Cross86 or native build pipeline). NPU/QNN is deferred until a target host provides a real, testable integration surface.

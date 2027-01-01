@@ -1,7 +1,5 @@
 #pragma once
 
-#include "rift/runtime/compute_fabric.hpp"
-
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -11,6 +9,20 @@ namespace rift::runtime {
 
 using ExecutionNodeId = std::uint32_t;
 inline constexpr ExecutionNodeId kInvalidExecutionNode = UINT32_MAX;
+
+enum class MemoryDomain : std::uint8_t {
+    host = 1U,
+    vulkan_device = 2U,
+    shared = 3U,
+};
+
+enum class ExecutionNodeKind : std::uint8_t {
+    draw = 1U,
+    dispatch = 2U,
+    transfer = 3U,
+    barrier = 4U,
+    present = 5U,
+};
 
 enum class ResourceAccessMode : std::uint8_t {
     read = 1U,
@@ -28,7 +40,7 @@ struct ResourceAccess final {
 
 struct ExecutionNode final {
     ExecutionNodeId id{kInvalidExecutionNode};
-    WorkloadKind workload{WorkloadKind::graphics_compute};
+    ExecutionNodeKind kind{ExecutionNodeKind::dispatch};
     std::vector<ResourceAccess> resources;
     // Each listed node must complete before this node may start.
     std::vector<ExecutionNodeId> dependencies;
@@ -83,8 +95,8 @@ struct GraphCompileResult final {
 
 // Compiles a deterministic dependency DAG. Conflicting accesses are
 // serialized in graph insertion order; non-overlapping ranges and read/read
-// pairs remain independent. Cross-domain writes are marked for visibility
-// synchronization and, where neither side is shared, an explicit transfer.
+// pairs remain independent. Host/GPU writes are marked for visibility
+// synchronization and, where memory is not shared, an explicit transfer.
 [[nodiscard]] GraphCompileResult compile_execution_graph(
     const ExecutionGraph& graph,
     const GraphCompileLimits& limits = {});

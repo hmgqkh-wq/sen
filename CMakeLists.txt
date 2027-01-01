@@ -38,7 +38,6 @@ add_library(rift_core STATIC
  src/ir/cfg.cpp
  src/ir/cfg_passes.cpp
  src/platform/kgsl_probe.cpp
- src/runtime/compute_fabric.cpp
  src/runtime/execution_graph.cpp
 )
 add_library(RIFT::Core ALIAS rift_core)
@@ -82,7 +81,6 @@ if(RIFT_BUILD_TESTS AND NOT ANDROID)
  add_executable(rift-tests
   tests/main.cpp
   tests/test_ir_cfg.cpp
-  tests/test_compute_fabric.cpp
   tests/test_execution_graph.cpp
   tests/test_ir.cpp
   tests/test_optimizer.cpp

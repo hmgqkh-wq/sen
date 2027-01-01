@@ -15,7 +15,7 @@ namespace {
 ExecutionNode node(ExecutionNodeId id,
                    std::vector<ResourceAccess> resources = {},
                    std::vector<ExecutionNodeId> dependencies = {}) {
-    return {id, WorkloadKind::graphics_compute,
+    return {id, ExecutionNodeKind::dispatch,
             std::move(resources), std::move(dependencies)};
 }
 const ExecutionEdge* find_edge(const GraphCompileResult& result,
@@ -70,12 +70,12 @@ RIFT_TEST(test_execution_graph_detects_partial_overlap_and_write_after_read) {
     RIFT_CHECK((edge->reasons & dependency_write_after_read) != 0U);
 }
 
-RIFT_TEST(test_execution_graph_marks_cross_domain_visibility_and_transfer) {
+RIFT_TEST(test_execution_graph_marks_host_gpu_visibility_and_transfer) {
     ExecutionGraph graph;
     graph.nodes.push_back(node(1U, {{11U, 0U, 128U, ResourceAccessMode::write,
                                      MemoryDomain::vulkan_device}}));
     graph.nodes.push_back(node(2U, {{11U, 64U, 64U, ResourceAccessMode::read,
-                                     MemoryDomain::qnn_device}}));
+                                     MemoryDomain::host}}));
     const GraphCompileResult result = compile_execution_graph(graph);
     RIFT_CHECK(result.success);
     const ExecutionEdge* edge = find_edge(result, 1U, 2U);
@@ -89,7 +89,7 @@ RIFT_TEST(test_execution_graph_shared_memory_needs_visibility_not_copy) {
     graph.nodes.push_back(node(1U, {{12U, 0U, 64U, ResourceAccessMode::write,
                                      MemoryDomain::shared}}));
     graph.nodes.push_back(node(2U, {{12U, 0U, 64U, ResourceAccessMode::read,
-                                     MemoryDomain::qnn_device}}));
+                                     MemoryDomain::host}}));
     const GraphCompileResult result = compile_execution_graph(graph);
     RIFT_CHECK(result.success);
     const ExecutionEdge* edge = find_edge(result, 1U, 2U);

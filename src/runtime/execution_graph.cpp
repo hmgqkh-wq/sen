@@ -20,13 +20,13 @@ struct AccessRef final {
     MemoryDomain domain{MemoryDomain::host};
 };
 
-[[nodiscard]] bool valid_workload(const WorkloadKind kind) noexcept {
+[[nodiscard]] bool valid_node_kind(const ExecutionNodeKind kind) noexcept {
     switch (kind) {
-        case WorkloadKind::graphics_rasterization:
-        case WorkloadKind::graphics_compute:
-        case WorkloadKind::tensor_inference:
-        case WorkloadKind::vision_inference:
-        case WorkloadKind::shader_compilation:
+        case ExecutionNodeKind::draw:
+        case ExecutionNodeKind::dispatch:
+        case ExecutionNodeKind::transfer:
+        case ExecutionNodeKind::transfer:
+        case ExecutionNodeKind::barrier:
             return true;
     }
     return false;
@@ -36,7 +36,6 @@ struct AccessRef final {
     switch (domain) {
         case MemoryDomain::host:
         case MemoryDomain::vulkan_device:
-        case MemoryDomain::qnn_device:
         case MemoryDomain::shared:
             return true;
     }
@@ -108,10 +107,10 @@ GraphCompileResult compile_execution_graph(
     std::size_t access_count = 0U;
     for (std::size_t index = 0U; index < node_count; ++index) {
         const ExecutionNode& node = graph.nodes[index];
-        if (node.id == kInvalidExecutionNode || !valid_workload(node.workload) ||
+        if (node.id == kInvalidExecutionNode || !valid_node_kind(node.kind) ||
             !node_indices.emplace(node.id, index).second) {
             result.status = GraphCompileStatus::invalid_node;
-            result.diagnostic = "execution node has an invalid ID, workload, or duplicate ID";
+            result.diagnostic = "execution node has an invalid ID, command kind, or duplicate ID";
             return result;
         }
         if (node.resources.size() >

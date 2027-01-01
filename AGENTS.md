@@ -86,3 +86,19 @@ When reporting completion, include the commit, CI run, artifact identity, valida
 ## Explicit non-goal: guest CPU translation
 
 Do not implement, prototype, or propose an RIFT x86/x86-64/ARM guest CPU translator or a parallel replacement for FEX, Box64, Cross86, or a host's native CPU translation. The RIFT CPU backend is only for RIFT-owned compiler/runtime/scheduler/cache/validation work. Existing host CPU execution remains untouched. Keep engineering effort on the independent graphics compiler, Vulkan execution layer/ICD, Adreno backend, resource graph, and optional auxiliary accelerator providers.
+
+
+## Host-consumable output is a hard acceptance gate
+
+Do not create a user-facing artifact, API, backend, layer, benchmark app, or package unless a named target host can actually consume it and there is a concrete integration/test path. Internal tests are allowed only when they validate a component on the direct path to a shipping host-consumable driver.
+
+The product target is a complete Vulkan ICD, not merely a Vulkan layer. A layer is not an acceptable substitute for the full-driver package contracts used by the selected driver managers.
+
+- Peanuts Native requires an Android ARM64/Bionic custom-driver ZIP with root-level AdrenoTools-style meta.json and its libraryName ELF.
+- DroidDeck requires separate Android Bionic and Linux ARM64/glibc builds, platform-specific metadata/WSI and the bundle manifest.json. Do not claim DroidDeck support from the Android library alone.
+- GameHub has no verified public arbitrary ZIP-import contract. Do not claim compatibility until the exact GameHub version loads the RIFT shared library in its real driver path and reports the custom ICD active.
+- Probe APKs are internal QA only, never release products or driver packages.
+- Do not implement NPU/QNN/HTP support until one of the named hosts exposes a verified invocation/import path. No speculative accelerator framework.
+- CPU guest translation is explicitly out of scope; leave FEX/Box64/Cross86 and host-native paths untouched.
+
+Every release gate must test package structure, ARM64 ELF type, correct Android Bionic versus Linux glibc dependencies, loader negotiation, vkCreateInstance, physical-device enumeration, required host extensions, and the target host graphics self-test before the artifact is called usable.

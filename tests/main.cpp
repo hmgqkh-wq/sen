@@ -1,15 +1,9 @@
 #include "test_support.hpp"
-void test_compute_fabric_routes_tensor_work_to_npu();
-void test_compute_fabric_counts_transfer_and_deadline();
-void test_compute_fabric_never_routes_rasterization_to_npu();
-void test_compute_fabric_rejects_bad_resource_and_does_not_submit();
-void test_compute_fabric_does_not_retry_ambiguous_submit_failure();
-void test_compute_fabric_rejects_ticketless_success();
 void test_execution_graph_matches_randomized_hazard_oracle();
 void test_execution_graph_builds_read_after_write_dependency();
 void test_execution_graph_keeps_disjoint_ranges_and_read_pairs_parallel();
 void test_execution_graph_detects_partial_overlap_and_write_after_read();
-void test_execution_graph_marks_cross_domain_visibility_and_transfer();
+void test_execution_graph_marks_host_gpu_visibility_and_transfer();
 void test_execution_graph_shared_memory_needs_visibility_not_copy();
 void test_execution_graph_respects_explicit_dependencies();
 void test_execution_graph_rejects_dependency_hazard_cycle();
@@ -79,17 +73,11 @@ int main() {
  RIFT_RUN(test_execution_graph_builds_read_after_write_dependency);
  RIFT_RUN(test_execution_graph_keeps_disjoint_ranges_and_read_pairs_parallel);
  RIFT_RUN(test_execution_graph_detects_partial_overlap_and_write_after_read);
- RIFT_RUN(test_execution_graph_marks_cross_domain_visibility_and_transfer);
+ RIFT_RUN(test_execution_graph_marks_host_gpu_visibility_and_transfer);
  RIFT_RUN(test_execution_graph_shared_memory_needs_visibility_not_copy);
  RIFT_RUN(test_execution_graph_respects_explicit_dependencies);
  RIFT_RUN(test_execution_graph_rejects_dependency_hazard_cycle);
  RIFT_RUN(test_execution_graph_rejects_invalid_ranges_and_limits);
- RIFT_RUN(test_compute_fabric_routes_tensor_work_to_npu);
- RIFT_RUN(test_compute_fabric_counts_transfer_and_deadline);
- RIFT_RUN(test_compute_fabric_never_routes_rasterization_to_npu);
- RIFT_RUN(test_compute_fabric_rejects_bad_resource_and_does_not_submit);
- RIFT_RUN(test_compute_fabric_does_not_retry_ambiguous_submit_failure);
- RIFT_RUN(test_compute_fabric_rejects_ticketless_success);
  RIFT_RUN(test_spirv_cfg_lowers_diamond_and_typed_phi);
  RIFT_RUN(test_spirv_cfg_lowers_loop_carried_phi_and_merges);
  RIFT_RUN(test_spirv_cfg_rejects_unsupported_opcode_without_partial_graph);
