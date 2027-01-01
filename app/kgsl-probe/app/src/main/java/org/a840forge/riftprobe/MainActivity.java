@@ -25,12 +25,14 @@ public final class MainActivity extends Activity {
     private Button kgslButton;
     private Button vulkanButton;
     private Button riftCompilerButton;
+    private Button riftParallelAluButton;
     private boolean probeRunning = false;
     private boolean probeBlocked = false;
 
     private native String nativeProbeJson();
     private native String nativeVulkanComputeProbeJson();
     private native String nativeRiftCompilerProbeJson();
+    private native String nativeRiftParallelAluProbeJson();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -50,8 +52,8 @@ public final class MainActivity extends Activity {
         TextView explanation = new TextView(this);
         explanation.setText(
                 "سه آزمون مستقل: چرخهٔ منابع KGSL؛ اجرای Compute و زمان‌سنجی GPU در Vulkan؛ "
-                + "و ریزبنچمارک Shader تولیدشده توسط کامپایلر RIFT. آزمون سوم زنجیرهٔ وابستهٔ ۱۹۲ عملیات صحیح را از IR به SPIR-V تبدیل می‌کند؛ ورودی ۱۷ از Storage Buffer خوانده می‌شود و یک warm-up به‌علاوهٔ ۶۴ dispatch زمان‌گیری‌شده اجرا می‌شوند. خروجی با محاسبهٔ مرجع CPU تطبیق داده می‌شود.\n"
-                + "این بنچمارک تأخیر زنجیرهٔ محاسباتی یک invocation را همراه بارگذاری/ذخیره و barrierها می‌سنجد؛ معیار توان ALU موازی، پهنای باند حافظه یا FPS بازی نیست. فقط از بافرهای متعلق به برنامه استفاده می‌شود. در صورت cleanup_deferred=true برنامه را ببند و دوباره باز کن.");
+                + "ریز‌بنچمارک Shader تولیدشده توسط کامپایلر RIFT و آزمون موازی ALU با ۴۰۹۶ invocation مستقل در ۶۴ workgroup. در آزمون موازی، هر invocation ورودی و خروجی جداگانه در آرایهٔ Storage Buffer دارد و همهٔ خروجی‌ها با Oracle پردازنده تطبیق داده می‌شوند.\n"
+                + "آزمون ترتیبی تأخیر زنجیره‌ای را اندازه می‌گیرد؛ آزمون موازی برای سنجش throughput محاسباتی است و هنوز معیار پهنای‌باند حافظه یا FPS بازی نیست. فقط از بافرهای متعلق به برنامه استفاده می‌شود. در صورت cleanup_deferred=true برنامه را ببند و دوباره باز کن.");
         explanation.setTextSize(13.0f);
         explanation.setPadding(0, pad / 3, 0, pad / 2);
         content.addView(explanation);
@@ -65,8 +67,12 @@ public final class MainActivity extends Activity {
         content.addView(vulkanButton);
 
         riftCompilerButton = new Button(this);
-        riftCompilerButton.setText("اجرای Shader تولیدشده توسط RIFT");
+        riftCompilerButton.setText("اجرای Shader ترتیبی RIFT");
         content.addView(riftCompilerButton);
+
+        riftParallelAluButton = new Button(this);
+        riftParallelAluButton.setText("اجرای بنچمارک موازی ALU — ۴۰۹۶ invocation");
+        content.addView(riftParallelAluButton);
 
         LinearLayout actionRow = new LinearLayout(this);
         actionRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -107,6 +113,7 @@ public final class MainActivity extends Activity {
         kgslButton.setOnClickListener(view -> runProbe(0));
         vulkanButton.setOnClickListener(view -> runProbe(1));
         riftCompilerButton.setOnClickListener(view -> runProbe(2));
+        riftParallelAluButton.setOnClickListener(view -> runProbe(3));
 
         copyButton.setOnClickListener(view -> {
             ClipboardManager clipboard =
@@ -136,6 +143,7 @@ public final class MainActivity extends Activity {
         kgslButton.setEnabled(enabled);
         vulkanButton.setEnabled(enabled);
         riftCompilerButton.setEnabled(enabled);
+        riftParallelAluButton.setEnabled(enabled);
     }
 
     private void showReport(String report) {
@@ -153,7 +161,9 @@ public final class MainActivity extends Activity {
                 ? "آزمون KGSL در حال اجراست."
                 : mode == 1
                     ? "آزمون Vulkan در حال اجراست؛ تا پایان آن برنامه را نبند."
-                    : "RIFT در حال تولید و اجرای SPIR-V روی GPU است؛ تا پایان آزمون برنامه را نبند.";
+                    : mode == 2
+                        ? "RIFT در حال اجرای زنجیرهٔ ترتیبی روی GPU است."
+                        : "RIFT در حال اجرای ۴۰۹۶ زنجیرهٔ مستقل روی GPU است؛ تا پایان آزمون برنامه را نبند.";
         showReport(runningMessage);
 
         Thread worker = new Thread(() -> {
@@ -163,7 +173,9 @@ public final class MainActivity extends Activity {
                         ? nativeProbeJson()
                         : mode == 1
                             ? nativeVulkanComputeProbeJson()
-                            : nativeRiftCompilerProbeJson();
+                            : mode == 2
+                                ? nativeRiftCompilerProbeJson()
+                                : nativeRiftParallelAluProbeJson();
             } catch (Throwable error) {
                 report = "{\"schema\":\"rift-probe-java-error\","
                         + "\"message\":\"" + error.getClass().getSimpleName() + "\"}";
@@ -181,7 +193,8 @@ public final class MainActivity extends Activity {
                 updateButtons();
             });
         }, mode == 0 ? "RIFT-KGSL-Probe"
-                : mode == 1 ? "RIFT-Vulkan-Probe" : "RIFT-Compiler-Probe");
+                : mode == 1 ? "RIFT-Vulkan-Probe"
+                : mode == 2 ? "RIFT-Compiler-Probe" : "RIFT-Parallel-ALU-Probe");
         worker.start();
     }
 }
