@@ -7,6 +7,11 @@
 
 namespace rift::platform {
 
+enum class KgslMemoryUsage : std::uint8_t {
+    generic,
+    command
+};
+
 enum class KgslMemoryStatus : std::uint8_t {
     success,
     unsupported_platform,
@@ -67,8 +72,10 @@ public:
 
 private:
     friend class KgslDevice;
+    friend class KgslContext;
 
     int descriptor_{-1};
+    std::uint64_t owner_token_{0U};
     std::uint32_t id_{0U};
     std::uint64_t gpu_address_{0U};
     std::size_t size_{0U};
@@ -99,13 +106,15 @@ public:
     [[nodiscard]] KgslMemoryResult allocate_buffer(
         std::size_t requested_size,
         KgslBuffer& output,
-        bool cpu_map = true) noexcept;
+        bool cpu_map = true,
+        KgslMemoryUsage usage = KgslMemoryUsage::generic) noexcept;
 
     void reset() noexcept;
 
 private:
     friend class KgslContext;
     int descriptor_{-1};
+    std::uint64_t owner_token_{0U};
 };
 
 } // namespace rift::platform
