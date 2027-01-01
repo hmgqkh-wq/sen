@@ -805,3 +805,111 @@ RIFT_TEST(test_cfg_global_value_numbering_respects_dominance) {
     RIFT_CHECK(sibling_function.blocks[2U].instructions.size() == 1U);
     RIFT_CHECK(verify_cfg(sibling_function).empty());
 }
+
+
+RIFT_TEST(test_cfg_global_value_numbering_handles_loop_and_switch_edges) {
+    using namespace rift::ir;
+
+    // The entry expression dominates the loop header and body, including the
+    // back-edge. Reuse must not depend on physical block order.
+    BasicBlock entry{
+        10U, {},
+        {{11U, Opcode::parameter_u32, kInvalidValue, kInvalidValue, 0U},
+         {12U, Opcode::parameter_u32, kInvalidValue, kInvalidValue, 1U},
+         {13U, Opcode::parameter_bool, kInvalidValue, kInvalidValue, 2U},
+         {14U, Opcode::add_u32, 11U, 12U, 0U}},
+        {TerminatorKind::branch, 20U},
+        kInvalidBlock, kInvalidBlock};
+    BasicBlock header{
+        20U,
+        {{21U, ValueType::u32, {{10U, 11U}, {30U, 32U}}}},
+        {{22U, Opcode::add_u32, 12U, 11U, 0U}},
+        {TerminatorKind::conditional_branch, kInvalidBlock, 30U, 40U, 13U},
+        40U, 30U};
+    BasicBlock body{
+        30U, {},
+        {{31U, Opcode::add_u32, 11U, 12U, 0U},
+         {32U, Opcode::add_u32, 21U, 31U, 0U}},
+        {TerminatorKind::branch, 20U},
+        kInvalidBlock, kInvalidBlock};
+    BasicBlock exit{
+        40U, {},
+        {},
+        {TerminatorKind::return_value, kInvalidBlock, kInvalidBlock,
+         kInvalidBlock, kInvalidValue, 21U},
+        kInvalidBlock, kInvalidBlock};
+    GraphFunction loop{
+        "loop_gvn", {ValueType::u32, ValueType::u32, ValueType::boolean},
+        false, ValueType::u32,
+        {std::move(entry), std::move(header), std::move(body), std::move(exit)}};
+
+    RIFT_CHECK(verify_cfg(loop).empty());
+    CfgOptimizationStats loop_stats;
+    std::vector<CfgDiagnostic> diagnostics;
+    RIFT_CHECK(optimize_cfg(loop, loop_stats, diagnostics));
+    RIFT_CHECK(diagnostics.empty());
+    RIFT_CHECK(loop_stats.common_subexpressions_removed == 2U);
+    RIFT_CHECK(loop.blocks[1U].instructions.empty());
+    RIFT_CHECK(loop.blocks[2U].instructions.size() == 1U);
+    RIFT_CHECK(loop.blocks[2U].instructions[0U].result == 32U);
+    RIFT_CHECK(loop.blocks[2U].instructions[0U].src0 == 21U);
+    RIFT_CHECK(loop.blocks[2U].instructions[0U].src1 == 14U);
+    RIFT_CHECK(loop.blocks[1U].phis[0U].incoming[1U].value == 32U);
+    RIFT_CHECK(verify_cfg(loop).empty());
+
+    // A switch's default and explicit case edges share a dominating
+    // expression. Each predecessor-specific phi input must be rewritten.
+    BasicBlock switch_entry{
+        1U, {},
+        {{11U, Opcode::parameter_u32, kInvalidValue, kInvalidValue, 0U},
+         {12U, Opcode::parameter_u32, kInvalidValue, kInvalidValue, 1U},
+         {13U, Opcode::parameter_u32, kInvalidValue, kInvalidValue, 2U},
+         {14U, Opcode::add_u32, 11U, 12U, 0U}},
+        {TerminatorKind::switch_branch, 40U, kInvalidBlock, kInvalidBlock,
+         kInvalidValue, kInvalidValue, {{1U, 20U}, {2U, 30U}}, 13U},
+        50U, kInvalidBlock};
+    BasicBlock case_one{
+        20U, {},
+        {{21U, Opcode::add_u32, 12U, 11U, 0U}},
+        {TerminatorKind::branch, 50U},
+        kInvalidBlock, kInvalidBlock};
+    BasicBlock case_two{
+        30U, {},
+        {{31U, Opcode::add_u32, 11U, 12U, 0U}},
+        {TerminatorKind::branch, 50U},
+        kInvalidBlock, kInvalidBlock};
+    BasicBlock default_case{
+        40U, {},
+        {{41U, Opcode::add_u32, 12U, 11U, 0U}},
+        {TerminatorKind::branch, 50U},
+        kInvalidBlock, kInvalidBlock};
+    BasicBlock merge{
+        50U,
+        {{51U, ValueType::u32,
+          {{20U, 21U}, {30U, 31U}, {40U, 41U}}}},
+        {},
+        {TerminatorKind::return_value, kInvalidBlock, kInvalidBlock,
+         kInvalidBlock, kInvalidValue, 51U},
+        kInvalidBlock, kInvalidBlock};
+    GraphFunction switch_function{
+        "switch_gvn", {ValueType::u32, ValueType::u32, ValueType::u32},
+        false, ValueType::u32,
+        {std::move(switch_entry), std::move(case_one), std::move(case_two),
+         std::move(default_case), std::move(merge)}};
+
+    RIFT_CHECK(verify_cfg(switch_function).empty());
+    CfgOptimizationStats switch_stats;
+    diagnostics.clear();
+    RIFT_CHECK(optimize_cfg(switch_function, switch_stats, diagnostics));
+    RIFT_CHECK(diagnostics.empty());
+    RIFT_CHECK(switch_stats.common_subexpressions_removed == 3U);
+    RIFT_CHECK(switch_function.blocks[1U].instructions.empty());
+    RIFT_CHECK(switch_function.blocks[2U].instructions.empty());
+    RIFT_CHECK(switch_function.blocks[3U].instructions.empty());
+    const PhiNode& result_phi = switch_function.blocks[4U].phis[0U];
+    RIFT_CHECK(result_phi.incoming.size() == 3U);
+    RIFT_CHECK(result_phi.incoming[0U].value == 14U);
+    RIFT_CHECK(result_phi.incoming[1U].value == 14U);
+    RIFT_CHECK(result_phi.incoming[2U].value == 14U);
+    RIFT_CHECK(verify_cfg(switch_function).empty());
+}
