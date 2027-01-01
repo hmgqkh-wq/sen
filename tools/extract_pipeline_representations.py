@@ -148,23 +148,39 @@ def extract_report(report_path: Path, output_dir: Path) -> dict[str, Any]:
             )
         decoded_spirv.append((pointer, source_spirv, payload, byte_order))
 
-    # Pair each vendor representation with the exact source module emitted for
-    # the same pipeline-diagnostics object. A source module lives at
-    # .../pipeline_executable_diagnostics/source_spirv while its executable
-    # representations live below that same diagnostics object.
+    # Pair each vendor representation with the source module in its
+    # nearest unambiguous shared JSON scope. Depending on report schema,
+    # executables may be siblings of pipeline_executable_diagnostics or
+    # nested inside it. Pairing only by source-parent prefix misses the former;
+    # pairing globally can cross-wire different benchmark runs.
     source_contexts = [
-        (pointer.rsplit("/", 1)[0], index)
+        (tuple(pointer.strip("/").split("/")[:-1]), index)
         for index, (pointer, _source, _payload, _order) in enumerate(decoded_spirv)
     ]
 
     def paired_source_module(representation_pointer: str) -> int | None:
-        candidates = [
-            (len(context), index)
-            for context, index in source_contexts
-            if representation_pointer == context
-            or representation_pointer.startswith(context + "/")
-        ]
-        return max(candidates)[1] if candidates else None
+        representation_parts = tuple(
+            representation_pointer.strip("/").split("/")[:-1]
+        )
+        candidates: dict[tuple[str, ...], list[int]] = {}
+        for context, index in source_contexts:
+            common_length = 0
+            limit = min(len(context), len(representation_parts))
+            while (
+                common_length < limit
+                and context[common_length] == representation_parts[common_length]
+            ):
+                common_length += 1
+            if common_length == 0:
+                continue
+            common_scope = representation_parts[:common_length]
+            candidates.setdefault(common_scope, []).append(index)
+
+        if not candidates:
+            return None
+        nearest_scope = max(candidates, key=len)
+        matching_sources = candidates[nearest_scope]
+        return matching_sources[0] if len(matching_sources) == 1 else None
 
     if output_dir.exists():
         if not output_dir.is_dir():

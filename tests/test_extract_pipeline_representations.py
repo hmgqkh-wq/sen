@@ -115,6 +115,54 @@ class ExtractPipelineRepresentationsTests(unittest.TestCase):
                     loaded["source_spirv_modules"][0]["sha256"],
                 )
 
+    def test_does_not_pair_across_ambiguous_source_modules(self) -> None:
+        spirv = struct.pack("<5I", 0x07230203, 0x00010600, 0, 1, 0)
+        encoded_spirv = base64.b64encode(spirv).decode("ascii")
+        payload = base64.b64encode(b"opaque").decode("ascii")
+        report = {
+            "runs": [
+                {
+                    "pipeline_executable_diagnostics": {
+                        "source_spirv": {
+                            "encoding": "base64",
+                            "byte_order": "little",
+                            "word_count": 5,
+                            "byte_count": len(spirv),
+                            "payload_base64": encoded_spirv,
+                        }
+                    },
+                    "secondary_diagnostics": {
+                        "source_spirv": {
+                            "encoding": "base64",
+                            "byte_order": "little",
+                            "word_count": 5,
+                            "byte_count": len(spirv),
+                            "payload_base64": encoded_spirv,
+                        }
+                    },
+                    "executables": [
+                        {
+                            "representations": [
+                                {
+                                    "data_encoding": "base64",
+                                    "data_base64": payload,
+                                    "data_exported": True,
+                                    "data_exported_bytes": 6,
+                                }
+                            ]
+                        }
+                    ],
+                }
+            ]
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = self._write_report(root, report)
+            manifest = extract_report(source, root / "out")
+            self.assertEqual(manifest["source_spirv_module_count"], 2)
+            self.assertEqual(manifest["paired_representation_count"], 0)
+            self.assertIsNone(manifest["records"][0]["source_spirv_module"])
+
     def test_skips_unexported_and_empty_payloads(self) -> None:
         report = {
             "representations": [
