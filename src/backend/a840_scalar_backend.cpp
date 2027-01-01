@@ -194,15 +194,26 @@ A840MachineLoweringResult lower_a840_machine_ir(
     A840MachineProgram candidate;
     candidate.name = function.name;
     candidate.return_value = function.return_values.front();
+    candidate.parameter_values.assign(
+        function.parameters.size(), ir::kInvalidValue);
     candidate.instructions.reserve(function.instructions.size());
 
     for (std::size_t index = 0U; index < function.instructions.size(); ++index) {
         const ir::Instruction& instruction = function.instructions[index];
         switch (instruction.opcode) {
         case ir::Opcode::parameter_u32:
-        case ir::Opcode::parameter_f32:
-            candidate.parameter_values.push_back(instruction.result);
+        case ir::Opcode::parameter_f32: {
+            const std::size_t parameter_index =
+                static_cast<std::size_t>(instruction.immediate);
+            if (parameter_index >= candidate.parameter_values.size() ||
+                candidate.parameter_values[parameter_index] != ir::kInvalidValue) {
+                add_diagnostic(result, index,
+                               "parameter index is duplicated or outside the IR signature");
+                return result;
+            }
+            candidate.parameter_values[parameter_index] = instruction.result;
             break;
+        }
         case ir::Opcode::parameter_bool:
             add_diagnostic(result, index,
                            "boolean parameters are not in the Cat2 candidate subset");
@@ -223,9 +234,11 @@ A840MachineLoweringResult lower_a840_machine_ir(
         }
     }
 
-    if (candidate.parameter_values.size() != function.parameters.size()) {
+    if (std::find(candidate.parameter_values.begin(),
+                  candidate.parameter_values.end(),
+                  ir::kInvalidValue) != candidate.parameter_values.end()) {
         add_diagnostic(result, 0U,
-                       "function parameter list is not represented by supported machine inputs");
+                       "function parameter list is not fully represented by supported machine inputs");
         return result;
     }
     result.program = std::move(candidate);

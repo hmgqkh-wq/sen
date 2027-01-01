@@ -68,6 +68,37 @@ RIFT_TEST(test_a840_machine_lowering_maps_supported_scalar_ir_only) {
                rift::backend::A840Cat2Opcode::xor_b);
 }
 
+RIFT_TEST(test_a840_machine_lowering_preserves_parameter_index_order) {
+    using namespace rift::ir;
+    Function function{
+        "reordered_parameters",
+        {
+            {10U, Opcode::parameter_u32, kInvalidValue, kInvalidValue, 1U},
+            {20U, Opcode::parameter_u32, kInvalidValue, kInvalidValue, 0U},
+            {30U, Opcode::subtract_u32, 20U, 10U, 0U}
+        },
+        {30U},
+        {ValueType::u32, ValueType::u32}
+    };
+    RIFT_CHECK(verify(function).empty());
+    const auto lowered = rift::backend::lower_a840_machine_ir(function);
+    RIFT_CHECK(lowered.success);
+    RIFT_CHECK(lowered.program.parameter_values.size() == 2U);
+    RIFT_CHECK(lowered.program.parameter_values[0U] == 20U);
+    RIFT_CHECK(lowered.program.parameter_values[1U] == 10U);
+
+    const auto compiled = rift::backend::compile_a840_scalar_alu_candidate(
+        function, {rift::platform::kAdreno840ChipId, 4U});
+    RIFT_CHECK(compiled.success);
+    RIFT_CHECK(compiled.parameter_registers.size() == 2U);
+    const auto assignment_for = [&compiled](const ValueId value) {
+        for (const auto& item : compiled.assignments)
+            if (item.value == value) return item.physical_register;
+        return std::uint8_t{0xffU};
+    };
+    RIFT_CHECK(compiled.parameter_registers[0U] == assignment_for(20U));
+    RIFT_CHECK(compiled.parameter_registers[1U] == assignment_for(10U));
+}
 RIFT_TEST(test_a840_scalar_candidate_compiler_allocates_gprs_and_emits_cat2_words) {
     using namespace rift::backend;
     const A840ScalarCompileResult result =
