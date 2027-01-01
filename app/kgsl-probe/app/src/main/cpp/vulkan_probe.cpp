@@ -553,7 +553,8 @@ bool prepare_rift_parallel_shader(State& s, const bool packed_dot_product) {
     s.compiler_total_dispatch_count =
         s.compiler_timed_dispatch_count *
             s.compiler_timestamp_sample_count + 1U;
-    s.compiler_operation_count = chain_repetitions * 3U;
+    s.compiler_operation_count = chain_repetitions *
+        (packed_dot_product ? 1U : 3U);
     s.compiler_measured_integer_ops =
         static_cast<std::uint64_t>(s.compiler_operation_count) *
         static_cast<std::uint64_t>(s.compiler_invocation_count) *
