@@ -165,6 +165,31 @@ std::shared_ptr<CommandBufferState> get_command_state(
     const auto it = g_command_buffers.find(command_buffer);
     return it == g_command_buffers.end() ? nullptr : it->second;
 }
+void* device_dispatch_key(VkDevice device) noexcept {
+    return device == VK_NULL_HANDLE ? nullptr
+        : *reinterpret_cast<void**>(device);
+}
+void* command_dispatch_key(VkCommandBuffer command_buffer) noexcept {
+    return command_buffer == VK_NULL_HANDLE ? nullptr
+        : *reinterpret_cast<void**>(command_buffer);
+}
+VkDevice command_buffer_device(VkCommandBuffer command_buffer) noexcept {
+    const auto state = get_command_state(command_buffer);
+    if (state != nullptr) return state->device;
+    // The loader contract places its dispatch-table pointer in the first
+    // word of every dispatchable object. Use that to recover the correct
+    // downstream device when a valid command buffer is not in our cache.
+    void* dispatch_key = command_dispatch_key(command_buffer);
+    if (dispatch_key == nullptr) return VK_NULL_HANDLE;
+    std::lock_guard<std::mutex> lock(g_state_mutex);
+    const auto it = g_dispatch_devices.find(dispatch_key);
+    return it == g_dispatch_devices.end() ? VK_NULL_HANDLE : it->second;
+}
+PFN_vkVoidFunction command_buffer_function(
+    VkCommandBuffer command_buffer, const char* name) noexcept {
+    const VkDevice device = command_buffer_device(command_buffer);
+    return device == VK_NULL_HANDLE ? nullptr : device_function(device, name);
+}
 void clear_pool_state(VkDevice device, VkCommandPool pool) noexcept {
     std::lock_guard<std::mutex> lock(g_state_mutex);
     for (const auto& entry : g_command_buffers) {
@@ -184,14 +209,14 @@ void erase_pool(VkDevice device, VkCommandPool pool) noexcept {
     }
 }
 void erase_device(VkDevice device) noexcept {
-    const void* dispatch_key = device_dispatch_key(device);
+    void* dispatch_key = device_dispatch_key(device);
     std::lock_guard<std::mutex> lock(g_state_mutex);
     for (auto it = g_command_buffers.begin(); it != g_command_buffers.end();) {
         if (it->second->device == device) it = g_command_buffers.erase(it);
         else ++it;
     }
     if (dispatch_key != nullptr)
-        g_dispatch_devices.erase(const_cast<void*>(dispatch_key));
+        g_dispatch_devices.erase(dispatch_key);
     g_devices.erase(device);
 }
 void erase_instance(VkInstance instance) noexcept {
@@ -223,12 +248,7 @@ VKAPI_ATTR VkResult VKAPI_CALL rift_create_instance(
     auto fn = reinterpret_cast<PFN_vkCreateInstance>(
         vendor_gipa(VK_NULL_HANDLE, "vkCreateInstance"));
     if (fn == nullptr) return VK_ERROR_INITIALIZATION_FAILED;
-    const VkResult result = fn(info, allocator, instance);
-    if (result == VK_SUCCESS && instance != nullptr &&
-        *instance != VK_NULL_HANDLE) {
-        (void)instance;
-    }
-    return result;
+    return fn(info, allocator, instance);
 }
 VKAPI_ATTR void VKAPI_CALL rift_destroy_instance(
     VkInstance instance, const VkAllocationCallbacks* allocator) {
@@ -329,8 +349,7 @@ VKAPI_ATTR VkResult VKAPI_CALL rift_allocate_command_buffers(
         return VK_ERROR_INITIALIZATION_FAILED;
     {
         std::lock_guard<std::mutex> lock(g_state_mutex);
-        g_dispatch_devices.insert_or_assign(
-            const_cast<void*>(dispatch_key), device);
+        g_dispatch_devices.insert_or_assign(dispatch_key, device);
     }
     const VkResult result = fn(device, info, buffers);
     if (result != VK_SUCCESS || info == nullptr || buffers == nullptr)
