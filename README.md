@@ -137,12 +137,12 @@ The A8xx recipe above plus the A722 entry, in one driver that runs on every Adre
 | :--- | :--- |
 | **Mesa version** | 27.0.0 |
 | **Vulkan version** | Vulkan 1.4.370 |
-| **Commit** | [`156afc3`](https://gitlab.freedesktop.org/mesa/mesa/-/commit/156afc3340ca7faa0095f5b5394da19e277cf9aa) |
+| **Commit** | [`ddc46a8`](https://gitlab.freedesktop.org/mesa/mesa/-/commit/ddc46a8b423fd2f2ebbbf5d09cabe2009db317e1) |
 | **Commit date** | 2027-01-01 |
-| **Commit title** | rusticl: clamp printf buffer length |
-| **Build date** | 20270101 |
+| **Commit title** | gallium: fix integer overflow in util_resource_copy_region |
+| **Build date** | 20270102 |
 | **Downloads** | X11 / AdrenoTools: 4 ZIPs · Bannerlator Wayland: 4 ZIPs · Linux runtime: 4 ZIPs |
-| **Release** | [v27.0.0-20270101](https://github.com/hmgqkh-wq/sen/releases/tag/v27.0.0-20270101) |
+| **Release** | [v27.0.0-20270102](https://github.com/hmgqkh-wq/sen/releases/tag/v27.0.0-20270102) |
 <!-- LATEST_BUILD_END -->
 
 ---
@@ -152,8 +152,8 @@ The A8xx recipe above plus the A722 entry, in one driver that runs on every Adre
 <!-- RECENT_BUILDS_START -->
 | Tag | Date | Commit | Description | Vulkan |
 | :--- | :--- | :--- | :--- | :--- |
+| [v27.0.0-20270102](https://github.com/hmgqkh-wq/sen/releases/tag/v27.0.0-20270102) | 2027-01-02 | [`ddc46a8`](https://gitlab.freedesktop.org/mesa/mesa/-/commit/ddc46a8b423fd2f2ebbbf5d09cabe2009db317e1) | gallium: fix integer overflow in util_resource_copy_region | Vulkan 1.4.370 |
 | [v27.0.0-20270101](https://github.com/hmgqkh-wq/sen/releases/tag/v27.0.0-20270101) | 2027-01-01 | [`156afc3`](https://gitlab.freedesktop.org/mesa/mesa/-/commit/156afc3340ca7faa0095f5b5394da19e277cf9aa) | rusticl: clamp printf buffer length | Vulkan 1.4.370 |
-| [v27.0.0-20261231-r4](https://github.com/hmgqkh-wq/sen/releases/tag/v27.0.0-20261231-r4) | 2026-12-31 | [`c6a080d`](https://gitlab.freedesktop.org/mesa/mesa/-/commit/c6a080ddd9ec2ab096cc7ead97fe4dca7eb892e6) | jay: Fix jay_is_null() for collect defs | Vulkan 1.4.370 |
 <!-- RECENT_BUILDS_END -->
 
 ---
